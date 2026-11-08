@@ -186,7 +186,7 @@ export async function executeAgentTool(
     const reason = !startsInBackground ? " MessageAgent is active, so it was started in the background." : "";
     const suffix = `Success! You delegated to an agent.${reason} A notification will arrive when done - USER: do not poll, don't check status and don't duplicate the delegated work!\n\nAgent ID: ${agentId}`;
     const label = record.lifecycle.status === "queued" ? "Agent queued" : "Agent running";
-    const details = buildAgentDetails(record);
+    const details = buildAgentDetails(record, { includeModel: true });
     details.agentId = agentId;
     details.status = record.lifecycle.status;
     return successResult(`[${label}] ${suffix}`, details);

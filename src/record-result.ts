@@ -12,7 +12,7 @@ import { workflowDisplayName } from "./ui/format.ts";
  */
 export function buildAgentDetails(
   record: AgentRecord,
-  opts?: { includeStats?: boolean; includeStatus?: boolean },
+  opts?: { includeStats?: boolean; includeStatus?: boolean; includeModel?: boolean },
 ): Record<string, unknown> {
   const details: Record<string, unknown> = {
     type: record.display.type,
@@ -50,10 +50,13 @@ export function buildAgentDetails(
     details.contextPercent = getSessionContextPercent(record.execution.session);
     details.durationMs = elapsedMs;
     details.compactions = record.stats.compactionCount;
+    details.cost = record.stats.lifetimeUsage.cost;
+  }
+
+  if (opts?.includeStats || opts?.includeModel) {
     details.modelName = record.execution.session?.model?.name ?? record.display.invocation?.modelName;
     details.modelId = record.execution.session?.model?.id ?? record.display.invocation?.modelName;
     details.thinkingLevel = record.execution.session?.thinkingLevel ?? record.display.invocation?.thinkingLevel;
-    details.cost = record.stats.lifetimeUsage.cost;
   }
 
   return details;
