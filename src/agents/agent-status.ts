@@ -15,6 +15,17 @@ import { isActiveRecord, type AgentRecord } from "../types.ts";
 import { notedRow } from "../ui/format.ts";
 import { getManager, getStore } from "../shell.ts";
 
+/** What the listing adds after a subagent's status: its one-line description and its worktree. A
+ * Workflow run's description is its endpoint address, and its row is the status then the note. */
+function rowExtras(record: AgentRecord): string {
+  if (record.workflow) return "";
+  const description = record.display.description?.replace(/\s+/g, " ").trim();
+  const parts: string[] = [];
+  if (description) parts.push(`description: ${description}`);
+  if (record.display.worktreePath) parts.push(`worktree_path: ${record.display.worktreePath}`);
+  return parts.map((part) => `, ${part}`).join("");
+}
+
 /** Most recently settled first. completedAt is stamped on every terminal path
  * (settlement chain, stop, queued failure, dispose) and cleared on continue, so
  * the startedAt fallback is defensive only.
@@ -42,7 +53,9 @@ export function formatAgentStatusList(agents: AgentRecord[], limit: number): str
   const shownSettled = settled.slice(0, limit);
   const hidden = settled.length - shownSettled.length;
 
-  const lines = [...active, ...shownSettled].map((record) => notedRow(record)).join("\n");
+  const lines = [...active, ...shownSettled]
+    .map((record) => notedRow(record, { extras: rowExtras(record) }))
+    .join("\n");
   return hidden > 0 ? `${lines}\nand ${hidden} more settled agents` : lines;
 }
 

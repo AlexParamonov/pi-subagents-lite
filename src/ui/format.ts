@@ -222,11 +222,15 @@ function recordRow(record: AgentRecord): string {
 
 /** The record's row with its live note riding it, in the one shape every surface joins them in. A
  * surface that budgets one physical row asks for `oneLine`; one with no row budget prints the note
- * exactly as its writer left it. */
-export function notedRow(record: AgentRecord, { oneLine = false }: { oneLine?: boolean } = {}): string {
+ * exactly as its writer left it. `extras` is text that follows the status, before the note. */
+export function notedRow(
+  record: AgentRecord,
+  { oneLine = false, extras = "" }: { oneLine?: boolean; extras?: string } = {},
+): string {
+  const row = `${recordRow(record)}${extras}`;
   const note = record.workflow?.note;
-  if (!note) return recordRow(record);
-  return `${recordRow(record)} ${oneLine ? oneRowText(note) : note}`;
+  if (!note) return row;
+  return `${row} ${oneLine ? oneRowText(note) : note}`;
 }
 
 /** Every non-empty line of `text`, folded onto one. */

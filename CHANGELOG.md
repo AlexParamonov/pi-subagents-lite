@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `AgentStatus` lists each agent on its own line with its `description` and, when it runs in a worktree, its `worktree_path`. `MessageAgent`'s unknown-agent report uses the same list.
+
 ## [1.21.0] - 2026-12-04
 
 ### Added
