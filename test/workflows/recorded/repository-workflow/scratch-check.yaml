@@ -1,0 +1,10 @@
+name: scratch-check
+description: Harmless Git check of a scratch checkout
+strategy: docker_command
+entry_node: check
+output_node: check
+nodes:
+  - id: check
+    params:
+      cmd: ["git", "status", "--porcelain"]
+edges: []

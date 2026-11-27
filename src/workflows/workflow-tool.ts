@@ -29,7 +29,7 @@ import { formatWorkflowListing, getWorkflowListing, resolveWorkflow } from "./wo
 import { workflowWarningSink } from "./workflow-notices.ts";
 
 /** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
-const SUPPLIED_PARAMETERS = ["prompt", "path", "run_in_background"] as const;
+const SUPPLIED_PARAMETERS = ["prompt", "path", "preview", "run_in_background"] as const;
 
 export function registerWorkflowTool(pi: ExtensionAPI): void {
   // One guard for every caller: load-time registration, session_start, and the rescan re-register below.
@@ -44,13 +44,26 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
     label: "Workflow",
     description:
       "Run a Workflow file from the local workflow library on its configured Workflow endpoint, and wait " +
-      "for the result the server holds when the run settles.",
+      "for the result the server holds when the run settles. A path selects the workspace the run works on; " +
+      "omit it and the run carries no workspace at all: the session's own directory is never used. With " +
+      "preview the endpoint resolves the graph and reports its wiring, and no run is created.",
     parameters: Type.Object(
       {
         workflow,
         prompt: Type.String({ description: "The task to hand the workflow." }),
         path: Type.Optional(
-          Type.String({ description: "Working directory for the run. Defaults to the session's current directory." }),
+          Type.String({
+            description:
+              "Absolute directory the run works on, sent to the endpoint as the request's workspace. Omit it " +
+              "to submit no workspace: nothing else supplies one, and the session's directory is never used.",
+          }),
+        ),
+        preview: Type.Optional(
+          Type.Boolean({
+            description:
+              "Resolve the selected workflow on the endpoint and report its wiring (strategy, tools, " +
+              "workspace) without creating a run.",
+          }),
         ),
         run_in_background: Type.Optional(
           Type.Boolean({
@@ -95,7 +108,8 @@ export async function executeWorkflowTool(
       endpoint: endpoint.endpoint,
       definition: resolution.definition,
       prompt: typeof params.prompt === "string" ? params.prompt : "",
-      workingDir: workingDirOf(params.path, ctx.cwd),
+      workspace: params.path,
+      preview: params.preview === true,
       toolCallId,
       runInBackground: params.run_in_background === true,
       signal,
@@ -108,11 +122,6 @@ export async function executeWorkflowTool(
       nudges: coordinator,
     },
   );
-}
-
-/** `path` is the run's working directory; anything but a usable string is the session's own. */
-function workingDirOf(path: unknown, cwd: string): string {
-  return typeof path === "string" && path.trim() !== "" ? path : cwd;
 }
 
 /**

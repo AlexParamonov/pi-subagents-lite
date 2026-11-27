@@ -49,6 +49,7 @@ export default defineConfig({
     tabWidth: 2,
     useTabs: false,
     sortPackageJson: false,
-    ignorePatterns: ["**/*.md", ".github/**", "tasks/**"],
+    // The wave 1 captures under this path are the server's own fixture files, vendored byte for byte.
+    ignorePatterns: ["**/*.md", ".github/**", "tasks/**", "test/workflows/recorded/repository-workflow/**"],
   },
 });

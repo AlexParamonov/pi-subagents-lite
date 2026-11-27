@@ -19,6 +19,8 @@ import { SHORT_ID_LENGTH, type AgentRecord } from "../../src/types.js";
 import type {
   WorkflowClient,
   WorkflowOutcome,
+  WorkflowPlan,
+  WorkflowPreview,
   WorkflowStop,
   WorkflowView,
 } from "../../src/workflows/workflow-client.js";
@@ -32,6 +34,15 @@ const WITH_KEY = mintEndpoint("http://127.0.0.1:4100", KEY);
 const REMOTE_ID = "wf-remote-1";
 const DECLARED = { text: "The declared output", termination_reason: "final_answer", usage: {} };
 
+/** The plan a preview answers with: the resolved wiring of the selected graph, and no run. */
+const PLAN: WorkflowPlan = {
+  name: "scratch-check",
+  entryNode: "check",
+  outputNode: "check",
+  workspacePath: "/srv/scratch-checkout",
+  nodes: [{ id: "check", strategy: "docker_command", tools: [] }],
+};
+
 type Result = AgentToolResult<Record<string, unknown>>;
 
 /** The create answer the endpoint gives: the run's remote id, or the reason it refused. */
@@ -39,7 +50,9 @@ type WorkflowCreate = Awaited<ReturnType<WorkflowClient["create"]>>;
 
 /** A client whose every answer the test hands over by hand. */
 interface FakeClient extends WorkflowClient {
-  creates: { prompt: string; definition: Record<string, unknown>; workingDir: string }[];
+  creates: { prompt: string; definition: Record<string, unknown>; workspace?: unknown }[];
+  /** What each `preview` call was asked for, in order. */
+  previews: { prompt: string; definition: Record<string, unknown>; workspace?: unknown }[];
   /** One entry per `monitor` call, in order: the view each call was given. */
   views: WorkflowView[];
   stops: number;
@@ -57,6 +70,8 @@ interface FakeClient extends WorkflowClient {
 
 interface FakeOptions {
   create?: WorkflowCreate;
+  /** What the endpoint answers a preview request with; a plan unless the test says otherwise. */
+  preview?: WorkflowPreview;
   /** Hold the create answer until `releaseCreate`, so a shutdown can overtake it. */
   holdCreate?: boolean;
   /** Hold the stop answer until `releaseStop`, so a shutdown can overtake that too. */
@@ -68,6 +83,7 @@ interface FakeOptions {
 
 function fakeClient(options: FakeOptions = {}): FakeClient {
   const creates: FakeClient["creates"] = [];
+  const previews: FakeClient["previews"] = [];
   const views: WorkflowView[] = [];
   const stopSignals: (AbortSignal | undefined)[] = [];
   const waiters = new Set<(outcome: WorkflowOutcome) => void>();
@@ -76,11 +92,12 @@ function fakeClient(options: FakeOptions = {}): FakeClient {
   let stopAnswer = options.stop ?? { ok: true, status: "stopped" };
   const client: FakeClient = {
     creates,
+    previews,
     views,
     stops: 0,
     stopSignals,
     async create(request) {
-      creates.push({ prompt: request.prompt, definition: request.definition, workingDir: request.workingDir });
+      creates.push({ prompt: request.prompt, definition: request.definition, workspace: request.workspace });
       if (!options.holdCreate) return options.create ?? { ok: true, workflowId: REMOTE_ID };
       return new Promise<WorkflowCreate>((resolve) => {
         heldCreate = resolve;
@@ -90,6 +107,10 @@ function fakeClient(options: FakeOptions = {}): FakeClient {
       const answer = heldCreate;
       heldCreate = undefined;
       answer?.(create);
+    },
+    async preview(request) {
+      previews.push({ prompt: request.prompt, definition: request.definition, workspace: request.workspace });
+      return options.preview ?? { ok: true, plan: PLAN };
     },
     monitor(_id, view) {
       views.push(view);
@@ -156,7 +177,7 @@ function run(
       endpoint: ENDPOINT,
       definition: { name: "audit", nodes: [] },
       prompt: "Review changes",
-      workingDir: "/srv/checkout",
+      workspace: "/srv/checkout",
       toolCallId: "call-1",
       ...overrides,
     },
@@ -203,15 +224,93 @@ async function started(client: FakeClient): Promise<WorkflowView> {
   return client.views.at(-1)!;
 }
 
+describe("a preview request", () => {
+  it("reports the resolved plan and claims no run", async () => {
+    const manager = new AgentManager();
+    const client = fakeClient();
+    const { enrolled, nudges } = recordingEnrollment();
+
+    const result = await run(client, manager, { preview: true }, { nudges });
+
+    expect(result.isError ?? false).toBe(false);
+    expect(text(result)).toContain("docker_command");
+    expect(text(result)).toContain("/srv/scratch-checkout");
+    expect(text(result)).toContain("tools: none");
+    expect(text(result)).toMatch(/no run/i);
+    // The run lifecycle is untouched: no create, no monitor, no record, no settlement notification.
+    expect(client.creates).toEqual([]);
+    expect(client.views).toEqual([]);
+    expect(client.stops).toBe(0);
+    expect(manager.listAgents()).toEqual([]);
+    expect(enrolled).toEqual(new Set());
+  });
+
+  it("sends the preview for the workspace the call named", async () => {
+    const client = fakeClient();
+
+    await run(client, new AgentManager(), { preview: true });
+
+    expect(client.previews).toEqual([
+      { prompt: "Review changes", definition: { name: "audit", nodes: [] }, workspace: "/srv/checkout" },
+    ]);
+    expect(client.creates).toEqual([]);
+  });
+
+  it("reports a refused preview as the call's error and records nothing", async () => {
+    const manager = new AgentManager();
+    const client = fakeClient({
+      preview: { ok: false, error: "Workflow endpoint " + ENDPOINT.name + " refused the preview: no such graph" },
+    });
+
+    const result = await run(client, manager, { preview: true });
+
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("refused the preview");
+    expect(manager.listAgents()).toEqual([]);
+  });
+
+  it("previews instead of launching when the caller also asked for the background", async () => {
+    const manager = new AgentManager();
+    const client = fakeClient();
+    const { enrolled, nudges } = recordingEnrollment();
+
+    const result = await run(client, manager, { preview: true, runInBackground: true }, { nudges });
+
+    expect(text(result)).toContain("docker_command");
+    expect(client.creates).toEqual([]);
+    expect(manager.listAgents()).toEqual([]);
+    expect(enrolled).toEqual(new Set());
+  });
+
+  it("sends nothing for a preview the caller had already cancelled", async () => {
+    const client = fakeClient();
+    const abort = new AbortController();
+    abort.abort();
+
+    const result = await run(client, new AgentManager(), { preview: true, signal: abort.signal });
+
+    expect(result.isError).toBe(true);
+    expect(client.previews).toEqual([]);
+  });
+});
+
 describe("a foreground run's record and result", () => {
-  it("asks the endpoint for the run with the frozen definition and working directory", async () => {
+  it("asks the endpoint for the run with the frozen definition and the chosen workspace", async () => {
     const client = fakeClient();
 
     void run(client);
 
     expect(client.creates).toEqual([
-      { prompt: "Review changes", definition: { name: "audit", nodes: [] }, workingDir: "/srv/checkout" },
+      { prompt: "Review changes", definition: { name: "audit", nodes: [] }, workspace: "/srv/checkout" },
     ]);
+  });
+
+  it("asks for a run with no workspace when the caller named no path", async () => {
+    const client = fakeClient();
+
+    void run(client, new AgentManager(), { workspace: undefined });
+
+    expect(client.creates).toEqual([{ prompt: "Review changes", definition: { name: "audit", nodes: [] } }]);
   });
 
   it("settles with the server's terminal result, beside the progress the stream carried", async () => {

@@ -1,13 +1,15 @@
 /**
  * workflow-client.ts: The HTTP client for one Workflow run.
  *
- * `create` pushes a run, `monitor` follows it (SSE for display, GET for state), `stop` asks for a
+ * `create` pushes a run; `preview` asks the same route what that run would do, answered by a plan and
+ * nothing else. `monitor` follows a created run (SSE for display, GET for state), `stop` asks for a
  * kill. Run state comes from GET alone (ADR-0013); the stream is display-only and its event ids are
  * never read. This per-run client retains retry pacing across hand-backs; the run record retains
  * progress and observation health. The tool waiter only views the run and may return before it ends.
  * Every failure comes back as a domain result, never as an HTTP or transport exception.
  */
 
+import { isAbsolute } from "node:path";
 import { errorMessage } from "../utils.ts";
 import { targetCarriesCredential } from "./endpoints.ts";
 import { createPublicText } from "./public-text.ts";
@@ -17,15 +19,44 @@ import { StreamView } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
 import type { WorkflowEndpoint } from "./endpoints.ts";
 
-/** What a run needs: the prompt, the parsed Workflow file, and the working directory to inject. */
+/** What a run needs: the prompt, the parsed Workflow file, and the workspace the caller chose. */
 export interface WorkflowRunRequest {
   prompt: string;
   /** Parsed Workflow file. Its top-level `endpoint` key selects the endpoint and is never sent. */
   definition: Record<string, unknown>;
-  workingDir: string;
+  /**
+   * The workspace the caller chose, supplied verbatim from the tool's `path`. `undefined` means none
+   * was chosen and the request carries no `workspace` field at all; a supplied value that is not an
+   * absolute directory is refused before the request, and nothing here ever supplies a directory of
+   * its own.
+   */
+  workspace?: unknown;
 }
 
 export type WorkflowCreate = { ok: true; workflowId: string } | { ok: false; error: string };
+
+/**
+ * One node of the endpoint's plan: the strategy it resolved to and the tools it granted. An empty
+ * grant is the answer "no tools", not a missing one.
+ */
+export interface WorkflowPlanNode {
+  id: string;
+  strategy: string;
+  tools: readonly string[];
+}
+
+/** The endpoint's resolved wiring for a submitted graph: what a preview answers with, and no run. */
+export interface WorkflowPlan {
+  name: string | null;
+  entryNode: string | null;
+  outputNode: string | null;
+  /** The workspace the endpoint resolved, or `null` when the request selected none. */
+  workspacePath: string | null;
+  nodes: readonly WorkflowPlanNode[];
+}
+
+/** What a preview request leaves the caller: the endpoint's plan, or the reason there is none. */
+export type WorkflowPreview = { ok: true; plan: WorkflowPlan } | { ok: false; error: string };
 
 /** UTF-8 byte cap the endpoint enforces with a 422; checked before anything is sent. */
 const PROMPT_MAX_BYTES = 10_000;
@@ -91,6 +122,8 @@ export type WorkflowStop = { ok: true; status: StopStatus } | { ok: false; error
 
 export interface WorkflowClient {
   create(request: WorkflowRunRequest): Promise<WorkflowCreate>;
+  /** The same authenticated create body with `dry_run` set: the endpoint's plan, and no run to follow. */
+  preview(request: WorkflowRunRequest): Promise<WorkflowPreview>;
   monitor(workflowId: string, view: WorkflowView): Promise<WorkflowOutcome>;
   /** `signal` cancels the local wait for the acknowledgement; it retracts nothing already sent. */
   stop(workflowId: string, signal?: AbortSignal): Promise<WorkflowStop>;
@@ -211,35 +244,52 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
   }
 
   /**
-   * The endpoint's own reason for refusing something: its `error` field, or nothing. A body that is
-   * not a refusal - a run's state, its journal - is never a reason, and quoting it publishes run data
-   * as if the endpoint had explained itself.
+   * The endpoint's own reason for refusing something, in the fields it sends to explain itself:
+   * `errors[]` with its `code`, `field` and `message`, else the one-line `error`. A body with neither
+   * says nothing - its bytes are never quoted, because a route's body carries run data as often as it
+   * carries an explanation, and a refusal that had one put it in these fields.
    */
   function reason(body: string): string | null {
-    const stated = parseError(body);
-    return stated === null ? null : published.bounded(stated);
+    const stated = parseRecord(body);
+    const errors = errorsOf(stated);
+    if (errors.length > 0)
+      return errors
+        .map(refusalLine)
+        .map((line) => published.bounded(line))
+        .join("; ");
+    const message = field(stated, "error");
+    return message === undefined ? null : published.bounded(message);
   }
 
-  /** What a create or stop rejection answered; a body with no `error` field is quoted as its words. */
-  function rejection(body: string): string {
-    const stated = reason(body) ?? published.bounded(body);
-    return stated === "" ? "no reason given" : stated;
+  /** Why a request never left this client, in text that is safe to publish. */
+  function notSent(problem: string): string {
+    return published.shown(`Workflow request was not sent: ${problem}`);
+  }
+
+  /** The endpoints to choose between, when a request that never answered makes that the question. */
+  function endpointSuffix(): string {
+    const names = options.endpointNames ?? [];
+    return names.length === 0 ? "" : ` Configured endpoints: ${names.join(", ")}.`;
+  }
+
+  /** A refusal the caller can read: the endpoint's structured reason, or a generic diagnostic. */
+  function refusal(status: number, body: string): string {
+    return `HTTP ${status}: ${reason(body) ?? UNSTRUCTURED_REFUSAL}`;
   }
 
   return {
     async create(request): Promise<WorkflowCreate> {
-      const invalid = promptProblem(request.prompt);
-      if (invalid) return { ok: false, error: published.shown(`Workflow run was not sent: ${invalid}`) };
+      const invalid = promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
+      if (invalid) return { ok: false, error: notSent(invalid) };
 
-      const sent = await answer("POST", "/api/workflows", JSON.stringify(runBody(request)));
+      const sent = await answer("POST", CREATE_ROUTE, JSON.stringify(runBody(request, false)));
       if (!sent.ok) {
         // Nothing answered, so the reader's question is which endpoint to send to. A rejection came
         // from the endpoint the run was sent to, and carries the server's own words alone.
-        const names = options.endpointNames ?? [];
-        return unknownOutcome(sent.reason, names.length === 0 ? "" : ` Configured endpoints: ${names.join(", ")}.`);
+        return unknownOutcome(sent.reason, endpointSuffix());
       }
       if (sent.status < 200 || sent.status >= 300) {
-        return { ok: false, error: fault("rejected the run", `HTTP ${sent.status}: ${rejection(sent.body)}`) };
+        return { ok: false, error: fault("rejected the run", refusal(sent.status, sent.body)) };
       }
       const workflowId = runId(sent.body);
       if (workflowId === null)
@@ -248,6 +298,42 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
       if (unusable) return unknownOutcome(unusable);
       lastKnown = "running";
       return { ok: true, workflowId };
+    },
+
+    async preview(request): Promise<WorkflowPreview> {
+      const invalid = promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
+      if (invalid) return { ok: false, error: notSent(invalid) };
+
+      // The same route and the same body a run takes, with `dry_run` added: a preview is a question
+      // about this graph, not a second dispatcher.
+      const sent = await answer("POST", CREATE_ROUTE, JSON.stringify(runBody(request, true)));
+      if (!sent.ok)
+        return {
+          ok: false,
+          error: fault(
+            "has no preview to report",
+            `${sent.reason}. The preview request was sent once and not retried.${endpointSuffix()}`,
+          ),
+        };
+      if (sent.status < 200 || sent.status >= 300) {
+        return { ok: false, error: fault("refused the preview", refusal(sent.status, sent.body)) };
+      }
+      // A preview is the 200 preview shape and nothing else: another 2xx - a create receipt, an
+      // accepted that names nothing - is not an answer about this graph, even when its body carries
+      // a plan-shaped object. The completeness check is relative to this request, because the
+      // workspace a plan owes is the one this request selected.
+      const plan = sent.status === 200 ? readPlan(sent.body, workspaceField(request.workspace) !== null) : null;
+      // An answer this client cannot read as a plan is never a create to follow and never a request to
+      // send again: only the endpoint decides what a preview is, and it already answered.
+      if (plan === null)
+        return {
+          ok: false,
+          error: fault(
+            "answered no preview plan",
+            "the response carried no plan this client can read; the preview request was sent once and not retried",
+          ),
+        };
+      return { ok: true, plan };
     },
 
     async monitor(workflowId, view): Promise<WorkflowOutcome> {
@@ -334,8 +420,8 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
     if (!sent.ok)
       return stopFailure("did not answer the stop request", sent.reason, "the endpoint did not answer the request");
     if (sent.status < 200 || sent.status >= 300) {
-      const refusal = `HTTP ${sent.status}: ${rejection(sent.body)}`;
-      return stopFailure("refused the stop request", refusal, refusal);
+      const refusalText = refusal(sent.status, sent.body);
+      return stopFailure("refused the stop request", refusalText, refusalText);
     }
     const status = stopStatus(sent.body);
     if (!status)
@@ -580,9 +666,11 @@ function segmentOf(id: string): string | null {
   return encoded === "" || encoded === "." || encoded === ".." ? null : encoded;
 }
 
-function parseError(body: string): string | null {
-  return field(parseRecord(body), "error") ?? null;
-}
+/** The one route a run or its preview is submitted on. */
+const CREATE_ROUTE: Route = "/api/workflows";
+
+/** What an endpoint that answers a refusal with neither `errors[]` nor `error` is said to have done. */
+const UNSTRUCTURED_REFUSAL = "the endpoint gave no structured reason for the refusal";
 
 function promptProblem(prompt: string): string | null {
   if (prompt.trim() === "") return "a workflow run needs a non-empty prompt";
@@ -593,14 +681,110 @@ function promptProblem(prompt: string): string | null {
   return null;
 }
 
-function runBody(request: WorkflowRunRequest): { prompt: string; workflow_config: unknown } {
+/** The create body: the graph as authored, plus the request-level fields the caller's choice selects. */
+function runBody(request: WorkflowRunRequest, dryRun: boolean): Record<string, unknown> {
   const { endpoint: _endpoint, ...config } = request.definition;
-  const vars = config.prompt_vars;
+  const workspace = workspaceField(request.workspace);
   return {
     prompt: request.prompt,
-    workflow_config: {
-      ...config,
-      prompt_vars: { ...record(vars), working_dir: request.workingDir },
-    },
+    ...(dryRun ? { dry_run: true } : {}),
+    ...(workspace === null ? {} : { workspace }),
+    workflow_config: config,
   };
+}
+
+/** The request's `workspace` field, or nothing when the caller named no usable workspace. */
+function workspaceField(supplied: unknown): { mode: "path"; path: string } | null {
+  return typeof supplied === "string" && isAbsolute(supplied) ? { mode: "path", path: supplied } : null;
+}
+
+/** Why a supplied workspace cannot be sent; nothing when it is usable or omitted. */
+function workspaceProblem(supplied: unknown): string | null {
+  if (supplied === undefined || workspaceField(supplied) !== null) return null;
+  const given =
+    typeof supplied === "string"
+      ? `the path ${JSON.stringify(supplied)} is not an absolute directory`
+      : `the path was given as ${named(supplied)}, which is not a directory path`;
+  return `${given}; pass an absolute directory, or omit the path so the run carries no workspace at all`;
+}
+
+/** The refusal entries a body carries, in order; a body that sends none is not a structured refusal. */
+function errorsOf(payload: Record<string, unknown> | null): Record<string, unknown>[] {
+  const errors = payload?.errors;
+  if (!Array.isArray(errors)) return [];
+  return errors.map((entry) => record(entry)).filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
+/** One refusal entry as the caller reads it: what it failed on, the endpoint's words, and the code. */
+function refusalLine(entry: Record<string, unknown>): string {
+  const offender = field(entry, "field") ?? "the request";
+  const message = field(entry, "message") ?? "was refused";
+  const code = field(entry, "code");
+  return code === undefined ? `${offender}: ${message}` : `${offender}: ${message} (${code})`;
+}
+
+/**
+ * The plan a preview answered, or nothing when its body carries no complete plan for this request: a
+ * plan missing any wiring the caller is shown - a node's strategy, its tool grant, the selected
+ * workspace - would report wiring the endpoint never resolved, so it is an unreadable answer rather
+ * than a partial preview.
+ *
+ * `workspaceSelected` is what makes completeness relative to the request: the endpoint names the
+ * workspace it was given and answers `null` when it was given none.
+ */
+function readPlan(body: string, workspaceSelected: boolean): WorkflowPlan | null {
+  const plan = record(parseRecord(body)?.plan);
+  // An admitted graph always has at least one node, so a plan naming none says nothing about wiring.
+  if (!plan || !Array.isArray(plan.nodes) || plan.nodes.length === 0) return null;
+  const nodes: WorkflowPlanNode[] = [];
+  for (const entry of plan.nodes) {
+    const node = planNode(entry);
+    // A node this client cannot fully read makes the whole plan unreadable: a partial plan would
+    // report the wiring of a graph the endpoint did not answer with.
+    if (node === null) return null;
+    nodes.push(node);
+  }
+  const workspacePath = workspaceOf(plan, workspaceSelected);
+  if (workspacePath === undefined) return null;
+  return {
+    name: field(plan, "name") ?? null,
+    entryNode: field(plan, "entry_node") ?? null,
+    outputNode: field(plan, "output_node") ?? null,
+    workspacePath,
+    nodes,
+  };
+}
+
+/**
+ * The workspace the plan resolves, or `undefined` when it does not answer this request's: a nameable
+ * path where the request selected one, and nothing where it selected none. The path is the endpoint's
+ * own canonical spelling, so it is reported and never compared with the value that was sent.
+ */
+function workspaceOf(plan: Record<string, unknown>, workspaceSelected: boolean): string | null | undefined {
+  const selected = plan.workspace;
+  if (selected === undefined || selected === null) return workspaceSelected ? undefined : null;
+  return field(record(selected), "path");
+}
+
+/**
+ * One plan node's resolved wiring, or nothing when it leaves any of it unstated: the id the caller
+ * reads the node by, the strategy the endpoint resolved, and the tools it granted.
+ */
+function planNode(value: unknown): WorkflowPlanNode | null {
+  const node = record(value);
+  if (!node) return null;
+  const id = field(node, "id");
+  const strategy = field(node, "strategy");
+  if (!id || !strategy || !Array.isArray(node.tools)) return null;
+  const tools = node.tools.filter((tool): tool is string => typeof tool === "string");
+  // A grant naming anything but a tool name is a wiring this client cannot report.
+  return tools.length === node.tools.length ? { id, strategy, tools } : null;
+}
+
+/** A supplied value named in a message: strings quoted, anything else by its kind. */
+function named(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (value === null) return "null";
+  if (typeof value === "object") return Array.isArray(value) ? "a list" : "an object";
+  return `a ${typeof value}`;
 }

@@ -15,12 +15,23 @@ discovery (the `Workflow` tool schema lists each file's `name`/`description`),
 so sending the parsed config per run is one HTTP body and makes "what runs"
 exactly "what's on disk".
 
-The same reasoning places run context in the config we already own: the tool's
-`path` param travels as an injected workflow-level `prompt_vars.working_dir`
-entry rather than a new API field, and is interpolated server-side in prompt
-text only (`${working_dir}`; prompt vars are deliberately invisible to param
-resolution, and `context_messages` are never interpolated). The briefing
-teaches prompt-text reach only.
+The same reasoning places run context in the request we already own: the
+`path` param is the run's `workspace`, sent when and only when the caller chose
+a directory, and prompt vars are forwarded exactly as the authored file has
+them. Previewing that graph is the same authenticated body with `dry_run` set,
+so the create route stays the only dispatcher.
+
+## Amendment (2026-11-27)
+
+`path` first travelled as an injected `prompt_vars.working_dir` entry, with the
+session's current directory filling in when the caller named none. Wave 1 of
+the anagen-x repository (`tasks/workflow-runs-on-repos`) made the workspace an
+admission input: a run takes a lease on the path it names, so a prompt variable
+cannot carry it, and an implicit session directory would lease whatever the
+session happened to sit in. The carrier is now the request-level `workspace`
+field with no default, and `dry_run` previews the same body. What this decision
+settled - push the whole parsed file per run, no server-side registry - is
+unchanged.
 
 ## Trade-off
 

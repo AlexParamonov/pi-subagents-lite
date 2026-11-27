@@ -319,6 +319,11 @@ export interface EndpointOptions {
   holdStop?: boolean;
   /** Create rejection: captured status and body. */
   rejection?: RecordedResponse;
+  /**
+   * Answer the create POST with these captured bytes instead of the 201 - a preview's 200 plan, for
+   * instance. Takes precedence over `rejection`.
+   */
+  createAnswer?: RecordedResponse;
   /** Stop refusal: a persistent response or a sequence consumed before accepting Stop again. */
   stopRejection?: RecordedResponse | RecordedResponse[];
   /**
@@ -456,6 +461,8 @@ export async function endpoint(options: EndpointOptions = {}): Promise<TestEndpo
       } else if (options.redirect) {
         res.writeHead(307, { location: options.redirect });
         res.end();
+      } else if (options.createAnswer) {
+        answer(options.createAnswer);
       } else if (options.rejection) {
         answer(options.rejection);
       } else {

@@ -17,6 +17,9 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - To prove a trigger, keep competing triggers inactive; to prove a transition, exercise both sides and the actual event order.
 - Assert effects at their destination (drained queue, persisted transcript, painted frame), not an intermediate queue or returned value.
 - Derive fixtures from production builders and platform behaviour. Handcraft only intentional edge shapes; keep mocks faithful to dependency edge cases.
+- Vendor another repository's fixture verbatim and keep it out of the formatter; substitute its placeholders explicitly and pin the shape at load, so a re-vendor fails loudly instead of quietly widening the contract.
+- Re-vendor by diffing the whole corpus against the named source commit, not only the field the source note describes: other source commits ride along, and a half-revendored corpus contradicts its own README. Prove byte-identity with `cmp`/hashes of the blobs.
+- An assertion whose expected text is read from the same fixture as the rendered text only bites where the client can alter it, so pin the whole rendered item (per-entry bound included), not an id or count.
 - When changing a contract or presentation, grep all callers and committed pins, then update them in the same change. Verify dependency claims against source and declarations.
 - Compare base and changed behaviour over the real input set before claiming a path is unchanged. Report mutation runs by their `FAIL` lines.
 - For timing tests, await meaningful milestones instead of polling or advancing clocks before work is scheduled. Restore fake timers in `afterEach`.
@@ -24,6 +27,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 ## Boundaries, data, and lifecycle
 
 - Validate the assembled value at the boundary that acts on it; preserve invalid, omitted, and explicitly declared values until that boundary decides.
+- Accept a response only on the status its contract names, and require every field a report reads from it: an optional field degrades into a rendered blank that looks like an answer. Where the counterpart answers absence for a value the request did not select, judge completeness against the request, not the body alone.
 - In layered config, invalid values must not collapse into absence and inherit a fallback. Enforce constraints at every entry point and warn only where the validating layer has evidence.
 - Put guards on the authoritative state transition, not correlated text, callbacks, or a write that can later be bypassed. Derive context-dependent values at read time.
 - Keep one effective guard per invariant and make it probeable. Before adding another guard, check whether an existing one already owns the invariant.

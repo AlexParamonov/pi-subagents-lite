@@ -96,6 +96,15 @@ function newestWorkflowParameterDescription(): string {
   return property?.description ?? "";
 }
 
+function parameterDescription(name: string): string {
+  const property = workflowRegistrations().at(-1)?.parameters.properties[name] as { description?: string };
+  return property?.description ?? "";
+}
+
+function toolDescription(): string {
+  return workflowRegistrations().at(-1)?.description ?? "";
+}
+
 /** Call the tool through the registration the main agent sees. */
 function runTool(params: Record<string, unknown>): Promise<AgentToolResult<Record<string, unknown>>> {
   const tool = workflowRegistrations().at(-1);
@@ -219,6 +228,21 @@ describe("Workflow endpoint", () => {
 
     expect(refusal).toContain('"test" (workflows.endpoints[test].url)');
     expect(sent).toEqual([]);
+  });
+});
+
+describe("Workflow tool help", () => {
+  // US-22: an omitted path is the caller choosing no workspace, so the text the model reads has to
+  // rule out the one default that used to fill the gap.
+  it("says an omitted path submits no workspace and the session cwd is never one", async () => {
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+
+    for (const help of [parameterDescription("path"), toolDescription()]) {
+      expect(help).toMatch(/omit/i);
+      expect(help).toMatch(/no workspace/i);
+      expect(help).toMatch(/session/i);
+    }
+    expect(parameterDescription("path")).toMatch(/absolute/i);
   });
 });
 
