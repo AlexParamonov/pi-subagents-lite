@@ -26,6 +26,13 @@ describe("public text", () => {
     expect(createPublicText().shown(`auth ${KEY}`)).toBe(`auth ${KEY}`);
   });
 
+  // A key of no bytes, whether written empty or spelled only in control sequences, is that same absence
+  // and not a needle: a needle of no bytes opens a span of nothing at every position of the scan.
+  it("leaves text alone when the endpoint's key has no bytes of its own", () => {
+    expect(createPublicText("").shown(`auth ${KEY}`)).toBe(`auth ${KEY}`);
+    expect(createPublicText("\u001B[0m").shown("auth \u001B[0mx")).toBe("auth x");
+  });
+
   it("redacts a key the endpoint split with a control sequence", () => {
     const text = createPublicText(KEY);
 

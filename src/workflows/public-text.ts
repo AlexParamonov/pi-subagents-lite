@@ -44,11 +44,12 @@ export interface PublicText {
 
 export function createPublicText(apiKey?: string): PublicText {
   // Both sides are sanitized before the comparison, so a key that itself carries a control
-  // character is still found in text that lost it.
-  const needle = apiKey === undefined ? undefined : plainText(apiKey);
+  // character is still found in text that lost it. A needle of no bytes is no needle: it opens a span of
+  // nothing at every position, and the scan below can never advance past one.
+  const needle = apiKey === undefined ? "" : plainText(apiKey);
   const sanitized = (text: string): string => {
     const stripped = plainText(text);
-    return needle === undefined ? stripped : redact(stripped, needle);
+    return needle === "" ? stripped : redact(stripped, needle);
   };
   return {
     shown: sanitized,
