@@ -612,3 +612,40 @@ describe("contract: child session announced on the parent's event bus", () => {
     await disposeChildSession(child);
   });
 });
+
+describe("contract: a skills whitelist reaches package-contributed skills", () => {
+  it("lists the skill Pi resolves from a configured package, by name and description", async () => {
+    registerAgents(
+      new Map([
+        [
+          "contract-package-skill",
+          { name: "contract-package-skill", description: "", systemPrompt: "", skills: ["pkg-skill"] },
+        ],
+      ]),
+    );
+    const workspace = makeWorkspace("package-skill");
+    const packageDir = path.join(path.dirname(workspace.project), "pkg");
+    const skillDir = path.join(packageDir, "skills", "pkg-skill");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(packageDir, "package.json"),
+      JSON.stringify({ name: "fixture-package", pi: { skills: ["./skills"] } }),
+    );
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: pkg-skill\ndescription: Contributed by the fixture package\n---\n\nBody.",
+    );
+    workspace.writeGlobalSettings({ packages: [packageDir] });
+
+    const { session } = await createChildSession(parentCtx(workspace.project), "contract-package-skill", {
+      pi: stubPi(),
+      cwd: workspace.project,
+    });
+
+    expect(session.systemPrompt).toContain("<name>pkg-skill</name>");
+    expect(session.systemPrompt).toContain("<description>Contributed by the fixture package</description>");
+    expect(session.systemPrompt).not.toContain("not found");
+
+    await disposeChildSession(session);
+  });
+});

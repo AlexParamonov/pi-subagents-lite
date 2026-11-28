@@ -1,8 +1,9 @@
 /**
- * skill-loader.test.ts — Tests for skill loading and prompt integration.
+ * skill-loader.test.ts — Tests for skill resolution and prompt integration.
  *
- * Pi's loadSkills/loadSkillsFromDir are mocked to isolate from system skills.
- * Filesystem and prompt formatting use their real implementations.
+ * Which locations a skill name resolves in is Pi's decision (package manager + loadSkills), so the
+ * "skill discovery" block runs those for real against fixture workspaces. The remaining blocks stub
+ * Pi's loadSkills: they pin how an already-resolved skill becomes prompt metadata, not where it came from.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
@@ -13,22 +14,21 @@ import { preloadSkills, loadSkillMeta, loadAllSkills } from "../../src/prompt/sk
 import { buildAgentPrompt } from "../../src/prompt/prompts.js";
 import type { AgentConfig } from "../../src/agents/types.js";
 import type { EnvInfo } from "../../src/types.js";
-import type { Skill, SourceInfo } from "@earendil-works/pi-coding-agent";
+import { SettingsManager, type Skill, type SourceInfo } from "@earendil-works/pi-coding-agent";
 import { createSkillDir, createFlatSkill } from "../fixtures.js";
 
-const { mockLoadSkills, mockLoadSkillsFromDir } = vi.hoisted(() => ({
-  mockLoadSkills: vi.fn(),
-  mockLoadSkillsFromDir: vi.fn(),
-}));
+const { mockLoadSkills } = vi.hoisted(() => ({ mockLoadSkills: vi.fn() }));
 
 vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@earendil-works/pi-coding-agent")>()),
   loadSkills: mockLoadSkills,
-  loadSkillsFromDir: mockLoadSkillsFromDir,
 }));
 
 let fixtureRoot: string;
 let tmpDir: string;
+/** Fixture agent dir, via PI_CODING_AGENT_DIR, so no test reads the developer's own config. */
+let agentDir: string;
+let previousAgentDirEnv: string | undefined;
 
 /** Build a minimal Skill object for mocking. */
 function makeSkill(
@@ -47,19 +47,30 @@ function makeSkill(
   };
 }
 
+/** A SettingsManager for the fixture project, with the given agent settings and trust state. */
+function settingsFor(project: string, settings: Record<string, unknown>, projectTrusted: boolean): SettingsManager {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify(settings));
+  return SettingsManager.create(project, agentDir, { projectTrusted });
+}
+
 beforeEach(() => {
   fixtureRoot = mkdtempSync(join(tmpdir(), "skill-test-"));
   mkdirSync(join(fixtureRoot, ".git"));
   tmpDir = join(fixtureRoot, "project");
   mkdirSync(tmpDir);
+  agentDir = join(fixtureRoot, "agent");
+  mkdirSync(agentDir);
+  previousAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
 
   // Default: no skills from any source
   mockLoadSkills.mockReturnValue({ skills: [], diagnostics: [] });
-  mockLoadSkillsFromDir.mockReturnValue({ skills: [], diagnostics: [] });
 });
 
 afterEach(() => {
   rmSync(fixtureRoot, { recursive: true, force: true });
+  if (previousAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDirEnv;
   vi.clearAllMocks();
 });
 
@@ -68,111 +79,107 @@ afterEach(() => {
 /* ------------------------------------------------------------------ */
 
 describe("loadAllSkills", () => {
-  it("loads from .pi/skills via loadSkills (Pi defaults)", () => {
+  it("returns the skills Pi resolved for the workspace", async () => {
     const tddSkill = makeSkill("tdd", "TDD workflow", join(tmpDir, ".pi", "skills", "tdd", "SKILL.md"));
     mockLoadSkills.mockReturnValue({ skills: [tddSkill], diagnostics: [] });
 
-    const result = loadAllSkills(tmpDir);
+    const result = await loadAllSkills(tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("tdd");
-    expect(mockLoadSkills).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cwd: tmpDir,
-        includeDefaults: true,
-      }),
-    );
-  });
-
-  it("loads ancestor .agents/skills via loadSkillsFromDir", () => {
-    const agentsSkill = makeSkill(
-      "agents-skill",
-      "From agents",
-      join(tmpDir, ".agents", "skills", "agents-skill", "SKILL.md"),
-    );
-    mockLoadSkillsFromDir.mockReturnValue({ skills: [agentsSkill], diagnostics: [] });
-
-    const result = loadAllSkills(tmpDir);
-
-    expect(result.some((s) => s.name === "agents-skill")).toBe(true);
-    expect(mockLoadSkillsFromDir).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dir: join(tmpDir, ".agents", "skills"),
-        source: "agents",
-      }),
-    );
-  });
-
-  it("filters root .md files from .agents/skills directories", () => {
-    const rootSkill = makeSkill("root-skill", "Root level", join(tmpDir, ".agents", "skills", "root-skill.md"));
-    const dirSkill = makeSkill("dir-skill", "Dir level", join(tmpDir, ".agents", "skills", "dir-skill", "SKILL.md"));
-    const agentsSkillsDir = join(tmpDir, ".agents", "skills");
-    mockLoadSkillsFromDir.mockImplementation(({ dir }: { dir: string }) => {
-      // Only return skills for the tmpDir's .agents/skills
-      if (dir === agentsSkillsDir) return { skills: [rootSkill, dirSkill], diagnostics: [] };
-      return { skills: [], diagnostics: [] };
-    });
-
-    const result = loadAllSkills(tmpDir);
-
-    // Root .md file should be filtered out (parent === skillsRoot)
-    expect(result.some((s) => s.name === "root-skill")).toBe(false);
-    expect(result.some((s) => s.name === "dir-skill")).toBe(true);
-  });
-
-  it("gives ancestor .agents/skills higher precedence than defaults", () => {
-    const defaultSkill = makeSkill("tdd", "Default TDD", join(tmpDir, ".pi", "skills", "tdd", "SKILL.md"));
-    const agentsSkill = makeSkill("tdd", "Agents TDD", join(tmpDir, ".agents", "skills", "tdd", "SKILL.md"));
-    mockLoadSkills.mockReturnValue({ skills: [defaultSkill], diagnostics: [] });
-    mockLoadSkillsFromDir.mockReturnValue({ skills: [agentsSkill], diagnostics: [] });
-
-    const result = loadAllSkills(tmpDir);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].description).toBe("Agents TDD");
-  });
-
-  it("deduplicates by name (first match wins)", () => {
-    const skill1 = makeSkill("dup", "First", join(tmpDir, ".agents", "skills", "dup", "SKILL.md"));
-    const skill2 = makeSkill("dup", "Second", join(tmpDir, ".pi", "skills", "dup", "SKILL.md"));
-    mockLoadSkillsFromDir.mockReturnValue({ skills: [skill1], diagnostics: [] });
-    mockLoadSkills.mockReturnValue({ skills: [skill2], diagnostics: [] });
-
-    const result = loadAllSkills(tmpDir);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].description).toBe("First");
+    expect(mockLoadSkills).toHaveBeenCalledWith(expect.objectContaining({ cwd: tmpDir, includeDefaults: false }));
   });
 });
 
 /* ------------------------------------------------------------------ */
-/*  Git-root discovery (findGitRoot)                                   */
+/*  Skill discovery: the locations Pi resolves for a workspace        */
 /* ------------------------------------------------------------------ */
 
-describe("git root discovery", () => {
-  /** loadSkillsFromDir calls whose dir lives under the fixture scratch tree. */
-  function scratchLoadCalls(): string[] {
-    return mockLoadSkillsFromDir.mock.calls
-      .map(([args]) => (args as { dir: string }).dir)
-      .filter((dir) => dir.startsWith(fixtureRoot));
+/**
+ * Pi decides which locations a name resolves in: configured packages, the `skills` setting,
+ * `<cwd>/.pi/skills`, ancestor `.agents/skills` and the user directories. Pi's own loading is
+ * restored here, because a mocked loader would pin nothing about discovery.
+ */
+describe("skill discovery", () => {
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import("@earendil-works/pi-coding-agent")>(
+      "@earendil-works/pi-coding-agent",
+    );
+    mockLoadSkills.mockImplementation(actual.loadSkills);
+  });
+
+  /** A local pi package contributing `maintain-tests`, with the agent settings that configure it. */
+  function makePackage(packageFilter?: Record<string, unknown>): {
+    skillFile: string;
+    settings: Record<string, unknown>;
+  } {
+    const packageDir = join(fixtureRoot, "packages", "be-reasonable");
+    const skillDir = join(packageDir, "skills", "maintain-tests");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      join(packageDir, "package.json"),
+      JSON.stringify({ name: "be-reasonable", pi: { skills: ["./skills"] } }),
+    );
+    writeFileSync(
+      join(skillDir, "SKILL.md"),
+      "---\nname: maintain-tests\ndescription: Keep tests on behaviour\n---\n\nAssert behaviour only.",
+    );
+    const configured = packageFilter ? { source: packageDir, ...packageFilter } : packageDir;
+    return { skillFile: join(skillDir, "SKILL.md"), settings: { packages: [configured] } };
   }
 
-  it("stops the walk at a .git directory (normal checkout)", () => {
-    mkdirSync(join(tmpDir, ".git"));
-    loadAllSkills(tmpDir);
-    expect(scratchLoadCalls()).toEqual([join(tmpDir, ".agents", "skills")]);
+  it("resolves a skill contributed by a configured package", async () => {
+    const { skillFile, settings } = makePackage();
+
+    const [meta] = await loadSkillMeta(["maintain-tests"], tmpDir, settingsFor(tmpDir, settings, false));
+
+    expect(meta.description).toBe("Keep tests on behaviour");
+    expect(meta.location).toBe(skillFile);
   });
 
-  it("stops the walk at a .git file (worktree layout)", () => {
-    writeFileSync(join(tmpDir, ".git"), "gitdir: /elsewhere/worktree");
-    loadAllSkills(tmpDir);
-    expect(scratchLoadCalls()).toEqual([join(tmpDir, ".agents", "skills")]);
+  it("drops a package skill the settings filter switched off", async () => {
+    const { settings } = makePackage({ skills: [] });
+
+    const [meta] = await loadSkillMeta(["maintain-tests"], tmpDir, settingsFor(tmpDir, settings, false));
+
+    expect(meta.description).toBe('(Skill "maintain-tests" not found)');
   });
 
-  it("keeps walking past levels without .git until a root is found", () => {
-    loadAllSkills(tmpDir);
-    const calls = scratchLoadCalls();
-    expect(calls).toEqual([join(tmpDir, ".agents", "skills"), join(fixtureRoot, ".agents", "skills")]);
+  it("preloads the body of a package-contributed skill", async () => {
+    const { settings } = makePackage();
+
+    const [block] = await preloadSkills(["maintain-tests"], tmpDir, settingsFor(tmpDir, settings, false));
+
+    expect(block.content).toContain("Assert behaviour only.");
+  });
+
+  it("resolves a project skill from .pi/skills when the project is trusted", async () => {
+    createSkillDir(tmpDir, "proj-skill", "From the project", "Project body.");
+
+    const [meta] = await loadSkillMeta(["proj-skill"], tmpDir, settingsFor(tmpDir, {}, true));
+
+    expect(meta.description).toBe("From the project");
+  });
+
+  it("ignores an untrusted project's own skills", async () => {
+    createSkillDir(tmpDir, "proj-skill", "From the project", "Project body.");
+
+    const [meta] = await loadSkillMeta(["proj-skill"], tmpDir, settingsFor(tmpDir, {}, false));
+
+    expect(meta.description).toBe('(Skill "proj-skill" not found)');
+  });
+
+  it("resolves a skill from an ancestor .agents/skills directory", async () => {
+    const agentsSkillDir = join(tmpDir, ".agents", "skills", "anc-skill");
+    mkdirSync(agentsSkillDir, { recursive: true });
+    writeFileSync(
+      join(agentsSkillDir, "SKILL.md"),
+      "---\nname: anc-skill\ndescription: From .agents/skills\n---\n\nBody.",
+    );
+
+    const [meta] = await loadSkillMeta(["anc-skill"], tmpDir, settingsFor(tmpDir, {}, true));
+
+    expect(meta.description).toBe("From .agents/skills");
   });
 });
 
@@ -181,7 +188,7 @@ describe("git root discovery", () => {
 /* ------------------------------------------------------------------ */
 
 describe("preloadSkills", () => {
-  it("loads full content and extracts description from a skill directory", () => {
+  it("loads full content and extracts description from a skill directory", async () => {
     createSkillDir(tmpDir, "tdd", "Test-driven development workflow", "## TDD Steps\n1. Red\n2. Green\n3. Refactor");
     const tddPath = join(tmpDir, ".pi", "skills", "tdd", "SKILL.md");
     mockLoadSkills.mockReturnValue({
@@ -189,7 +196,7 @@ describe("preloadSkills", () => {
       diagnostics: [],
     });
 
-    const result = preloadSkills(["tdd"], tmpDir);
+    const result = await preloadSkills(["tdd"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("tdd");
@@ -198,7 +205,7 @@ describe("preloadSkills", () => {
     expect(result[0].content).toContain("1. Red");
   });
 
-  it("loads full content and extracts description from a flat skill file", () => {
+  it("loads full content and extracts description from a flat skill file", async () => {
     createFlatSkill(tmpDir, "debug", "Debugging workflow", "## Debug Steps\n1. Reproduce\n2. Isolate\n3. Fix");
     const debugPath = join(tmpDir, ".pi", "skills", "debug.md");
     mockLoadSkills.mockReturnValue({
@@ -206,7 +213,7 @@ describe("preloadSkills", () => {
       diagnostics: [],
     });
 
-    const result = preloadSkills(["debug"], tmpDir);
+    const result = await preloadSkills(["debug"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("debug");
@@ -214,8 +221,8 @@ describe("preloadSkills", () => {
     expect(result[0].content).toContain("## Debug Steps");
   });
 
-  it("returns error message for missing skill", () => {
-    const result = preloadSkills(["nonexistent"], tmpDir);
+  it("returns error message for missing skill", async () => {
+    const result = await preloadSkills(["nonexistent"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("nonexistent");
@@ -223,7 +230,7 @@ describe("preloadSkills", () => {
     expect(result[0].description).toBe("");
   });
 
-  it("returns empty description when Skill has no description", () => {
+  it("returns empty description when Skill has no description", async () => {
     const skillDir = join(tmpDir, ".pi", "skills", "plain");
     mkdirSync(skillDir, { recursive: true });
     const skillPath = join(skillDir, "SKILL.md");
@@ -233,18 +240,18 @@ describe("preloadSkills", () => {
       diagnostics: [],
     });
 
-    const result = preloadSkills(["plain"], tmpDir);
+    const result = await preloadSkills(["plain"], tmpDir, settingsFor(tmpDir, {}, true));
     expect(result[0].description).toBe("");
   });
 
-  it("handles file read errors gracefully", () => {
+  it("handles file read errors gracefully", async () => {
     const missingPath = join(tmpDir, ".pi", "skills", "gone", "SKILL.md");
     mockLoadSkills.mockReturnValue({
       skills: [makeSkill("gone", "Was here", missingPath)],
       diagnostics: [],
     });
 
-    const result = preloadSkills(["gone"], tmpDir);
+    const result = await preloadSkills(["gone"], tmpDir, settingsFor(tmpDir, {}, true));
     expect(result[0].content).toContain("not found");
     expect(result[0].description).toBe("");
   });
@@ -255,7 +262,7 @@ describe("preloadSkills", () => {
 /* ------------------------------------------------------------------ */
 
 describe("loadSkillMeta", () => {
-  it("returns metadata only from a skill directory", () => {
+  it("returns metadata only from a skill directory", async () => {
     createSkillDir(tmpDir, "tdd", "Test-driven development workflow", "## TDD Steps\n1. Red\n2. Green\n3. Refactor");
     const tddPath = join(tmpDir, ".pi", "skills", "tdd", "SKILL.md");
     mockLoadSkills.mockReturnValue({
@@ -263,7 +270,7 @@ describe("loadSkillMeta", () => {
       diagnostics: [],
     });
 
-    const result = loadSkillMeta(["tdd"], tmpDir);
+    const result = await loadSkillMeta(["tdd"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("tdd");
@@ -272,7 +279,7 @@ describe("loadSkillMeta", () => {
     expect(result[0].location).not.toContain("TDD Steps");
   });
 
-  it("returns metadata from a flat skill file", () => {
+  it("returns metadata from a flat skill file", async () => {
     createFlatSkill(tmpDir, "debug", "Debugging workflow", "## Debug Steps\n1. Reproduce\n2. Isolate\n3. Fix");
     const debugPath = join(tmpDir, ".pi", "skills", "debug.md");
     mockLoadSkills.mockReturnValue({
@@ -280,7 +287,7 @@ describe("loadSkillMeta", () => {
       diagnostics: [],
     });
 
-    const result = loadSkillMeta(["debug"], tmpDir);
+    const result = await loadSkillMeta(["debug"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("debug");
@@ -288,8 +295,8 @@ describe("loadSkillMeta", () => {
     expect(result[0].location).toContain("debug.md");
   });
 
-  it("returns not-found description for missing skill", () => {
-    const result = loadSkillMeta(["nonexistent"], tmpDir);
+  it("returns not-found description for missing skill", async () => {
+    const result = await loadSkillMeta(["nonexistent"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("nonexistent");
@@ -297,7 +304,7 @@ describe("loadSkillMeta", () => {
     expect(result[0].location).toBe("");
   });
 
-  it("loads multiple skills metadata", () => {
+  it("loads multiple skills metadata", async () => {
     const tddPath = join(tmpDir, ".pi", "skills", "tdd", "SKILL.md");
     const debugPath = join(tmpDir, ".pi", "skills", "debug", "SKILL.md");
     mockLoadSkills.mockReturnValue({
@@ -305,7 +312,7 @@ describe("loadSkillMeta", () => {
       diagnostics: [],
     });
 
-    const result = loadSkillMeta(["tdd", "debug"], tmpDir);
+    const result = await loadSkillMeta(["tdd", "debug"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(2);
     expect(result[0].name).toBe("tdd");
@@ -314,21 +321,21 @@ describe("loadSkillMeta", () => {
     expect(result[1].description).toBe("Debug workflow");
   });
 
-  it("threads disableModelInvocation from loaded skill", () => {
+  it("threads disableModelInvocation from loaded skill", async () => {
     const skillPath = join(tmpDir, ".pi", "skills", "internal", "SKILL.md");
     mockLoadSkills.mockReturnValue({
       skills: [makeSkill("internal", "Internal tool", skillPath, { disableModelInvocation: true })],
       diagnostics: [],
     });
 
-    const result = loadSkillMeta(["internal"], tmpDir);
+    const result = await loadSkillMeta(["internal"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].disableModelInvocation).toBe(true);
   });
 
-  it("defaults disableModelInvocation to false for missing skill", () => {
-    const result = loadSkillMeta(["nonexistent"], tmpDir);
+  it("defaults disableModelInvocation to false for missing skill", async () => {
+    const result = await loadSkillMeta(["nonexistent"], tmpDir, settingsFor(tmpDir, {}, true));
 
     expect(result).toHaveLength(1);
     expect(result[0].disableModelInvocation).toBe(false);
@@ -366,7 +373,7 @@ function createProofSkill() {
 }
 
 describe("Prompt integration: whitelist excludes body", () => {
-  it("available_skills has metadata but NOT secret token", () => {
+  it("available_skills has metadata but NOT secret token", async () => {
     createProofSkill();
     const tddPath = join(tmpDir, ".pi", "skills", "proof-skill", "SKILL.md");
     mockLoadSkills.mockReturnValue({
@@ -374,7 +381,7 @@ describe("Prompt integration: whitelist excludes body", () => {
       diagnostics: [],
     });
 
-    const metas = loadSkillMeta(["proof-skill"], tmpDir);
+    const metas = await loadSkillMeta(["proof-skill"], tmpDir, settingsFor(tmpDir, {}, true));
     const prompt = buildAgentPrompt(baseConfig, tmpDir, env, { skillMetas: metas });
 
     expect(prompt).toContain("<available_skills>");
@@ -388,7 +395,7 @@ describe("Prompt integration: whitelist excludes body", () => {
 });
 
 describe("Prompt integration: preload in available_skills with content tag", () => {
-  it("Preloaded skill appears in available_skills with content tag", () => {
+  it("Preloaded skill appears in available_skills with content tag", async () => {
     createProofSkill();
     const tddPath = join(tmpDir, ".pi", "skills", "proof-skill", "SKILL.md");
     mockLoadSkills.mockReturnValue({
@@ -396,7 +403,7 @@ describe("Prompt integration: preload in available_skills with content tag", () 
       diagnostics: [],
     });
 
-    const blocks = preloadSkills(["proof-skill"], tmpDir);
+    const blocks = await preloadSkills(["proof-skill"], tmpDir, settingsFor(tmpDir, {}, true));
     const prompt = buildAgentPrompt(baseConfig, tmpDir, env, { skillBlocks: blocks });
 
     expect(prompt).toContain("<available_skills>");
@@ -411,7 +418,7 @@ describe("Prompt integration: preload in available_skills with content tag", () 
 });
 
 describe("Prompt integration: both together", () => {
-  it("metadata skill has no secret, preloaded skill has secret in content tag", () => {
+  it("metadata skill has no secret, preloaded skill has secret in content tag", async () => {
     createProofSkill();
     createSkillDir(tmpDir, "other-skill", "Another skill", "OTHER_SECRET_123");
 
@@ -425,8 +432,8 @@ describe("Prompt integration: both together", () => {
       diagnostics: [],
     });
 
-    const metas = loadSkillMeta(["proof-skill"], tmpDir);
-    const blocks = preloadSkills(["other-skill"], tmpDir);
+    const metas = await loadSkillMeta(["proof-skill"], tmpDir, settingsFor(tmpDir, {}, true));
+    const blocks = await preloadSkills(["other-skill"], tmpDir, settingsFor(tmpDir, {}, true));
     const prompt = buildAgentPrompt(baseConfig, tmpDir, env, { skillMetas: metas, skillBlocks: blocks });
 
     // Single available_skills block

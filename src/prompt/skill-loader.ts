@@ -1,26 +1,22 @@
 /**
- * skill-loader.ts — Load skills using Pi's exported APIs.
+ * skill-loader.ts — Resolve skills with Pi's own resource resolution.
  *
- * Aligns skill discovery with Pi so subagents see the same skills as the parent session.
- *
- * Roots, in precedence order (first match wins by name):
- *   1. Ancestor .agents/skills (cwd → git root, root .md files filtered out)
- *   2. ~/.agents/skills (root .md files filtered out)
- *   3. ~/.pi/agent/skills (Pi's user default)
- *   4. <cwd>/.pi/skills (Pi's project default)
- *
- * Pi's loadSkills handles: .gitignore/.ignore/.fdignore, symlinks (follow +
- * canonical-path dedup), YAML frontmatter, name validation.
- *
- * loadSkillsFromDir handles the same for individual .agents/skills directories.
- * Root .md files from .agents/skills are filtered out because Pi's "agents"
- * mode (no root files) is not exported.
+ * Pi's package manager returns every skill location for a workspace — configured packages, the
+ * `skills` setting, `<cwd>/.pi/skills`, ancestor `.agents/skills` and the user directories —
+ * already filtered by settings entries and project trust. `loadSkills` then reads them with Pi's
+ * own precedence (the first location holding a name wins) and its gitignore, symlink and
+ * frontmatter handling. A name in an agent's `skills:` therefore means the same thing here as it
+ * does in the parent session.
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { loadSkills, loadSkillsFromDir, type Skill } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
+import {
+  DefaultPackageManager,
+  getAgentDir,
+  loadSkills,
+  type SettingsManager,
+  type Skill,
+} from "@earendil-works/pi-coding-agent";
 import { isUnsafeName } from "../utils.ts";
 
 export interface PreloadedSkill {
@@ -39,107 +35,24 @@ export interface SkillMeta {
   content?: string;
 }
 
-/** Load all skills in precedence order, deduped by canonical path and name (first match wins). */
-export function loadAllSkills(cwd: string): Skill[] {
-  const resolvedCwd = resolve(cwd);
-
-  const ancestorsSkills = loadAncestorAgentsSkills(resolvedCwd);
-
-  const homeAgentsResult = loadSkillsFromDir({
-    dir: join(homedir(), ".agents", "skills"),
-    source: "agents",
-  });
-  const homeAgentsSkills = filterRootMdFiles(homeAgentsResult.skills, join(homedir(), ".agents", "skills"));
-
-  const defaultsResult = loadSkills({
-    cwd: resolvedCwd,
-    agentDir: join(homedir(), ".pi", "agent"),
-    skillPaths: [],
-    includeDefaults: true,
-  });
-
-  // Merge in precedence order: ancestors first, then home, then defaults.
-  // First match wins by name and by canonical path.
-  const nameSet = new Set<string>();
-  const realPathSet = new Set<string>();
-  const result: Skill[] = [];
-
-  for (const skill of [...ancestorsSkills, ...homeAgentsSkills, ...defaultsResult.skills]) {
-    const realPath = canonicalizePath(skill.filePath);
-    if (realPathSet.has(realPath) || nameSet.has(skill.name)) continue;
-    nameSet.add(skill.name);
-    realPathSet.add(realPath);
-    result.push(skill);
-  }
-
-  return result;
+/** Every skill Pi resolves for `cwd`, under `settingsManager`'s settings and project trust. */
+export async function loadAllSkills(cwd: string, settingsManager: SettingsManager): Promise<Skill[]> {
+  const agentDir = getAgentDir();
+  // A prompt build must never install a package, so a missing source is skipped: its skills stay
+  // unavailable, and the child session's own resource loader reports the install failure.
+  const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager }).resolve(async () => "skip");
+  const skillPaths = resolved.skills.filter((resource) => resource.enabled).map((resource) => resource.path);
+  // includeDefaults stays off: Pi's resolver already lists the default skill directories.
+  return loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false }).skills;
 }
 
-/**
- * Walk from cwd up to git root, loading skills from each .agents/skills directory.
- * Filters out root .md files (Pi's exported API doesn't support "agents" mode).
- */
-function loadAncestorAgentsSkills(resolvedCwd: string): Skill[] {
-  const gitRoot = findGitRoot(resolvedCwd);
-  const result: Skill[] = [];
-  let dir = resolvedCwd;
-
-  while (true) {
-    const agentsSkillsDir = join(dir, ".agents", "skills");
-    const dirResult = loadSkillsFromDir({
-      dir: agentsSkillsDir,
-      source: "agents",
-    });
-    result.push(...filterRootMdFiles(dirResult.skills, agentsSkillsDir));
-
-    if (dir === gitRoot) break;
-    const parent = resolve(dir, "..");
-    if (parent === dir) break; // filesystem root
-    dir = parent;
-  }
-
-  return result;
-}
-
-/**
- * Filter out root .md files from .agents/skills directories.
- *
- * loadSkillsFromDir always includes root .md files (includeRootFiles: true),
- * but .agents/skills directories should only contain subdirectory skills.
- * A root .md skill has a filePath whose parent is the skills root itself.
- */
-function filterRootMdFiles(skills: Skill[], skillsRoot: string): Skill[] {
-  const normalizedRoot = resolve(skillsRoot);
-  return skills.filter((skill) => {
-    const parent = resolve(skill.filePath, "..");
-    return parent !== normalizedRoot;
-  });
-}
-
-function findGitRoot(dir: string): string {
-  let current = resolve(dir);
-  while (true) {
-    // One constant-time existence probe per level; no directory listing.
-    // existsSync never throws (EACCES → false), so unreadable ancestors
-    // are skipped exactly like the old readdirSync catch-and-continue.
-    if (existsSync(join(current, ".git"))) return current;
-    const parent = resolve(current, "..");
-    if (parent === current) return current; // filesystem root
-    current = parent;
-  }
-}
-
-/** Resolve path to canonical form, following symlinks. Falls back to raw path. */
-function canonicalizePath(filePath: string): string {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return filePath;
-  }
-}
-
-export function preloadSkills(skillNames: string[], cwd: string): PreloadedSkill[] {
-  const skills = loadAllSkills(cwd);
+/** Load full skill content, for `preload_skills`. */
+export async function preloadSkills(
+  skillNames: string[],
+  cwd: string,
+  settingsManager: SettingsManager,
+): Promise<PreloadedSkill[]> {
+  const skills = await loadAllSkills(cwd, settingsManager);
   return skillNames.map((name) => {
     if (isUnsafeName(name)) {
       return { name, description: "", content: `(Skill "${name}" skipped: name contains path traversal characters)` };
@@ -168,8 +81,12 @@ export function preloadSkills(skillNames: string[], cwd: string): PreloadedSkill
  * Load skill metadata only (name, description, location) without full content.
  * Used for the skills whitelist — agent can read full content on-demand.
  */
-export function loadSkillMeta(skillNames: string[], cwd: string): SkillMeta[] {
-  const skills = loadAllSkills(cwd);
+export async function loadSkillMeta(
+  skillNames: string[],
+  cwd: string,
+  settingsManager: SettingsManager,
+): Promise<SkillMeta[]> {
+  const skills = await loadAllSkills(cwd, settingsManager);
   return skillNames.map((name) => {
     const match = skills.find((s) => s.name === name);
     if (!match) {

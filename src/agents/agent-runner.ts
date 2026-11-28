@@ -382,7 +382,7 @@ function resolveSystemPromptSources(
   return { mode, extras };
 }
 
-function buildPrompt(
+async function buildPrompt(
   type: SubagentType,
   agentConfig: ReturnType<typeof getAgentConfig>,
   config: ReturnType<typeof getConfig>,
@@ -390,13 +390,14 @@ function buildPrompt(
   env: EnvInfo,
   systemPromptMode: SystemPromptMode = "replace",
   resolverExtras: Pick<PromptExtras, "parentSystemPrompt" | "customSystemPrompt" | "contextFiles"> = {},
-): string {
+  settingsManager: SettingsManager,
+): Promise<string> {
   const extras: PromptExtras = { ...resolverExtras };
   if (Array.isArray(agentConfig?.preloadSkills)) {
-    extras.skillBlocks = preloadSkills(agentConfig.preloadSkills, cwd);
+    extras.skillBlocks = await preloadSkills(agentConfig.preloadSkills, cwd, settingsManager);
   }
   if (Array.isArray(config.skills)) {
-    extras.skillMetas = loadSkillMeta(config.skills, cwd);
+    extras.skillMetas = await loadSkillMeta(config.skills, cwd, settingsManager);
   }
   if (agentConfig) {
     return buildAgentPrompt(agentConfig, cwd, env, extras, systemPromptMode);
@@ -830,7 +831,16 @@ export async function createChildSession(
 
       const { mode, extras: promptExtras } = resolveSystemPromptSources(ctx, effectiveCwd, bufferNotify, agentConfig);
 
-      const systemPrompt = buildPrompt(type, agentConfig, config, effectiveCwd, env, mode, promptExtras);
+      const systemPrompt = await buildPrompt(
+        type,
+        agentConfig,
+        config,
+        effectiveCwd,
+        env,
+        mode,
+        promptExtras,
+        settingsManager,
+      );
       const { loader, reloadAndMap } = createResourceLoader(
         config,
         agentConfig,

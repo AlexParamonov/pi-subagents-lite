@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The experimental `Workflow` tool can preview a workflow. `preview: true` asks the endpoint to resolve the selected definition and report its wiring - each node's strategy and tools, and the workspace path - without creating a run. The wiring is reported only when the endpoint answers a complete plan for the request that was sent; any other answer comes back as the endpoint's refusal or as a protocol error, and the request is never sent again.
+
+### Changed
+
+- The `Workflow` tool's `path` is the run's workspace, sent to the endpoint as a request-level `workspace` field. An omitted `path` submits **no workspace at all**: the session's current directory is no longer injected as the `working_dir` prompt variable, so a workflow that works on a directory must be given one, or author `prompt_vars.working_dir` in its own file. A supplied `path` that is not an absolute directory is refused before any request.
+- A workflow refusal shows the endpoint's structured validation errors - field, message and code, every one of them in one report. A refusal with no structured reason is reported as a diagnostic naming the status, instead of quoting the response body.
+- These request changes need a workflow endpoint that runs this contract on the route every installed definition can select. If a server is rolled back behind them, turn the tool off (`workflows.enabled: false`) before rolling the server back.
+- A Subagent's `skills` and `preload_skills` names resolve through **Pi's own skill resolution**, the same as a normal session: skills contributed by a configured `packages` entry, the `skills` setting, `<cwd>/.pi/skills`, ancestor `.agents/skills` and the user directories. Before, the extension scanned skill directories itself, so naming a package's skill (for example `maintain-tests` from the `be-reasonable` package) listed it as `(Skill "maintain-tests" not found)`. Two consequences follow from using Pi's rules: a name found in several places now resolves by Pi's precedence (packages and project locations ahead of `~/.agents/skills`), and an **untrusted** project's own `.pi/skills` and `.agents/skills` no longer reach a Subagent's prompt.
+
 ## [1.20.0] - 2026-11-24
 
 ### Added
