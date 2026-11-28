@@ -5,7 +5,12 @@
  * it registers the vi.mock() calls before any src module loads.
  */
 import { vi, type Mock } from "vite-plus/test";
-import { DefaultResourceLoader, type AgentSession, type LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import {
+  DefaultResourceLoader,
+  type AgentSession,
+  type LoadExtensionsResult,
+  type Skill,
+} from "@earendil-works/pi-coding-agent";
 import type { Api, AssistantMessage, Model, UserMessage } from "@earendil-works/pi-ai";
 
 /* ------------------------------------------------------------------ */
@@ -72,6 +77,7 @@ const hoisted = vi.hoisted(() => ({
   mockExtractText: vi.fn(),
   mockPreloadSkills: vi.fn().mockReturnValue([]),
   mockLoadSkillMeta: vi.fn().mockReturnValue([]),
+  mockLoadAllSkills: vi.fn(async (): Promise<Skill[]> => []),
   mockCreateAgentSession: vi.fn(),
   mockDefaultResourceLoader: MockDefaultResourceLoader,
   mockGetAgentDir: vi.fn().mockReturnValue("/home/test/.pi/agent"),
@@ -103,6 +109,7 @@ export const mockModules = {
   mockExtractText: hoisted.mockExtractText,
   mockPreloadSkills: hoisted.mockPreloadSkills,
   mockLoadSkillMeta: hoisted.mockLoadSkillMeta,
+  mockLoadAllSkills: hoisted.mockLoadAllSkills,
   mockCreateAgentSession: hoisted.mockCreateAgentSession,
   mockDefaultResourceLoader: hoisted.mockDefaultResourceLoader,
   mockGetAgentDir: hoisted.mockGetAgentDir,
@@ -163,6 +170,7 @@ vi.mock("../../src/prompt/context.js", () => ({
 vi.mock("../../src/prompt/skill-loader.js", () => ({
   preloadSkills: mockModules.mockPreloadSkills,
   loadSkillMeta: mockModules.mockLoadSkillMeta,
+  loadAllSkills: mockModules.mockLoadAllSkills,
 }));
 
 vi.mock("../../src/shell.js", () => ({
@@ -235,6 +243,7 @@ export function resetMocks() {
   mockModules.mockExtractText.mockReturnValue("");
   mockModules.mockGetAgentDir.mockReturnValue("/home/test/.pi/agent");
   mockModules.mockPreloadSkills.mockReturnValue([]);
+  mockModules.mockLoadAllSkills.mockResolvedValue([]);
   mockModules.mockDefaultThinking = undefined;
   mockModules.mockLoadToolsImplicitly = true;
 }
