@@ -4,9 +4,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import fs from "node:fs";
-import { fakeCtx, fakePi as makeFakePi } from "../fixtures.js";
+import { fakeCtx, fakePi as makeFakePi, makeSkill } from "../fixtures.js";
 import { mockModules, defaultConfig, defaultAgentConfig, resetMocks, createMockSession } from "./agent-runner-mocks.js";
-import type { CreateAgentSessionOptions, Skill } from "@earendil-works/pi-coding-agent";
+import type { CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent";
 
 const fakePi = makeFakePi();
 
@@ -595,17 +595,8 @@ describe("runAgent — custom mode", () => {
 /* ------------------------------------------------------------------ */
 
 describe("runAgent — skill pool", () => {
-  /** One pool entry as Pi's resolver returns one; only these fields are read by the two lookups. */
-  const pool: Skill[] = [
-    {
-      name: "preloaded-skill",
-      description: "From the resolved pool",
-      filePath: "/skills/preloaded-skill/SKILL.md",
-      baseDir: "/skills",
-      sourceInfo: {} as Skill["sourceInfo"],
-      disableModelInvocation: false,
-    },
-  ];
+  // The skill loader is mocked here, so the pool only has to be the same array in both lookups' hands.
+  const pool = [makeSkill("preloaded-skill", "From the resolved pool", "/skills/preloaded-skill/SKILL.md")];
 
   beforeEach(() => {
     resetMocks();

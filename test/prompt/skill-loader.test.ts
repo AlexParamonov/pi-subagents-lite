@@ -12,35 +12,14 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { preloadSkills, loadSkillMeta, loadAllSkills } from "../../src/prompt/skill-loader.js";
-import { SettingsManager, type Skill } from "@earendil-works/pi-coding-agent";
-import { createSkillDir, createSkillPackage } from "../fixtures.js";
+import { SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createSkillDir, createSkillPackage, makeSkill } from "../fixtures.js";
 
 let fixtureRoot: string;
 let tmpDir: string;
 /** Fixture agent dir, via PI_CODING_AGENT_DIR, so no test reads the developer's own config. */
 let agentDir: string;
 let previousAgentDirEnv: string | undefined;
-
-/**
- * A pool entry as Pi's resolver returns one. Only name, description, filePath and
- * disableModelInvocation are read by the two lookups; baseDir and sourceInfo exist because pi's
- * Skill requires them.
- */
-function makeSkill(
-  name: string,
-  description: string,
-  filePath: string,
-  opts: { disableModelInvocation?: boolean } = {},
-): Skill {
-  return {
-    name,
-    description,
-    filePath,
-    baseDir: join(filePath, ".."),
-    sourceInfo: {} as Skill["sourceInfo"],
-    disableModelInvocation: opts.disableModelInvocation ?? false,
-  };
-}
 
 /** A SettingsManager for the fixture project, with the given agent settings and trust state. */
 function settingsFor(project: string, settings: Record<string, unknown>, projectTrusted: boolean): SettingsManager {

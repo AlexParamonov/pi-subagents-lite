@@ -11,6 +11,7 @@ import type {
   ExtensionCommandContext,
   ExtensionContext,
   ExtensionUIContext,
+  Skill,
 } from "@earendil-works/pi-coding-agent";
 import { shallowMerge, defaultUi, defaultSessionManager, defaultModel, defaultModelRegistry } from "./mock-utils.js";
 import type { TObject } from "typebox";
@@ -593,6 +594,26 @@ export function createSkillDir(tmpDir: string, name: string, description: string
   const skillFile = join(skillDir, "SKILL.md");
   writeFileSync(skillFile, content);
   return skillFile;
+}
+
+/**
+ * A skill pool entry as Pi's resolver returns one: `filePath` names the file, `baseDir` and
+ * `sourceInfo` exist because pi's `Skill` requires them.
+ */
+export function makeSkill(
+  name: string,
+  description: string,
+  filePath: string,
+  opts: { disableModelInvocation?: boolean } = {},
+): Skill {
+  return {
+    name,
+    description,
+    filePath,
+    baseDir: join(filePath, ".."),
+    sourceInfo: {} as Skill["sourceInfo"],
+    disableModelInvocation: opts.disableModelInvocation ?? false,
+  };
 }
 
 /**
