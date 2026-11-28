@@ -61,7 +61,7 @@ import { disposeChildSession } from "../../src/agents/session-teardown.js";
 import { importPiBuiltInExtensions } from "../agents/pi-builtin-registry.js";
 import { asExtensionAPI, asExtensionContext } from "../pi-boundaries.js";
 import { defaultSessionManager } from "../mock-utils.js";
-import { createSkillPackage } from "../fixtures.js";
+import { createSkillDir, createSkillPackage } from "../fixtures.js";
 
 /** One observed timeline entry, plus its payload when the line carries one. */
 interface Observed {
@@ -628,12 +628,7 @@ describe("contract: subagent skills in the system prompt", () => {
     const workspace = makeWorkspace(workspaceName);
     writeSkillPackage(workspace, "pkg-skill");
     if (projectSkill) {
-      const dir = path.join(workspace.project, ".pi", "skills", projectSkill);
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(
-        path.join(dir, "SKILL.md"),
-        `---\nname: ${projectSkill}\ndescription: From the project directory\n---\n\nBody.`,
-      );
+      createSkillDir(workspace.project, projectSkill, "From the project directory", "Body.");
     }
     const { session } = await createChildSession(parentCtx(workspace.project), agent.name, {
       pi: stubPi(),
