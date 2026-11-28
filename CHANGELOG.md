@@ -7,12 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The experimental `Workflow` tool can preview a workflow without creating a run.
+  - `preview: true` reports each node's strategy and tools and the workspace path, for a plan the endpoint answers complete for that exact request; any other answer is the endpoint's refusal or a protocol error, never a retry.
+
 ### Changed
 
-- The conversation viewer, and a record's result/error text viewer, now use the **whole terminal height** instead of 70% of it. An overlay paints over the surface behind it, so no rows are held back for it; the frame's own chrome (borders, header, footer) still comes out of that height, so a short terminal keeps its footer on screen instead of overflowing past the last line.
+- The `Workflow` tool's `path` is now the run's workspace, and an omitted `path` submits **no workspace at all**.
+  - Breaking: the session's directory is no longer injected as the `working_dir` prompt variable. Give the run a `path`, or author `prompt_vars.working_dir` in the definition.
+  - A `path` must be an absolute directory; the request is refused before it is sent, and `path` reaches the endpoint as the request-level `workspace` field.
+- A workflow refusal now lists every structured validation error the endpoint gave - field, message and code. When it gave none, the report names the status instead of quoting the response body.
+- These request changes need a workflow endpoint that runs this contract on the route every installed definition can select.
+  - If you roll a server back behind them, turn the tool off (`workflows.enabled: false`) before the rollback.
+- The conversation viewer and a record's result/error text viewer now use the **whole terminal height**. The old 70% cap held rows back for the surface an overlay covers anyway, so a short terminal keeps its footer on screen.
+- Some `Workflow` endpoint credentials are now refused when a run resolves them.
+  - A key that a published `[redacted]` marker can re-spell could survive redaction into model-visible text. The refusal names the endpoint and the setting, never the key: configure a different credential.
+  - Ordinary formats (base64, `sk-...`) are unaffected; about 2% of random printable-ASCII keys are refused.
 
 ### Fixed
 
+- A short endpoint `apiKey` like `red`, or `redacted` itself, no longer reports a refusal with a garbled marker (`the value is [[redacted]acted] here`).
 - A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it.
 - An agent that preloads a skill still sees its other skills listed. With `loadSkillsImplicitly` off, or an explicit `skills` list, a Subagent sees only what it names.
 - A Subagent no longer receives skills from an **untrusted** project, matching how its [other project resources](README.md#worktree-paths-and-trust) are ignored.
