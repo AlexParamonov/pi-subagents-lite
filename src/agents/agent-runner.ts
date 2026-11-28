@@ -388,20 +388,21 @@ async function buildPrompt(
   config: ReturnType<typeof getConfig>,
   cwd: string,
   env: EnvInfo,
+  settingsManager: SettingsManager,
   systemPromptMode: SystemPromptMode = "replace",
   resolverExtras: Pick<PromptExtras, "parentSystemPrompt" | "customSystemPrompt" | "contextFiles"> = {},
-  settingsManager: SettingsManager,
 ): Promise<string> {
   const extras: PromptExtras = { ...resolverExtras };
+  // Only a name list needs the pool: `skills: true` is Pi's own listing, and preload_skills is
+  // string[] | false. One resolution serves both lists; with neither, nothing is resolved.
   const preloadNames = agentConfig?.preloadSkills;
-  const skillNames = config.skills;
-  if (Array.isArray(preloadNames) || Array.isArray(skillNames)) {
-    // One resolution serves both lists; with neither list there is no pool and Pi's own listing applies.
+  const skillNames = Array.isArray(config.skills) ? config.skills : undefined;
+  if (preloadNames || skillNames) {
     const pool = await loadAllSkills(cwd, settingsManager);
-    if (Array.isArray(preloadNames)) {
+    if (preloadNames) {
       extras.skillBlocks = preloadSkills(pool, preloadNames);
     }
-    if (Array.isArray(skillNames)) {
+    if (skillNames) {
       extras.skillMetas = loadSkillMeta(pool, skillNames);
     }
   }
@@ -848,9 +849,9 @@ export async function createChildSession(
         config,
         effectiveCwd,
         env,
+        settingsManager,
         mode,
         promptExtras,
-        settingsManager,
       );
       const { loader, reloadAndMap } = createResourceLoader(
         config,
