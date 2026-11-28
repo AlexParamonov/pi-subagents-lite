@@ -141,8 +141,8 @@ describe("the rule swept over every credential the configuration admits", () => 
       ...SPLITS.slice(0, -1).map((at) => `${MARKER.slice(0, at)}${MARKER.slice(at + 1)}`),
     ]),
   ]);
-  // The empty word is not a credential (`USABLE_CREDENTIAL` is `+`-quantified), and a needle of no
-  // bytes at all is the one input this scan cannot answer.
+  // The empty word is not a credential (`USABLE_CREDENTIAL` is `+`-quantified), and the oracle below
+  // finds a needle of no bytes at every position, so it would report a copy no marker covers.
   const keys = [...shapes].filter((key) => key !== "" && !respellable(key));
 
   /** Texts short enough to sit anywhere in or beside a marker, and one marker with what an endpoint wrote round it. */
