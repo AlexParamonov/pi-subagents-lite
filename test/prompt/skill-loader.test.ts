@@ -134,10 +134,13 @@ describe("skill discovery", () => {
 /* ------------------------------------------------------------------ */
 
 describe("preloadSkills", () => {
-  it("loads full content and keeps the description", () => {
-    const skillPath = join(tmpDir, ".pi", "skills", "tdd", "SKILL.md");
-    mkdirSync(join(skillPath, ".."), { recursive: true });
-    writeFileSync(skillPath, "---\nname: tdd\n---\n\n## TDD Steps\n1. Red\n2. Green\n3. Refactor");
+  it("loads full content and keeps the pool's description", () => {
+    const skillPath = createSkillDir(
+      tmpDir,
+      "tdd",
+      "From the file frontmatter",
+      "## TDD Steps\n1. Red\n2. Green\n3. Refactor",
+    );
 
     const result = preloadSkills([makeSkill("tdd", "Test-driven development workflow", skillPath)], ["tdd"]);
 
@@ -145,7 +148,8 @@ describe("preloadSkills", () => {
       {
         name: "tdd",
         description: "Test-driven development workflow",
-        content: "---\nname: tdd\n---\n\n## TDD Steps\n1. Red\n2. Green\n3. Refactor",
+        content:
+          "---\nname: tdd\ndescription: From the file frontmatter\n---\n\n## TDD Steps\n1. Red\n2. Green\n3. Refactor",
       },
     ]);
   });
@@ -181,9 +185,7 @@ describe("preloadSkills", () => {
 
 describe("loadSkillMeta", () => {
   it("returns metadata only: the file is named, never read", () => {
-    const skillPath = join(tmpDir, ".pi", "skills", "tdd", "SKILL.md");
-    mkdirSync(join(skillPath, ".."), { recursive: true });
-    writeFileSync(skillPath, "---\nname: tdd\n---\n\nSECRET_BODY_MARKER");
+    const skillPath = createSkillDir(tmpDir, "tdd", "From the file frontmatter", "SECRET_BODY_MARKER");
 
     const result = loadSkillMeta([makeSkill("tdd", "TDD workflow", skillPath)], ["tdd"]);
 

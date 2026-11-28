@@ -583,13 +583,16 @@ export function makeResolvablePromise() {
 /* ------------------------------------------------------------------ */
 
 /**
- * Create a skill directory with SKILL.md in <tmpDir>/.pi/skills/<name>/.
+ * Create a skill directory with SKILL.md in <tmpDir>/.pi/skills/<name>/. Returns the SKILL.md path,
+ * the value a resolved pool entry carries.
  */
-export function createSkillDir(tmpDir: string, name: string, description: string, body: string) {
+export function createSkillDir(tmpDir: string, name: string, description: string, body: string): string {
   const skillDir = join(tmpDir, ".pi", "skills", name);
   mkdirSync(skillDir, { recursive: true });
   const content = `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
-  writeFileSync(join(skillDir, "SKILL.md"), content);
+  const skillFile = join(skillDir, "SKILL.md");
+  writeFileSync(skillFile, content);
+  return skillFile;
 }
 
 /**
