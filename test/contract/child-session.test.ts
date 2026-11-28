@@ -61,6 +61,7 @@ import { disposeChildSession } from "../../src/agents/session-teardown.js";
 import { importPiBuiltInExtensions } from "../agents/pi-builtin-registry.js";
 import { asExtensionAPI, asExtensionContext } from "../pi-boundaries.js";
 import { defaultSessionManager } from "../mock-utils.js";
+import { createSkillPackage } from "../fixtures.js";
 
 /** One observed timeline entry, plus its payload when the line carries one. */
 interface Observed {
@@ -618,16 +619,7 @@ describe("contract: subagent skills in the system prompt", () => {
   /** A local pi package contributing one skill, next to the fixture project. */
   function writeSkillPackage(workspace: Workspace, skillName: string): void {
     const packageDir = path.join(path.dirname(workspace.project), "pkg");
-    const skillDir = path.join(packageDir, "skills", skillName);
-    fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(packageDir, "package.json"),
-      JSON.stringify({ name: "fixture-package", pi: { skills: ["./skills"] } }),
-    );
-    fs.writeFileSync(
-      path.join(skillDir, "SKILL.md"),
-      `---\nname: ${skillName}\ndescription: Contributed by the fixture package\n---\n\nBody.`,
-    );
+    createSkillPackage(packageDir, skillName);
     workspace.writeGlobalSettings({ packages: [packageDir] });
   }
 

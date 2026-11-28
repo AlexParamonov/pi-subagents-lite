@@ -12,8 +12,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { preloadSkills, loadSkillMeta, loadAllSkills } from "../../src/prompt/skill-loader.js";
-import { SettingsManager, type Skill, type SourceInfo } from "@earendil-works/pi-coding-agent";
-import { createSkillDir } from "../fixtures.js";
+import { SettingsManager, type Skill } from "@earendil-works/pi-coding-agent";
+import { createSkillDir, createSkillPackage } from "../fixtures.js";
 
 let fixtureRoot: string;
 let tmpDir: string;
@@ -21,7 +21,11 @@ let tmpDir: string;
 let agentDir: string;
 let previousAgentDirEnv: string | undefined;
 
-/** Build a minimal Skill object. */
+/**
+ * A pool entry as Pi's resolver returns one. Only name, description, filePath and
+ * disableModelInvocation are read by the two lookups; baseDir and sourceInfo exist because pi's
+ * Skill requires them.
+ */
 function makeSkill(
   name: string,
   description: string,
@@ -33,7 +37,7 @@ function makeSkill(
     description,
     filePath,
     baseDir: join(filePath, ".."),
-    sourceInfo: {} as SourceInfo,
+    sourceInfo: {} as Skill["sourceInfo"],
     disableModelInvocation: opts.disableModelInvocation ?? false,
   };
 }
@@ -72,18 +76,9 @@ describe("skill discovery", () => {
     settings: Record<string, unknown>;
   } {
     const packageDir = join(fixtureRoot, "packages", "fixture-package");
-    const skillDir = join(packageDir, "skills", "fixture-skill");
-    mkdirSync(skillDir, { recursive: true });
-    writeFileSync(
-      join(packageDir, "package.json"),
-      JSON.stringify({ name: "fixture-package", pi: { skills: ["./skills"] } }),
-    );
-    writeFileSync(
-      join(skillDir, "SKILL.md"),
-      "---\nname: fixture-skill\ndescription: Provided by the fixture package\n---\n\nFixture body.",
-    );
+    const skillFile = createSkillPackage(packageDir, "fixture-skill");
     const configured = packageFilter ? { source: packageDir, ...packageFilter } : packageDir;
-    return { skillFile: join(skillDir, "SKILL.md"), settings: { packages: [configured] } };
+    return { skillFile, settings: { packages: [configured] } };
   }
 
   it("resolves a skill contributed by a configured package", async () => {
@@ -92,7 +87,7 @@ describe("skill discovery", () => {
     const pool = await loadAllSkills(tmpDir, settingsFor(tmpDir, settings, false));
 
     const skill = pool.find((s) => s.name === "fixture-skill");
-    expect(skill?.description).toBe("Provided by the fixture package");
+    expect(skill?.description).toBe("Contributed by the fixture package");
     expect(skill?.filePath).toBe(skillFile);
   });
 

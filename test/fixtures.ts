@@ -593,6 +593,24 @@ export function createSkillDir(tmpDir: string, name: string, description: string
 }
 
 /**
+ * Write a local pi package at `packageDir` contributing one skill directory, the shape pi's package
+ * manager resolves. Returns the SKILL.md path; the caller configures it as a package where needed.
+ * The skill description is "Contributed by the fixture package".
+ */
+export function createSkillPackage(packageDir: string, skillName: string): string {
+  const skillDir = join(packageDir, "skills", skillName);
+  mkdirSync(skillDir, { recursive: true });
+  const manifest = JSON.stringify({ name: "fixture-package", pi: { skills: ["./skills"] } });
+  writeFileSync(join(packageDir, "package.json"), manifest);
+  const skillFile = join(skillDir, "SKILL.md");
+  writeFileSync(
+    skillFile,
+    `---\nname: ${skillName}\ndescription: Contributed by the fixture package\n---\n\nFixture body.`,
+  );
+  return skillFile;
+}
+
+/**
  * The text trust boundary: no terminal control sequence, control character or bidi
  * control may survive into a painted frame. Assert on the frame as painted — a
  * reader that strips styling can strip the leak it is checking for.
