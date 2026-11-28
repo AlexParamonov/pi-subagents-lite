@@ -31,8 +31,6 @@ export interface SkillMeta {
   location: string;
   /** Whether the skill should be excluded from the <available_skills> prompt block. */
   disableModelInvocation: boolean;
-  /** Full skill content — present when the skill is preloaded. */
-  content?: string;
 }
 
 /** Every skill Pi resolves for `cwd`, under `settingsManager`'s settings and project trust. */
