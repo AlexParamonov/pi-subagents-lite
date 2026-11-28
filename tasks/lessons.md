@@ -57,6 +57,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Keep list state tied to live item identity when rows can change. Submenus need rebuild callbacks; SettingsList supports toggles, submenus, separators, and static display, not multi-step dialogs.
 - A user-visible hint must use the resolved binding and disappear when unbound. Width fallback ladders must include a rung that renders nothing.
 - An overlay owns the whole terminal height: hold nothing back for the surface it covers, but still subtract its own chrome, because a frame taller than the terminal loses its last composited line. State a scroll fixture's terminal height in the fixture, so it does not encode a production height rule.
+- A shared geometry helper is not the promise; each overlay's own chrome count is. Pin the painted frame's height against the terminal at every consumer of the helper, and pin it below the height where content rows run out: a test that slices the frame by fixed offsets keeps passing when a restyle adds a chrome row and pushes the footer off screen.
 
 ## Pi and dependency contracts
 
