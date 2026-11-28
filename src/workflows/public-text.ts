@@ -74,9 +74,7 @@ export function createPublicText(apiKey?: string): PublicText {
 function redact(stripped: string, needle: string): string {
   let out = "";
   for (let at = 0; at < stripped.length;) {
-    let end = -1;
-    if (stripped.startsWith(REDACTED, at)) end = at + REDACTED.length;
-    if (stripped.startsWith(needle, at)) end = Math.max(end, at + needle.length);
+    let end = spanEnd(stripped, at, needle);
     if (end < 0) {
       out += stripped[at];
       at++;
@@ -84,12 +82,17 @@ function redact(stripped: string, needle: string): string {
     }
     // Every span starting inside the one this position opens joins it, so a span never leaves a key's
     // own tail, or half a marker, standing past its end.
-    for (let inside = at + 1; inside < end; inside++) {
-      if (stripped.startsWith(needle, inside)) end = Math.max(end, inside + needle.length);
-      if (stripped.startsWith(REDACTED, inside)) end = Math.max(end, inside + REDACTED.length);
-    }
+    for (let inside = at + 1; inside < end; inside++) end = Math.max(end, spanEnd(stripped, inside, needle));
     out += REDACTED;
     at = end;
   }
   return out;
+}
+
+/** Where the span opening at `at` ends - a copy of the key, or of the marker - or -1 when none opens. */
+function spanEnd(text: string, at: number, needle: string): number {
+  let end = -1;
+  if (text.startsWith(REDACTED, at)) end = at + REDACTED.length;
+  if (text.startsWith(needle, at)) end = Math.max(end, at + needle.length);
+  return end;
 }
