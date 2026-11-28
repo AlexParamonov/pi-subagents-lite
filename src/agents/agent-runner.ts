@@ -492,6 +492,7 @@ function createResourceLoader(
   notify?: (msg: string) => void,
 ) {
   const extensions = config.extensions;
+  // skills: false or a whitelist means this extension renders the skill listing itself, so Pi loads none.
   const noSkills = config.skills === false || Array.isArray(config.skills);
   const preloadNames = agentConfig?.preloadSkills;
   const agentDir = getAgentDir();
@@ -511,6 +512,7 @@ function createResourceLoader(
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
     // A preloaded skill arrives in the prompt as content, so Pi must not also list it as metadata.
+    // When noSkills, Pi lists nothing and this is inert: it only applies to Pi's implicit listing.
     skillsOverride: Array.isArray(preloadNames)
       ? (base) => ({ ...base, skills: base.skills.filter((skill) => !preloadNames.includes(skill.name)) })
       : undefined,
