@@ -593,16 +593,6 @@ export function createSkillDir(tmpDir: string, name: string, description: string
 }
 
 /**
- * Create a flat skill file in <tmpDir>/.pi/skills/<name>.md.
- */
-export function createFlatSkill(tmpDir: string, name: string, description: string, body: string) {
-  const skillsDir = join(tmpDir, ".pi", "skills");
-  mkdirSync(skillsDir, { recursive: true });
-  const content = `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
-  writeFileSync(join(skillsDir, `${name}.md`), content);
-}
-
-/**
  * The text trust boundary: no terminal control sequence, control character or bidi
  * control may survive into a painted frame. Assert on the frame as painted — a
  * reader that strips styling can strip the leak it is checking for.
