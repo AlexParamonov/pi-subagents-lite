@@ -13,6 +13,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Pin behaviour, not copy, CSS, private methods, or fixture shape. Assert exact complete output when order or state matters.
 - A test must distinguish the relevant cases: include boundary and near-miss values, multiple items for plural claims, and inputs that make competing sources disagree.
 - Prove a guard is effective by mutating or removing it and checking the expected test fails. Green tests alone do not prove coverage.
+- Proving a test redundant needs the same proof as a guard: delete the test, mutate the production rule it covered, and check a surviving test fails. Deleting the last test for a rule can also orphan the only fixture that called it.
 - To prove a trigger, keep competing triggers inactive; to prove a transition, exercise both sides and the actual event order.
 - Assert effects at their destination (drained queue, persisted transcript, painted frame), not an intermediate queue or returned value.
 - Derive fixtures from production builders and platform behaviour. Handcraft only intentional edge shapes; keep mocks faithful to dependency edge cases.
@@ -59,6 +60,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Reuse host-owned helpers and dependency exports only when their built declarations publish them. Keep shared mocks aligned with the real module surface (`vi.importActual` plus targeted overrides).
 - In this project's tests, `pi.events` is a guarded facade; callbacks that wait on tracked promises must remove entries on both settlement outcomes.
 - Resolve resources through the host's resolver rather than a rescanned list of locations. The host carries package contributions, settings filters, and project trust, and a rescan silently drops all three; adopt the host's precedence for name collisions instead of keeping a local order.
+- Delete a mechanism's description with the mechanism. Model-facing text that enumerates removed locations sends the model to look where nothing lives, and no test catches stale prose.
 - A subagent's account of its own system prompt is not evidence. Read the assembled prompt (`session.systemPrompt`) or spawn a real session: a self-report once claimed a whole prompt section was absent while it was present.
 
 ## Project configuration and workflow
