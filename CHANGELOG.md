@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Compacting the main session no longer removes a background agent that completed moments earlier before the main agent has heard of it. The main agent can then still resume it with `MessageAgent` to ask for changes, and it stays in `AgentStatus` and `/agents`. Such an agent is kept until its report is delivered, and cleared by the next compaction or Clear done.
+
 ## [1.20.0] - 2026-11-24
 
 ### Added

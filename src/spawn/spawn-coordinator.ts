@@ -249,6 +249,11 @@ export class SpawnCoordinator {
     this.stopWaitingForTurn = undefined;
   }
 
+  /** Whether the agent's report has not reached the parent yet: until it has, the parent cannot act on it, so the record must stay resumable. */
+  hasPendingNudge(agentId: string): boolean {
+    return this.pendingNudges.has(agentId);
+  }
+
   /**
    * Called by AgentManager's onComplete callback (wired at session_start).
    * Owns the completion side-effects: nudge scheduling. The live view stays

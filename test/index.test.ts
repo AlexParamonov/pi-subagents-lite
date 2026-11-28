@@ -4,7 +4,7 @@
  * Full integration testing is manual via pi TUI.
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, type Mock } from "vite-plus/test";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll, type Mock } from "vite-plus/test";
 import { createMockExtensionAPI, fakeCtx, loadExtension, shellMock, type MockExtensionAPI } from "./fixtures";
 import type { CustomToolCallEvent } from "@earendil-works/pi-coding-agent";
 import type { ResolveModelOptions } from "../src/models/model-precedence.js";
@@ -12,6 +12,7 @@ import { registerAgentTool } from "../src/registration.js";
 import { getManager } from "../src/shell.js";
 import { withSubagentParent } from "../src/agents/subagent-context.js";
 import { asExtensionAPI } from "./pi-boundaries.js";
+import type { SpawnCoordinator } from "../src/spawn/spawn-coordinator.js";
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   DynamicBorder: class {},
@@ -414,7 +415,15 @@ describe("session_compact clears completed agents", () => {
   const compact = async () =>
     api.listeners.find((l) => l.event === "session_compact")!.handler({ type: "session_compact" }, fakeCtx());
 
+  const setCoordinator = async (c: Partial<SpawnCoordinator>) =>
+    (await import("../src/shell.js")).setCoordinator(c as SpawnCoordinator);
+
+  afterEach(async () => {
+    await setCoordinator({ spawn: vi.fn() });
+  });
+
   it("clears completed records only, like /agents → Clear done", async () => {
+    await setCoordinator({ hasPendingNudge: () => false });
     const manager = getManager() as unknown as { listAgents: Mock; clear: Mock };
     manager.clear = vi.fn();
     manager.listAgents.mockReturnValue(
@@ -422,6 +431,16 @@ describe("session_compact clears completed agents", () => {
         record(`a${i}`, s),
       ),
     );
+    await compact();
+    expect(manager.clear.mock.calls).toEqual([["a0"]]);
+    manager.listAgents.mockReturnValue([]);
+  });
+
+  it("keeps a completed record until its report has been delivered, so the main agent can still resume it", async () => {
+    await setCoordinator({ hasPendingNudge: (id: string) => id === "a1" });
+    const manager = getManager() as unknown as { listAgents: Mock; clear: Mock };
+    manager.clear = vi.fn();
+    manager.listAgents.mockReturnValue([record("a0", "completed"), record("a1", "completed")]);
     await compact();
     expect(manager.clear.mock.calls).toEqual([["a0"]]);
     manager.listAgents.mockReturnValue([]);
