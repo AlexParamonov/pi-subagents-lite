@@ -408,7 +408,8 @@ describe("ConversationViewer", () => {
     function setup() {
       const session = makeMockSession([{ role: "user", content: rows }]);
       const record = makeMockRecord({ execution: { settled: false, settlementCount: 0, session } });
-      const viewer = openViewer(session, record);
+      // 28 rows leaves the 30-row transcript 21 content rows, so there is a window to move.
+      const viewer = openViewer(session, record, { rows: 28 });
       viewer.render(80);
       return { viewer, session };
     }
@@ -476,6 +477,26 @@ describe("ConversationViewer", () => {
       viewer.handleInput("G");
       expect(hasRow(viewer, 29)).toBe(true);
       expect(hasRow(viewer, 0)).toBe(false);
+    });
+  });
+
+  describe("viewport height", () => {
+    /** The rows one frame of a short transcript paints, on a terminal of the given height. */
+    function frameRows(terminalRows: number): number {
+      const session = makeMockSession([{ role: "user", content: "hello" }]);
+      const record = makeMockRecord({ execution: { settled: false, settlementCount: 0, session } });
+      const viewer = openViewer(session, record, { rows: terminalRows });
+      const painted = viewer.render(80).length;
+      viewer.dispose();
+      return painted;
+    }
+
+    // The overlay paints over the surface behind it, so the box takes the whole terminal - and its own
+    // chrome comes out of that height, because pi composites a taller frame past its last line.
+    it("paints exactly the terminal height, chrome included", () => {
+      expect(frameRows(40)).toBe(40);
+      expect(frameRows(12)).toBe(12); // a short screen, where the share cap used to collapse the content
+      expect(frameRows(7)).toBe(7); // 7 rows is the chrome itself: no content rows, still a fitting frame
     });
   });
 
@@ -1052,8 +1073,8 @@ describe("ConversationViewer", () => {
     /** Collapsed calls show 3 body rows, expanded calls all 6. */
     const COLLAPSED = 3;
     const EXPANDED = 6;
-    /** Tall enough that one opened call fits, short enough that the transcript scrolls. */
-    const SCROLLABLE_ROWS = 32;
+    /** Tall enough that one opened call fits, short enough that the transcript scrolls: 15 content rows. */
+    const SCROLLABLE_ROWS = 22;
     function click(y: number, button: TuiMouseEvent["button"] = "left"): TuiMouseEvent {
       return {
         type: "click",

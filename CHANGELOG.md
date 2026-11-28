@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `Workflow` tool's `path` is the run's workspace, sent to the endpoint as a request-level `workspace` field. An omitted `path` submits **no workspace at all**: the session's current directory is no longer injected as the `working_dir` prompt variable, so a workflow that works on a directory must be given one, or author `prompt_vars.working_dir` in its own file. A supplied `path` that is not an absolute directory is refused before any request.
 - A workflow refusal shows the endpoint's structured validation errors - field, message and code, every one of them in one report. A refusal with no structured reason is reported as a diagnostic naming the status, instead of quoting the response body.
 - These request changes need a workflow endpoint that runs this contract on the route every installed definition can select. If a server is rolled back behind them, turn the tool off (`workflows.enabled: false`) before rolling the server back.
+- The conversation viewer, and a record's result/error text viewer, now use the **whole terminal height** instead of 70% of it. An overlay paints over the surface behind it, so no rows are held back for it; the frame's own chrome (borders, header, footer) still comes out of that height, so a short terminal keeps its footer on screen instead of overflowing past the last line.
 
 ### Fixed
 

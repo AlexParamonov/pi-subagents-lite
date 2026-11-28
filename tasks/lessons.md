@@ -47,6 +47,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Identify which component owns row fill and colour before changing rendering. Pin theme roles, not escape bytes; padded rows need a recording theme rather than inline markers.
 - Keep list state tied to live item identity when rows can change. Submenus need rebuild callbacks; SettingsList supports toggles, submenus, separators, and static display, not multi-step dialogs.
 - A user-visible hint must use the resolved binding and disappear when unbound. Width fallback ladders must include a rung that renders nothing.
+- An overlay owns the whole terminal height: hold nothing back for the surface it covers, but still subtract its own chrome, because a frame taller than the terminal loses its last composited line. State a scroll fixture's terminal height in the fixture, so it does not encode a production height rule.
 
 ## Pi and dependency contracts
 

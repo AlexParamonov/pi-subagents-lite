@@ -524,7 +524,8 @@ describe("showTextViewer — component behavior", () => {
     // Invoke the factory to get the component
     const doneFn = vi.fn();
     const component = asComponent(
-      factory!({ terminal: { rows: 40 } }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, null, doneFn),
+      // 28 rows leaves this viewer 23 content rows, so the fixtures below have something to scroll.
+      factory!({ terminal: { rows: 28 } }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, null, doneFn),
     );
     return { component, done: doneFn };
   }

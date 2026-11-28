@@ -2,11 +2,6 @@
  * overlay.ts — Geometry shared by the extension's overlays.
  */
 
-/** Floor for the content rows an overlay shows, however short the terminal is. */
-const MIN_VIEWPORT_ROWS = 3;
-/** Overlay height as a share of terminal rows, so the bordered box fits without clipping. */
-const HEIGHT_PCT = 70;
-
 /**
  * Columns a record's details ask for: twice the `min(80, terminal width)` pi gives an overlay with no width
  * of its own. pi clamps the result, so a narrow terminal gets its own width and never more.
@@ -14,10 +9,14 @@ const HEIGHT_PCT = 70;
 export const DETAILS_OVERLAY_COLUMNS = 160;
 
 /**
- * Content rows an overlay may paint: the capped window height minus its fixed
- * chrome (borders, header, footer). Each overlay counts its own chrome, so one
- * restyle cannot leave an overlay rendering more rows than the window shows.
+ * Content rows an overlay may paint:
+ * header, footer). Nothing is held back for the surface behind, because an overlay paints over it, but
+ * the chrome is part of the box's height and a frame taller than the terminal loses its bottom border.
+ * Each overlay counts its own chrome, so one restyle cannot leave an overlay rendering more rows than
+ * the window shows.
  */
 export function overlayViewportRows(terminalRows: number, chromeRows: number): number {
-  return Math.max(MIN_VIEWPORT_ROWS, Math.floor((terminalRows * HEIGHT_PCT) / 100) - chromeRows);
+  // shortcut: a terminal shorter than the chrome alone still overflows; upgrade by dropping header rows
+  // if a terminal that short turns out to be worth painting.
+  return Math.max(0, terminalRows - chromeRows);
 }
