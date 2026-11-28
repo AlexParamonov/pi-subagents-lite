@@ -631,10 +631,18 @@ describe("contract: subagent skills in the system prompt", () => {
     workspace.writeGlobalSettings({ packages: [packageDir] });
   }
 
-  async function spawnWith(agent: AgentConfig, workspaceName: string): Promise<AgentSession> {
+  async function spawnWith(agent: AgentConfig, workspaceName: string, projectSkill?: string): Promise<AgentSession> {
     registerAgents(new Map([[agent.name, agent]]));
     const workspace = makeWorkspace(workspaceName);
     writeSkillPackage(workspace, "pkg-skill");
+    if (projectSkill) {
+      const dir = path.join(workspace.project, ".pi", "skills", projectSkill);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "SKILL.md"),
+        `---\nname: ${projectSkill}\ndescription: From the project directory\n---\n\nBody.`,
+      );
+    }
     const { session } = await createChildSession(parentCtx(workspace.project), agent.name, {
       pi: stubPi(),
       cwd: workspace.project,
@@ -681,6 +689,71 @@ describe("contract: subagent skills in the system prompt", () => {
 
     expect(session.systemPrompt.match(/<name>pkg-skill<\/name>/g)).toHaveLength(1);
     expect(session.systemPrompt).toContain("<content>---\nname: pkg-skill");
+
+    await disposeChildSession(session);
+  });
+
+  it("leaves a preloading agent with only its preload when implicit skill loading is off", async () => {
+    contractStore.agent.loadSkillsImplicitly = false;
+    try {
+      const session = await spawnWith(
+        {
+          name: "contract-preload-explicit-off",
+          description: "",
+          systemPrompt: "",
+          extensions: false,
+          preloadSkills: ["pkg-skill"],
+        },
+        "preload-implicit-off",
+        "other-skill",
+      );
+
+      expect(session.systemPrompt).toContain("<content>---\nname: pkg-skill");
+      expect(session.systemPrompt).not.toContain("other-skill");
+
+      await disposeChildSession(session);
+    } finally {
+      contractStore.agent.loadSkillsImplicitly = true;
+    }
+  });
+
+  it("keeps a whitelisted skill listed when implicit skill loading is off", async () => {
+    // The setting only decides what an agent gets when it names no skills; naming one is explicit.
+    contractStore.agent.loadSkillsImplicitly = false;
+    try {
+      const session = await spawnWith(
+        { name: "contract-whitelist-off", description: "", systemPrompt: "", extensions: false, skills: ["pkg-skill"] },
+        "whitelist-implicit-off",
+      );
+
+      expect(session.systemPrompt).toContain("<name>pkg-skill</name>");
+      expect(session.systemPrompt).toContain("<description>Contributed by the fixture package</description>");
+
+      await disposeChildSession(session);
+    } finally {
+      contractStore.agent.loadSkillsImplicitly = true;
+    }
+  });
+
+  it("adds a preloaded skill without taking the rest of the listing away", async () => {
+    const session = await spawnWith(
+      {
+        name: "contract-preload-adds",
+        description: "",
+        systemPrompt: "",
+        extensions: false,
+        preloadSkills: ["pkg-skill"],
+      },
+      "preload-adds",
+      "other-skill",
+    );
+
+    // The preloaded skill arrives once, as content; the workspace's other skills stay listed.
+    expect(session.systemPrompt.match(/<name>pkg-skill<\/name>/g)).toHaveLength(1);
+    expect(session.systemPrompt).toContain("<content>---\nname: pkg-skill");
+    expect(session.systemPrompt).toContain("<name>other-skill</name>");
+    expect(session.systemPrompt).toContain("<description>From the project directory</description>");
+    expect(session.systemPrompt).not.toContain("<content>---\nname: other-skill");
 
     await disposeChildSession(session);
   });

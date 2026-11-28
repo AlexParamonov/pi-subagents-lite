@@ -491,7 +491,8 @@ function createResourceLoader(
   notify?: (msg: string) => void,
 ) {
   const extensions = config.extensions;
-  const noSkills = config.skills === false || Array.isArray(config.skills) || Array.isArray(agentConfig?.preloadSkills);
+  const noSkills = config.skills === false || Array.isArray(config.skills);
+  const preloadNames = agentConfig?.preloadSkills;
   const agentDir = getAgentDir();
   const loaderOpts: ConstructorParameters<typeof DefaultResourceLoader>[0] = {
     cwd,
@@ -508,6 +509,10 @@ function createResourceLoader(
     noContextFiles: true,
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
+    // A preloaded skill arrives in the prompt as content, so Pi must not also list it as metadata.
+    skillsOverride: Array.isArray(preloadNames)
+      ? (base) => ({ ...base, skills: base.skills.filter((skill) => !preloadNames.includes(skill.name)) })
+      : undefined,
     extensionsOverride: buildExtOverride(extensions, agentConfig?.excludeExtensions, notify),
   };
   const loader = new DefaultResourceLoader(loaderOpts);
