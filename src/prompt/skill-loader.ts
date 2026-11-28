@@ -44,7 +44,19 @@ export async function loadAllSkills(cwd: string, settingsManager: SettingsManage
   return loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false }).skills;
 }
 
-/** Load full skill content, for `preload_skills`. */
+/** A preloaded name the prompt cannot resolve: a placeholder line, never a failed prompt build. */
+function unresolvedPreload(name: string): PreloadedSkill {
+  return {
+    name,
+    description: "",
+    content: `(Skill "${name}" not found in .pi/skills/, .agents/skills/, or global skill locations)`,
+  };
+}
+
+/**
+ * Load full skill content for `preload_skills`: the trimmed file body, read from the resolved pool.
+ * A name that is unsafe, absent from the pool or unreadable becomes a placeholder instead.
+ */
 export function preloadSkills(pool: Skill[], skillNames: string[]): PreloadedSkill[] {
   return skillNames.map((name) => {
     if (isUnsafeName(name)) {
@@ -52,28 +64,17 @@ export function preloadSkills(pool: Skill[], skillNames: string[]): PreloadedSki
     }
     const match = pool.find((s) => s.name === name);
     if (!match) {
-      return {
-        name,
-        description: "",
-        content: `(Skill "${name}" not found in .pi/skills/, .agents/skills/, or global skill locations)`,
-      };
+      return unresolvedPreload(name);
     }
     try {
       return { name, description: match.description, content: readFileSync(match.filePath, "utf-8").trim() };
     } catch {
-      return {
-        name,
-        description: "",
-        content: `(Skill "${name}" not found in .pi/skills/, .agents/skills/, or global skill locations)`,
-      };
+      return unresolvedPreload(name);
     }
   });
 }
 
-/**
- * Load skill metadata only (name, description, location) without full content.
- * Used for the skills whitelist — agent can read full content on-demand.
- */
+/** Metadata for the skills whitelist: the skill file is never read, the agent reads it on demand. */
 export function loadSkillMeta(pool: Skill[], skillNames: string[]): SkillMeta[] {
   return skillNames.map((name) => {
     const match = pool.find((s) => s.name === name);
