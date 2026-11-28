@@ -650,19 +650,6 @@ describe("contract: subagent skills in the system prompt", () => {
     return session;
   }
 
-  it("lists a whitelisted skill Pi resolves from a configured package", async () => {
-    const session = await spawnWith(
-      { name: "contract-package-skill", description: "", systemPrompt: "", skills: ["pkg-skill"] },
-      "package-skill",
-    );
-
-    expect(session.systemPrompt).toContain("<name>pkg-skill</name>");
-    expect(session.systemPrompt).toContain("<description>Contributed by the fixture package</description>");
-    expect(session.systemPrompt).not.toContain("not found");
-
-    await disposeChildSession(session);
-  });
-
   it("lists the resolved skills for an agent that names none, as a normal session does", async () => {
     const session = await spawnWith(
       { name: "contract-implicit-skills", description: "", systemPrompt: "", extensions: false },
@@ -717,7 +704,7 @@ describe("contract: subagent skills in the system prompt", () => {
     }
   });
 
-  it("keeps a whitelisted skill listed when implicit skill loading is off", async () => {
+  it("lists a whitelisted package skill even when implicit skill loading is off", async () => {
     // The setting only decides what an agent gets when it names no skills; naming one is explicit.
     contractStore.agent.loadSkillsImplicitly = false;
     try {
