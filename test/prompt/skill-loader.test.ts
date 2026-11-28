@@ -163,13 +163,15 @@ describe("preloadSkills", () => {
     expect(result[0].content).toContain("path traversal");
   });
 
-  it("reports a pool entry whose file cannot be read", () => {
+  it("separates an unreadable skill file from an unresolved name", () => {
     const missingPath = join(tmpDir, ".pi", "skills", "gone", "SKILL.md");
 
-    const result = preloadSkills([makeSkill("gone", "Was here", missingPath)], ["gone"]);
+    const unreadable = preloadSkills([makeSkill("gone", "Was here", missingPath)], ["gone"]);
+    const unresolved = preloadSkills([], ["gone"]);
 
-    expect(result[0].content).toContain("not found");
-    expect(result[0].description).toBe("");
+    expect(unreadable[0].content).toContain("could not be read");
+    expect(unreadable[0].description).toBe("");
+    expect(unresolved[0].content).toContain("not found");
   });
 });
 

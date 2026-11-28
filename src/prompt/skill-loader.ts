@@ -53,14 +53,15 @@ function notFoundText(name: string): string {
   return `(Skill "${name}" not found)`;
 }
 
-/** A preloaded name the prompt cannot resolve: a placeholder line, never a failed prompt build. */
-function unresolvedPreload(name: string): PreloadedSkill {
-  return { name, description: "", content: notFoundText(name) };
+/** A resolved skill whose file did not yield its body: the name is fine, so the model must not hunt for it. */
+function unreadableText(name: string): string {
+  return `(Skill "${name}" was found but could not be read)`;
 }
 
 /**
  * Load full skill content for `preload_skills`: the trimmed file body, read from the resolved pool.
- * A name that is unsafe, absent from the pool or unreadable becomes a placeholder instead.
+ * A name that is unsafe, absent from the pool or unreadable becomes a placeholder instead, and the
+ * placeholder says which, so a model is never told to look for a skill it already has.
  */
 export function preloadSkills(pool: Skill[], skillNames: string[]): PreloadedSkill[] {
   return skillNames.map((name) => {
@@ -69,12 +70,12 @@ export function preloadSkills(pool: Skill[], skillNames: string[]): PreloadedSki
     }
     const match = pool.find((s) => s.name === name);
     if (!match) {
-      return unresolvedPreload(name);
+      return { name, description: "", content: notFoundText(name) };
     }
     try {
       return { name, description: match.description, content: readFileSync(match.filePath, "utf-8").trim() };
     } catch {
-      return unresolvedPreload(name);
+      return { name, description: "", content: unreadableText(name) };
     }
   });
 }
