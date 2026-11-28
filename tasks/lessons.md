@@ -58,6 +58,8 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - `pi.registerTool` replaces by name and refreshes tools; it has no unregister operation. Tool toggles therefore require restart; pin registered names and schema changes.
 - Reuse host-owned helpers and dependency exports only when their built declarations publish them. Keep shared mocks aligned with the real module surface (`vi.importActual` plus targeted overrides).
 - In this project's tests, `pi.events` is a guarded facade; callbacks that wait on tracked promises must remove entries on both settlement outcomes.
+- Resolve resources through the host's resolver rather than a rescanned list of locations. The host carries package contributions, settings filters, and project trust, and a rescan silently drops all three; adopt the host's precedence for name collisions instead of keeping a local order.
+- A subagent's account of its own system prompt is not evidence. Read the assembled prompt (`session.systemPrompt`) or spawn a real session: a self-report once claimed a whole prompt section was absent while it was present.
 
 ## Project configuration and workflow
 

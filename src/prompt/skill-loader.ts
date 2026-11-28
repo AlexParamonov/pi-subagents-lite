@@ -47,17 +47,12 @@ export async function loadAllSkills(cwd: string, settingsManager: SettingsManage
 }
 
 /** Load full skill content, for `preload_skills`. */
-export async function preloadSkills(
-  skillNames: string[],
-  cwd: string,
-  settingsManager: SettingsManager,
-): Promise<PreloadedSkill[]> {
-  const skills = await loadAllSkills(cwd, settingsManager);
+export function preloadSkills(pool: Skill[], skillNames: string[]): PreloadedSkill[] {
   return skillNames.map((name) => {
     if (isUnsafeName(name)) {
       return { name, description: "", content: `(Skill "${name}" skipped: name contains path traversal characters)` };
     }
-    const match = skills.find((s) => s.name === name);
+    const match = pool.find((s) => s.name === name);
     if (!match) {
       return {
         name,
@@ -81,14 +76,9 @@ export async function preloadSkills(
  * Load skill metadata only (name, description, location) without full content.
  * Used for the skills whitelist — agent can read full content on-demand.
  */
-export async function loadSkillMeta(
-  skillNames: string[],
-  cwd: string,
-  settingsManager: SettingsManager,
-): Promise<SkillMeta[]> {
-  const skills = await loadAllSkills(cwd, settingsManager);
+export function loadSkillMeta(pool: Skill[], skillNames: string[]): SkillMeta[] {
   return skillNames.map((name) => {
-    const match = skills.find((s) => s.name === name);
+    const match = pool.find((s) => s.name === name);
     if (!match) {
       return { name, description: `(Skill "${name}" not found)`, location: "", disableModelInvocation: false };
     }

@@ -25,7 +25,7 @@ import type { AgentUsage } from "./usage.ts";
 import { findModelInRegistry, GIT_EXEC_TIMEOUT_MS } from "../utils.ts";
 import { DEFAULT_AGENTS } from "./default-agents.ts";
 import { buildAgentPrompt, type PromptExtras } from "../prompt/prompts.ts";
-import { preloadSkills, loadSkillMeta } from "../prompt/skill-loader.ts";
+import { preloadSkills, loadSkillMeta, loadAllSkills } from "../prompt/skill-loader.ts";
 import { type EnvInfo, type RunCallbacks, type RunTunables, SHORT_ID_LENGTH } from "../types.ts";
 import type { SubagentType, SystemPromptMode } from "./types.ts";
 import { getManager, getStore } from "../shell.ts";
@@ -393,11 +393,17 @@ async function buildPrompt(
   settingsManager: SettingsManager,
 ): Promise<string> {
   const extras: PromptExtras = { ...resolverExtras };
-  if (Array.isArray(agentConfig?.preloadSkills)) {
-    extras.skillBlocks = await preloadSkills(agentConfig.preloadSkills, cwd, settingsManager);
-  }
-  if (Array.isArray(config.skills)) {
-    extras.skillMetas = await loadSkillMeta(config.skills, cwd, settingsManager);
+  const preloadNames = agentConfig?.preloadSkills;
+  const skillNames = config.skills;
+  if (Array.isArray(preloadNames) || Array.isArray(skillNames)) {
+    // One resolution serves both lists; with neither list there is no pool and Pi's own listing applies.
+    const pool = await loadAllSkills(cwd, settingsManager);
+    if (Array.isArray(preloadNames)) {
+      extras.skillBlocks = preloadSkills(pool, preloadNames);
+    }
+    if (Array.isArray(skillNames)) {
+      extras.skillMetas = loadSkillMeta(pool, skillNames);
+    }
   }
   if (agentConfig) {
     return buildAgentPrompt(agentConfig, cwd, env, extras, systemPromptMode);
