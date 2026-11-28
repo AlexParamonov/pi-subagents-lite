@@ -44,13 +44,18 @@ export async function loadAllSkills(cwd: string, settingsManager: SettingsManage
   return loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false }).skills;
 }
 
+/**
+ * The line a model reads when a name resolved to nothing. It names no locations on purpose: Pi
+ * resolves names from configured packages, the `skills` setting and the project and user
+ * directories, so listing three of them would send the model looking in the wrong place.
+ */
+function notFoundText(name: string): string {
+  return `(Skill "${name}" not found)`;
+}
+
 /** A preloaded name the prompt cannot resolve: a placeholder line, never a failed prompt build. */
 function unresolvedPreload(name: string): PreloadedSkill {
-  return {
-    name,
-    description: "",
-    content: `(Skill "${name}" not found in .pi/skills/, .agents/skills/, or global skill locations)`,
-  };
+  return { name, description: "", content: notFoundText(name) };
 }
 
 /**
@@ -79,7 +84,7 @@ export function loadSkillMeta(pool: Skill[], skillNames: string[]): SkillMeta[] 
   return skillNames.map((name) => {
     const match = pool.find((s) => s.name === name);
     if (!match) {
-      return { name, description: `(Skill "${name}" not found)`, location: "", disableModelInvocation: false };
+      return { name, description: notFoundText(name), location: "", disableModelInvocation: false };
     }
     return {
       name,
