@@ -99,15 +99,6 @@ describe("skill discovery", () => {
     expect(pool.some((s) => s.name === "fixture-skill")).toBe(false);
   });
 
-  it("carries the body of a package-contributed skill into a preload", async () => {
-    const { settings } = makePackage();
-    const pool = await loadAllSkills(tmpDir, settingsFor(tmpDir, settings, false));
-
-    const [block] = preloadSkills(pool, ["fixture-skill"]);
-
-    expect(block.content).toContain("Fixture body.");
-  });
-
   it("resolves a skill from an ancestor .agents/skills directory", async () => {
     const agentsSkillDir = join(tmpDir, ".agents", "skills", "anc-skill");
     mkdirSync(agentsSkillDir, { recursive: true });

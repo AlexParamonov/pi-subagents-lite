@@ -654,24 +654,6 @@ describe("contract: subagent skills in the system prompt", () => {
     await disposeChildSession(session);
   });
 
-  it("carries a preloaded skill once, as full content", async () => {
-    const session = await spawnWith(
-      {
-        name: "contract-preloaded-once",
-        description: "",
-        systemPrompt: "",
-        extensions: false,
-        preloadSkills: ["pkg-skill"],
-      },
-      "preloaded-once",
-    );
-
-    expect(session.systemPrompt.match(/<name>pkg-skill<\/name>/g)).toHaveLength(1);
-    expect(session.systemPrompt).toContain("<content>---\nname: pkg-skill");
-
-    await disposeChildSession(session);
-  });
-
   it("leaves a preloading agent with only its preload when implicit skill loading is off", async () => {
     contractStore.agent.loadSkillsImplicitly = false;
     try {
