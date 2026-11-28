@@ -167,11 +167,17 @@ vi.mock("../../src/prompt/context.js", () => ({
   extractText: mockModules.mockExtractText,
 }));
 
-vi.mock("../../src/prompt/skill-loader.js", () => ({
-  preloadSkills: mockModules.mockPreloadSkills,
-  loadSkillMeta: mockModules.mockLoadSkillMeta,
-  loadAllSkills: mockModules.mockLoadAllSkills,
-}));
+vi.mock("../../src/prompt/skill-loader.js", async (importActual) => {
+  // Spread, don't restate: a hand-listed stub that lags a new export fails only when a later test
+  // first reaches the missing one (tasks/lessons.md).
+  const actual = (await importActual()) as typeof import("../../src/prompt/skill-loader.js");
+  return {
+    ...actual,
+    preloadSkills: mockModules.mockPreloadSkills,
+    loadSkillMeta: mockModules.mockLoadSkillMeta,
+    loadAllSkills: mockModules.mockLoadAllSkills,
+  };
+});
 
 vi.mock("../../src/shell.js", () => ({
   getStore: () => ({

@@ -992,7 +992,7 @@ describe("foreground workflow execution", () => {
 
 describe("workflow run answered by recorded endpoint bytes", () => {
   // Every stream and body in this block is served verbatim out of `recorded/` (no `result:`,
-  // `states:` or `rejection:` construction), so a pass means the client read the bytes as the
+  // `states:` or `createAnswer:` construction), so a pass means the client read the bytes as the
   // workflow API answers them. `recorded/PROVENANCE.md` says which of them are captured and which
   // are the contract-derived declared-output payload. A recorded body keeps the run id it was taken
   // under, which need not be the id the endpoint handed this run: the client keys on its own create
@@ -1194,7 +1194,7 @@ describe("workflow run answered by recorded endpoint bytes", () => {
 
   for (const name of ["create-missing-prompt", "create-prompt-too-long", "create-config-not-object"]) {
     it(`surfaces the captured ${name.replace("create-", "")} rejection as the server states it`, async () => {
-      const remote = await server({ rejection: recordedResponse(name) });
+      const remote = await server({ createAnswer: recordedResponse(name) });
       install(remote);
       const tool = executable(await start());
 
@@ -1289,7 +1289,7 @@ describe("workflow selection", () => {
   it("lists each discovered workflow for selection", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Inspect repository changes"));
     write(join(ws.project, ".agents", "workflows", "release.yml"), workflow("release-review", "Review a release"));
-    write(join(ws.project, ".pi", "workflows", "security.yaml"), workflow("security-review", "Examine security"));
+    write(join(ws.project, ".agents", "workflows", "security.yaml"), workflow("security-review", "Examine security"));
     const description = selectionDescription(await start());
 
     for (const needle of [
@@ -1304,15 +1304,13 @@ describe("workflow selection", () => {
     }
   });
 
-  it("uses the project description when definitions share a name", async () => {
+  it("uses the project description when definitions share a name in the global and project folders", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
-    write(join(ws.project, ".agents", "workflows", "audit.yml"), workflow("audit", "Shared audit"));
-    write(join(ws.project, ".pi", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
+    write(join(ws.project, ".agents", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
     const description = selectionDescription(await start());
 
     expect(description).toContain("Project audit");
     expect(description).not.toContain("Global audit");
-    expect(description).not.toContain("Shared audit");
   });
 
   it("prefers the shared definition over the global one", async () => {
@@ -1576,7 +1574,7 @@ describe("workflow endpoint and input errors", () => {
       const key = "example-private-key";
       const logs = captureConsole();
       const remote = await server({
-        rejection: { status, body: errorBody(`Remote validation failed; credential ${key}`) },
+        createAnswer: { status, body: errorBody(`Remote validation failed; credential ${key}`) },
       });
       install(remote, key);
       const tool = executable(await start());
@@ -1757,7 +1755,7 @@ describe("workflow preview", () => {
   // Criterion: a refusal is visible to the caller in the endpoint's own structured words, no successful
   // run is shown behind it, and nothing the run was asked to do is written to the log.
   it("shows the server's structured refusal and no successful run", async () => {
-    const remote = await server({ rejection: wireResponse("malformed") });
+    const remote = await server({ createAnswer: wireResponse("malformed") });
     write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
     configure(ws, remote.url);
     const capture = await start();
@@ -2449,7 +2447,7 @@ describe("workflow call display", () => {
     // reach the sanitizer on the error path too.
     const sequence = "\u001b]0;injected title\u0007";
     const remote = await server({
-      rejection: { status: 422, body: errorBody(`Remote validation failed ${sequence} keep this part`) },
+      createAnswer: { status: 422, body: errorBody(`Remote validation failed ${sequence} keep this part`) },
     });
     install(remote);
     const tool = executable(await start());

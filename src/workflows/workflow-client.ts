@@ -14,10 +14,13 @@ import { errorMessage } from "../utils.ts";
 import { targetCarriesCredential } from "./endpoints.ts";
 import { createPublicText } from "./public-text.ts";
 import { field, parseRecord, record } from "./payload.ts";
+import { readRefusal } from "./refusal-text.ts";
 import { SseParser } from "./sse.ts";
 import { StreamView } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
 import type { WorkflowEndpoint } from "./endpoints.ts";
+import { readPlan } from "./workflow-plan.ts";
+import type { WorkflowPlan } from "./workflow-plan.ts";
 
 /** What a run needs: the prompt, the parsed Workflow file, and the workspace the caller chose. */
 export interface WorkflowRunRequest {
@@ -34,26 +37,6 @@ export interface WorkflowRunRequest {
 }
 
 export type WorkflowCreate = { ok: true; workflowId: string } | { ok: false; error: string };
-
-/**
- * One node of the endpoint's plan: the strategy it resolved to and the tools it granted. An empty
- * grant is the answer "no tools", not a missing one.
- */
-export interface WorkflowPlanNode {
-  id: string;
-  strategy: string;
-  tools: readonly string[];
-}
-
-/** The endpoint's resolved wiring for a submitted graph: what a preview answers with, and no run. */
-export interface WorkflowPlan {
-  name: string | null;
-  entryNode: string | null;
-  outputNode: string | null;
-  /** The workspace the endpoint resolved, or `null` when the request selected none. */
-  workspacePath: string | null;
-  nodes: readonly WorkflowPlanNode[];
-}
 
 /** What a preview request leaves the caller: the endpoint's plan, or the reason there is none. */
 export type WorkflowPreview = { ok: true; plan: WorkflowPlan } | { ok: false; error: string };
@@ -243,24 +226,6 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
     }
   }
 
-  /**
-   * The endpoint's own reason for refusing something, in the fields it sends to explain itself:
-   * `errors[]` with its `code`, `field` and `message`, else the one-line `error`. A body with neither
-   * says nothing - its bytes are never quoted, because a route's body carries run data as often as it
-   * carries an explanation, and a refusal that had one put it in these fields.
-   */
-  function reason(body: string): string | null {
-    const stated = parseRecord(body);
-    const errors = errorsOf(stated);
-    if (errors.length > 0)
-      return errors
-        .map(refusalLine)
-        .map((line) => published.bounded(line))
-        .join("; ");
-    const message = field(stated, "error");
-    return message === undefined ? null : published.bounded(message);
-  }
-
   /** Why a request never left this client, in text that is safe to publish. */
   function notSent(problem: string): string {
     return published.shown(`Workflow request was not sent: ${problem}`);
@@ -272,14 +237,17 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
     return names.length === 0 ? "" : ` Configured endpoints: ${names.join(", ")}.`;
   }
 
-  /** A refusal the caller can read: the endpoint's structured reason, or a generic diagnostic. */
+  /**
+   * A refusal the caller can read: the status that carried it, and the reason the endpoint stated in
+   * its own refusal fields (`readRefusal`) - never the body around them.
+   */
   function refusal(status: number, body: string): string {
-    return `HTTP ${status}: ${reason(body) ?? UNSTRUCTURED_REFUSAL}`;
+    return `HTTP ${status}: ${readRefusal(body, published.bounded) ?? UNSTRUCTURED_REFUSAL}`;
   }
 
   return {
     async create(request): Promise<WorkflowCreate> {
-      const invalid = promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
+      const invalid = requestProblem(request);
       if (invalid) return { ok: false, error: notSent(invalid) };
 
       const sent = await answer("POST", CREATE_ROUTE, JSON.stringify(runBody(request, false)));
@@ -288,7 +256,7 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
         // from the endpoint the run was sent to, and carries the server's own words alone.
         return unknownOutcome(sent.reason, endpointSuffix());
       }
-      if (sent.status < 200 || sent.status >= 300) {
+      if (!succeeded(sent.status)) {
         return { ok: false, error: fault("rejected the run", refusal(sent.status, sent.body)) };
       }
       const workflowId = runId(sent.body);
@@ -301,7 +269,7 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
     },
 
     async preview(request): Promise<WorkflowPreview> {
-      const invalid = promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
+      const invalid = requestProblem(request);
       if (invalid) return { ok: false, error: notSent(invalid) };
 
       // The same route and the same body a run takes, with `dry_run` added: a preview is a question
@@ -315,14 +283,15 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
             `${sent.reason}. The preview request was sent once and not retried.${endpointSuffix()}`,
           ),
         };
-      if (sent.status < 200 || sent.status >= 300) {
+      if (!succeeded(sent.status)) {
         return { ok: false, error: fault("refused the preview", refusal(sent.status, sent.body)) };
       }
       // A preview is the 200 preview shape and nothing else: another 2xx - a create receipt, an
       // accepted that names nothing - is not an answer about this graph, even when its body carries
       // a plan-shaped object. The completeness check is relative to this request, because the
       // workspace a plan owes is the one this request selected.
-      const plan = sent.status === 200 ? readPlan(sent.body, workspaceField(request.workspace) !== null) : null;
+      const workspaceSelected = workspaceField(request.workspace) !== null;
+      const plan = sent.status === 200 ? readPlan(sent.body, workspaceSelected) : null;
       // An answer this client cannot read as a plan is never a create to follow and never a request to
       // send again: only the endpoint decides what a preview is, and it already answered.
       if (plan === null)
@@ -403,10 +372,10 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
 
   /**
    * A stop the endpoint did not confirm, in its two forms: `error` names the endpoint it failed
-   * against, and `refusal` is the short reason a hand-back note can quote.
+   * against, and the `refusal` field is `short`, the reason a hand-back note can quote.
    */
-  function stopFailure(what: string, detail: string, refusal: string): WorkflowStop {
-    return { ok: false, error: fault(what, detail), refusal };
+  function stopFailure(what: string, detail: string, short: string): WorkflowStop {
+    return { ok: false, error: fault(what, detail), refusal: short };
   }
 
   /** One stop request and its acknowledgement, or the reason it did not arrive. */
@@ -419,11 +388,13 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
     const sent = await answer("POST", runRoutes(workflowId).stop, undefined, signal);
     if (!sent.ok)
       return stopFailure("did not answer the stop request", sent.reason, "the endpoint did not answer the request");
-    if (sent.status < 200 || sent.status >= 300) {
+    if (!succeeded(sent.status)) {
       const refusalText = refusal(sent.status, sent.body);
       return stopFailure("refused the stop request", refusalText, refusalText);
     }
     const status = stopStatus(sent.body);
+    // The one place a body's own bytes are published: `detail` reaches only the operator log in
+    // `stop()`, while the run's note quotes `short`, so this diagnoses without quoting run data.
     if (!status)
       return stopFailure(
         "answered the stop request unreadably",
@@ -553,7 +524,7 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
   > {
     const polled = await answer("GET", runRoutes(workflowId).read, undefined, signal);
     if (!polled.ok) return polled.kind === "cancelled" ? { kind: "cancelled" } : { kind: "unreachable" };
-    if (polled.status < 200 || polled.status >= 300) return { kind: "unreachable" };
+    if (!succeeded(polled.status)) return { kind: "unreachable" };
     const body = parseRecord(polled.body);
     const status = RUN_STATUSES.find((known) => known === body?.status);
     if (!body || !status) return { kind: "unreachable" };
@@ -669,9 +640,18 @@ function segmentOf(id: string): string | null {
 /** The one route a run or its preview is submitted on. */
 const CREATE_ROUTE: Route = "/api/workflows";
 
-/** What an endpoint that answers a refusal with neither `errors[]` nor `error` is said to have done. */
+/** What the caller is told about a refusal that stated no reason of its own. */
 const UNSTRUCTURED_REFUSAL = "the endpoint gave no structured reason for the refusal";
 
+/**
+ * Whether an answer came back a success. `answer`'s own `ok` says only that a response arrived; this
+ * says what it said, which is the half each caller turns into a refusal or an unreadable read.
+ */
+function succeeded(status: number): boolean {
+  return status >= 200 && status < 300;
+}
+
+/** Why a prompt cannot be sent: the endpoint takes neither an empty one nor one over its byte cap. */
 function promptProblem(prompt: string): string | null {
   if (prompt.trim() === "") return "a workflow run needs a non-empty prompt";
   const bytes = Buffer.byteLength(prompt, "utf8");
@@ -679,6 +659,12 @@ function promptProblem(prompt: string): string | null {
     return `the prompt is ${bytes} bytes and this endpoint accepts at most ${PROMPT_MAX_BYTES.toLocaleString("en-US")} of them`;
   }
   return null;
+}
+
+/** Why this request cannot be sent, or nothing when it can. One gate for both routes, so a preview is
+ * never sendable when the run it previews is not. */
+function requestProblem(request: WorkflowRunRequest): string | null {
+  return promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
 }
 
 /** The create body: the graph as authored, plus the request-level fields the caller's choice selects. */
@@ -704,87 +690,14 @@ function workspaceProblem(supplied: unknown): string | null {
   const given =
     typeof supplied === "string"
       ? `the path ${JSON.stringify(supplied)} is not an absolute directory`
-      : `the path was given as ${named(supplied)}, which is not a directory path`;
+      : `the path was given as ${kindOf(supplied)}, which is not a directory path`;
   return `${given}; pass an absolute directory, or omit the path so the run carries no workspace at all`;
 }
 
-/** The refusal entries a body carries, in order; a body that sends none is not a structured refusal. */
-function errorsOf(payload: Record<string, unknown> | null): Record<string, unknown>[] {
-  const errors = payload?.errors;
-  if (!Array.isArray(errors)) return [];
-  return errors.map((entry) => record(entry)).filter((entry): entry is Record<string, unknown> => entry !== null);
-}
-
-/** One refusal entry as the caller reads it: what it failed on, the endpoint's words, and the code. */
-function refusalLine(entry: Record<string, unknown>): string {
-  const offender = field(entry, "field") ?? "the request";
-  const message = field(entry, "message") ?? "was refused";
-  const code = field(entry, "code");
-  return code === undefined ? `${offender}: ${message}` : `${offender}: ${message} (${code})`;
-}
-
-/**
- * The plan a preview answered, or nothing when its body carries no complete plan for this request: a
- * plan missing any wiring the caller is shown - a node's strategy, its tool grant, the selected
- * workspace - would report wiring the endpoint never resolved, so it is an unreadable answer rather
- * than a partial preview.
- *
- * `workspaceSelected` is what makes completeness relative to the request: the endpoint names the
- * workspace it was given and answers `null` when it was given none.
- */
-function readPlan(body: string, workspaceSelected: boolean): WorkflowPlan | null {
-  const plan = record(parseRecord(body)?.plan);
-  // An admitted graph always has at least one node, so a plan naming none says nothing about wiring.
-  if (!plan || !Array.isArray(plan.nodes) || plan.nodes.length === 0) return null;
-  const nodes: WorkflowPlanNode[] = [];
-  for (const entry of plan.nodes) {
-    const node = planNode(entry);
-    // A node this client cannot fully read makes the whole plan unreadable: a partial plan would
-    // report the wiring of a graph the endpoint did not answer with.
-    if (node === null) return null;
-    nodes.push(node);
-  }
-  const workspacePath = workspaceOf(plan, workspaceSelected);
-  if (workspacePath === undefined) return null;
-  return {
-    name: field(plan, "name") ?? null,
-    entryNode: field(plan, "entry_node") ?? null,
-    outputNode: field(plan, "output_node") ?? null,
-    workspacePath,
-    nodes,
-  };
-}
-
-/**
- * The workspace the plan resolves, or `undefined` when it does not answer this request's: a nameable
- * path where the request selected one, and nothing where it selected none. The path is the endpoint's
- * own canonical spelling, so it is reported and never compared with the value that was sent.
- */
-function workspaceOf(plan: Record<string, unknown>, workspaceSelected: boolean): string | null | undefined {
-  const selected = plan.workspace;
-  if (selected === undefined || selected === null) return workspaceSelected ? undefined : null;
-  return field(record(selected), "path");
-}
-
-/**
- * One plan node's resolved wiring, or nothing when it leaves any of it unstated: the id the caller
- * reads the node by, the strategy the endpoint resolved, and the tools it granted.
- */
-function planNode(value: unknown): WorkflowPlanNode | null {
-  const node = record(value);
-  if (!node) return null;
-  const id = field(node, "id");
-  const strategy = field(node, "strategy");
-  if (!id || !strategy || !Array.isArray(node.tools)) return null;
-  const tools = node.tools.filter((tool): tool is string => typeof tool === "string");
-  // A grant naming anything but a tool name is a wiring this client cannot report.
-  return tools.length === node.tools.length ? { id, strategy, tools } : null;
-}
-
-/** A supplied value named in a message: strings quoted, anything else by its kind. */
-function named(value: unknown): string {
-  if (typeof value === "string") return JSON.stringify(value);
+/** What a value that is not a string is called in a refusal: a list, an object, or its type. */
+function kindOf(value: unknown): string {
   if (value === null) return "null";
-  if (typeof value === "object") return Array.isArray(value) ? "a list" : "an object";
+  if (Array.isArray(value)) return "a list";
+  if (typeof value === "object") return "an object";
   return `a ${typeof value}`;
 }

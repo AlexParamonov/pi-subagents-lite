@@ -45,7 +45,8 @@ let notices: Mock;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "workflow-tool-"));
-  agentDir = join(root, "agent");
+  agentDir = join(root, ".agents");
+  process.env.HOME = root;
   project = join(root, "project");
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(project, { recursive: true });
@@ -91,11 +92,7 @@ function workflowRegistrations(): ExecutableTool[] {
   return (api?.tools.filter((tool) => tool.name === "Workflow") ?? []) as ExecutableTool[];
 }
 
-function newestWorkflowParameterDescription(): string {
-  const property = workflowRegistrations().at(-1)?.parameters.properties.workflow as { description?: string };
-  return property?.description ?? "";
-}
-
+/** The description of one parameter of the newest `Workflow` registration: the text the model reads. */
 function parameterDescription(name: string): string {
   const property = workflowRegistrations().at(-1)?.parameters.properties[name] as { description?: string };
   return property?.description ?? "";
@@ -274,7 +271,7 @@ describe("Workflow schema refresh", () => {
 
     expect(result.isError).toBe(true);
     expect(text(result)).toContain("http://127.0.0.1:1/api/workflows");
-    expect(newestWorkflowParameterDescription()).toContain("release-review: Review a release");
+    expect(parameterDescription("workflow")).toContain("release-review: Review a release");
   });
 
   it("re-registers nothing when a rescan found no new workflow", async () => {

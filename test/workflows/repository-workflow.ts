@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { field, record } from "../../src/workflows/payload.js";
+import type { RecordedResponse } from "./fixtures.js";
 
 const capturedDir = fileURLToPath(new URL("./recorded/repository-workflow/", import.meta.url));
 
@@ -31,12 +32,6 @@ export interface WireRequest {
   dry_run?: boolean;
   workspace?: { mode: string; path: string };
   workflow_config: Record<string, unknown>;
-}
-
-/** The exact status and bytes the captured request was answered with. */
-export interface CapturedResponse {
-  status: number;
-  body: string;
 }
 
 /** One entry of a captured refusal's `errors[]`. */
@@ -93,7 +88,7 @@ export function wireRequest(kind: WireKind): WireRequest {
 }
 
 /** The captured answer to one request: its status plus the bytes the router wrote. */
-export function wireResponse(kind: WireKind): CapturedResponse {
+export function wireResponse(kind: WireKind): RecordedResponse {
   const entry = record(record(RESPONSES)?.[kind]);
   const status = entry?.status;
   const body = record(entry?.body);

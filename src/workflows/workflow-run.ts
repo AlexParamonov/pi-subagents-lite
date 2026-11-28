@@ -17,7 +17,8 @@ import { formatTerminalResult } from "./terminal-result.ts";
 import { progressLines } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
 import type { WorkflowEndpoint } from "./endpoints.ts";
-import type { WorkflowClient, WorkflowOutcome, WorkflowPlan, WorkflowStop } from "./workflow-client.ts";
+import type { WorkflowClient, WorkflowOutcome, WorkflowStop } from "./workflow-client.ts";
+import { previewText } from "./workflow-plan.ts";
 
 /** What a run needs to be sent, and where its updates go. */
 export interface WorkflowRunArgs {
@@ -411,24 +412,6 @@ function settlementOf(outcome: Exclude<WorkflowOutcome, { status: "degraded" }>)
     case "aborted":
       return ["stopped", STOPPED];
   }
-}
-
-/** What a preview answers its caller: the wiring the endpoint resolved for this graph, and no run. */
-function previewText(name: string, plan: WorkflowPlan): string {
-  const graph = [
-    plan.name,
-    plan.entryNode === null ? null : `entry ${plan.entryNode}`,
-    plan.outputNode === null ? null : `output ${plan.outputNode}`,
-  ].filter((part): part is string => part !== null);
-  const lines = [
-    `Workflow "${name}" preview: no run was created.`,
-    ...(graph.length === 0 ? [] : [`Graph: ${graph.join(", ")}.`]),
-    `Workspace: ${plan.workspacePath ?? "none"}.`,
-    ...plan.nodes.map(
-      (node) => `Node ${node.id}: strategy ${node.strategy}, tools: ${node.tools.join(", ") || "none"}.`,
-    ),
-  ];
-  return lines.join("\n");
 }
 
 function reasonOf(error: string | null): string {

@@ -38,9 +38,9 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "workflow-registry-"));
   warnings = [];
   folders = {
-    global: join(root, "agent", "workflows"),
-    shared: join(root, "project", ".agents", "workflows"),
-    project: join(root, "project", ".pi", "workflows"),
+    global: join(root, "home", ".agents", "workflows"),
+    globalPi: join(root, "home", ".pi", "agent", "workflows"),
+    projects: [join(root, "project", ".agents", "workflows")],
   };
   setWorkflowScanDirs(folders);
 });
@@ -50,8 +50,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function write(folder: keyof WorkflowFolders, fileName: string, content: string): string {
-  const filePath = join(folders[folder], fileName);
+function write(folder: "global" | "project", fileName: string, content: string): string {
+  const filePath = join(folder === "global" ? folders.global : folders.projects[0], fileName);
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, content);
   return filePath;
@@ -147,7 +147,7 @@ describe("Workflow resolution", () => {
     await resolveWorkflow("audit", warn);
     expect(scans).not.toHaveBeenCalled();
 
-    // Three folders, one round: a second round would rebuild the tool schema on every call.
+    // Three folders (global .agents, global .pi, project), one round: a second round would rebuild the tool schema on every call.
     await resolveWorkflow("audti", warn);
     expect(scans).toHaveBeenCalledTimes(3);
   });

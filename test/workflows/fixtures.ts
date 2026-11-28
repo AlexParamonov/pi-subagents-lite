@@ -317,11 +317,9 @@ export interface EndpointOptions {
   holdRead?: boolean;
   /** Hold the stop acknowledgement after the endpoint receives the request. */
   holdStop?: boolean;
-  /** Create rejection: captured status and body. */
-  rejection?: RecordedResponse;
   /**
-   * Answer the create POST with these captured bytes instead of the 201 - a preview's 200 plan, for
-   * instance. Takes precedence over `rejection`.
+   * Answer the create POST with this captured response - a refusal's status and body, or a preview's
+   * 200 plan - instead of the 201 this endpoint would otherwise mint.
    */
   createAnswer?: RecordedResponse;
   /** Stop refusal: a persistent response or a sequence consumed before accepting Stop again. */
@@ -463,8 +461,6 @@ export async function endpoint(options: EndpointOptions = {}): Promise<TestEndpo
         res.end();
       } else if (options.createAnswer) {
         answer(options.createAnswer);
-      } else if (options.rejection) {
-        answer(options.rejection);
       } else {
         json(201, { workflow_id: run, task_id: run });
       }
@@ -803,7 +799,8 @@ export interface Workspace {
 
 export function workspace(): Workspace {
   const root = mkdtempSync(join(tmpdir(), "workflow-acceptance-"));
-  const agentDir = join(root, "agent");
+  process.env.HOME = root;
+  const agentDir = join(root, ".agents");
   const project = join(root, "project");
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(project, { recursive: true });

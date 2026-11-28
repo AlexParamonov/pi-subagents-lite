@@ -58,6 +58,11 @@ function unreadableText(name: string): string {
   return `(Skill "${name}" was found but could not be read)`;
 }
 
+/** A name that could not even be a skill name: it is never looked up, so nothing about the pool is true of it. */
+function unsafeNameText(name: string): string {
+  return `(Skill "${name}" skipped: name contains path traversal characters)`;
+}
+
 /**
  * Load full skill content for `preload_skills`: the trimmed file body, read from the resolved pool.
  * A name that is unsafe, absent from the pool or unreadable becomes a placeholder instead, and the
@@ -66,7 +71,7 @@ function unreadableText(name: string): string {
 export function preloadSkills(pool: Skill[], skillNames: string[]): PreloadedSkill[] {
   return skillNames.map((name) => {
     if (isUnsafeName(name)) {
-      return { name, description: "", content: `(Skill "${name}" skipped: name contains path traversal characters)` };
+      return { name, description: "", content: unsafeNameText(name) };
     }
     const match = pool.find((s) => s.name === name);
     if (!match) {

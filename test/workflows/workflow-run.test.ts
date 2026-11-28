@@ -19,11 +19,11 @@ import { SHORT_ID_LENGTH, type AgentRecord } from "../../src/types.js";
 import type {
   WorkflowClient,
   WorkflowOutcome,
-  WorkflowPlan,
   WorkflowPreview,
   WorkflowStop,
   WorkflowView,
 } from "../../src/workflows/workflow-client.js";
+import type { WorkflowPlan } from "../../src/workflows/workflow-plan.js";
 import { mintEndpoint } from "./fixtures.js";
 import { expectGatePending } from "./gate-assertions.js";
 import { claimsAStop } from "./note-words.js";
@@ -233,16 +233,38 @@ describe("a preview request", () => {
     const result = await run(client, manager, { preview: true }, { nudges });
 
     expect(result.isError ?? false).toBe(false);
-    expect(text(result)).toContain("docker_command");
-    expect(text(result)).toContain("/srv/scratch-checkout");
-    expect(text(result)).toContain("tools: none");
-    expect(text(result)).toMatch(/no run/i);
+    // The report is the whole answer this call leaves the caller: every line it says, in the order a
+    // reader meets them, and no line besides.
+    expect(text(result).split("\n")).toEqual([
+      'Workflow "audit" preview: no run was created.',
+      "Graph: scratch-check, entry check, output check.",
+      "Workspace: /srv/scratch-checkout.",
+      "Node check: strategy docker_command, tools: none.",
+    ]);
     // The run lifecycle is untouched: no create, no monitor, no record, no settlement notification.
     expect(client.creates).toEqual([]);
     expect(client.views).toEqual([]);
     expect(client.stops).toBe(0);
     expect(manager.listAgents()).toEqual([]);
     expect(enrolled).toEqual(new Set());
+  });
+
+  // US-38 makes only the nodes and the workspace required of a plan, so a plan naming no graph is
+  // still reportable - and each name it left out is reported as absent: a blank name or a bare
+  // `entry ` would claim wiring the endpoint never stated.
+  it("omits the graph line when the plan names no graph", async () => {
+    const client = fakeClient({
+      preview: { ok: true, plan: { ...PLAN, name: null, entryNode: null, outputNode: null } },
+    });
+
+    const result = await run(client, new AgentManager(), { preview: true });
+
+    // The report's other shape: the graph line is gone entirely, not left as `Graph: .`.
+    expect(text(result).split("\n")).toEqual([
+      'Workflow "audit" preview: no run was created.',
+      "Workspace: /srv/scratch-checkout.",
+      "Node check: strategy docker_command, tools: none.",
+    ]);
   });
 
   it("sends the preview for the workspace the call named", async () => {
@@ -391,6 +413,29 @@ describe("a foreground run's record and result", () => {
     expect(text(result)).not.toContain(KEY);
     expect(manager.listAgents()[0].error).not.toContain(KEY);
   });
+
+  // The keys the marker itself spells are the ones a run can carry whose bytes a published marker
+  // contains, so the reason a failed run answers has to keep the marker's own spelling rather than
+  // garble it, whichever copy the scan met first. A key that re-spells the marker never gets here - the
+  // endpoint resolver refuses it - and public-text.test.ts keeps what the scan would publish for one.
+  for (const [key, reason, published] of [
+    ["red", "value=[redacted]red&done", "value=[redacted][redacted]&done"],
+    ["ted", "credential value [redacted] refused", "credential value [redacted] refused"],
+  ] as const) {
+    it(`keeps the marker whole in the reason a failed run answers for the key ${JSON.stringify(key)}`, async () => {
+      const manager = new AgentManager();
+      const client = fakeClient();
+
+      const pending = run(client, manager, { endpoint: mintEndpoint("http://127.0.0.1:4100", key) });
+      await started(client);
+      client.settleMonitor({ status: "failed", error: reason });
+
+      const result = await pending;
+
+      expect(text(result)).toBe(`Workflow run failed: ${published}`);
+      expect(manager.listAgents()[0].error).toBe(`Workflow run failed: ${published}`);
+    });
+  }
 
   it("keeps the endpoint's key out of the terminal result it answers and records", async () => {
     const manager = new AgentManager();

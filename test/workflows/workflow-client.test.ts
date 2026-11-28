@@ -57,6 +57,7 @@ import type {
   WorkflowCreate,
   WorkflowOutcome,
   WorkflowPreview,
+  WorkflowRunRequest,
   WorkflowView,
 } from "../../src/workflows/workflow-client.js";
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
@@ -67,6 +68,7 @@ import {
   wireRefusals,
   wireRequest,
   wireResponse,
+  type WireKind,
 } from "./repository-workflow.js";
 
 let servers: TestEndpoint[] = [];
@@ -99,8 +101,17 @@ const DEFINITION = {
   endpoint: "release",
 };
 
+/** The graph the endpoint receives: the file as authored, with the client-owned `endpoint` key stripped. */
+const { endpoint: _clientOwned, ...AUTHORED_GRAPH } = DEFINITION;
+
 function request(prompt = "Review the repository", workspace: unknown = "/srv/checkout") {
   return { prompt, definition: DEFINITION, workspace };
+}
+
+/** The captured request for `kind` as this client takes it: its prompt and graph, with a chosen workspace. */
+function wireRun(kind: WireKind, workspace: unknown): WorkflowRunRequest {
+  const captured = wireRequest(kind);
+  return { prompt: captured.prompt, definition: captured.workflow_config, workspace };
 }
 
 /** Text only the run's own record carries: it must never reach a note about a failed read. */
@@ -172,13 +183,7 @@ describe("create", () => {
     const server = await remote();
     const captured = wireRequest("create");
 
-    const run = await (
-      await client(server.url)
-    ).create({
-      prompt: captured.prompt,
-      definition: captured.workflow_config,
-      workspace: SCRATCH_PATH,
-    });
+    const run = await (await client(server.url)).create(wireRun("create", SCRATCH_PATH));
 
     expect(run).toEqual({ ok: true, workflowId: server.run });
     expect(createBody(server)).toEqual(captured);
@@ -191,13 +196,7 @@ describe("create", () => {
     await (await client(server.url)).create({ prompt: "Review the repository", definition: DEFINITION });
 
     expect(Object.keys(createBody(server)).sort()).toEqual(["prompt", "workflow_config"]);
-    expect(createBody(server).workflow_config).toEqual({
-      name: "audit",
-      description: "Inspect a repository",
-      nodes: [{ id: "analysis", params: { task_description: "{{task_description}}" } }],
-      edges: [],
-      entry_node: "analysis",
-    });
+    expect(createBody(server).workflow_config).toEqual(AUTHORED_GRAPH);
   });
 
   it("sends the selected path as the request's workspace and touches nothing else", async () => {
@@ -208,13 +207,7 @@ describe("create", () => {
     expect(createBody(server)).toEqual({
       prompt: "Review the repository",
       workspace: { mode: "path", path: "/srv/checkout" },
-      workflow_config: {
-        name: "audit",
-        description: "Inspect a repository",
-        nodes: [{ id: "analysis", params: { task_description: "{{task_description}}" } }],
-        edges: [],
-        entry_node: "analysis",
-      },
+      workflow_config: AUTHORED_GRAPH,
     });
   });
 
@@ -229,11 +222,7 @@ describe("create", () => {
     });
 
     expect(createBody(server).workflow_config).toEqual({
-      name: "audit",
-      description: "Inspect a repository",
-      nodes: [{ id: "analysis", params: { task_description: "{{task_description}}" } }],
-      edges: [],
-      entry_node: "analysis",
+      ...AUTHORED_GRAPH,
       prompt_vars: { working_dir: "/authored/dir", branch: "stable" },
     });
   });
@@ -438,7 +427,7 @@ describe("create", () => {
 
   for (const name of ["create-missing-prompt", "create-config-not-object"] as const) {
     it(`surfaces the captured ${name} rejection with the endpoint that answered it`, async () => {
-      const server = await remote({ rejection: recordedResponse(name) });
+      const server = await remote({ createAnswer: recordedResponse(name) });
       const stated = (JSON.parse(recordedResponse(name).body) as { error: string }).error;
 
       const run = await (await client(server.url)).create(request());
@@ -451,7 +440,7 @@ describe("create", () => {
   it("keeps an echoed key out of the error it reports", async () => {
     const key = "example-private-key";
     const server = await remote({
-      rejection: { status: 422, body: errorBody(`Remote validation failed; credential ${key}`) },
+      createAnswer: { status: 422, body: errorBody(`Remote validation failed; credential ${key}`) },
     });
 
     const run = await (await client(server.url, key)).create(request());
@@ -460,11 +449,22 @@ describe("create", () => {
     expect(error(run)).not.toContain(key);
   });
 
+  // A refusal is bounded here and published again by the fault that names it, so a key that is part
+  // of the marker must leave the marker the first pass produced whole.
+  it("reports a refusal about a key that is part of the marker once, not twice", async () => {
+    const server = await remote({ createAnswer: { status: 422, body: errorBody("the value is red here") } });
+
+    const run = await (await client(server.url, "red")).create(request());
+
+    expect(error(run)).toContain("the value is [redacted] here");
+    expect(error(run)).not.toContain("[[redacted]");
+  });
+
   // The cap is the publication seam's, and it bounds what the endpoint *said*, not the bytes it sent:
   // a long `error` is cut, a body that said nothing structured is not quoted at all.
   it("caps a refusal's reported text, so one long message cannot fill the row", async () => {
     const filler = "The upstream endpoint is unavailable. ";
-    const server = await remote({ rejection: { status: 502, body: errorBody(`${filler.repeat(12)}TAIL`) } });
+    const server = await remote({ createAnswer: { status: 502, body: errorBody(`${filler.repeat(12)}TAIL`) } });
 
     const run = await (await client(server.url)).create(request());
 
@@ -475,7 +475,7 @@ describe("create", () => {
 
   it("keeps a key the reported text would cut in half from surviving as a fragment", async () => {
     const key = "example-private-key";
-    const server = await remote({ rejection: { status: 502, body: errorBody(`${"x".repeat(290)}${key}`) } });
+    const server = await remote({ createAnswer: { status: 502, body: errorBody(`${"x".repeat(290)}${key}`) } });
 
     const run = await (await client(server.url, key)).create(request());
 
@@ -485,7 +485,7 @@ describe("create", () => {
 
   it("reports a refusal of exactly the cap whole, with no ellipsis", async () => {
     const stated = "x".repeat(300);
-    const server = await remote({ rejection: { status: 502, body: errorBody(stated) } });
+    const server = await remote({ createAnswer: { status: 502, body: errorBody(stated) } });
 
     const run = await (await client(server.url)).create(request());
 
@@ -535,7 +535,7 @@ describe("create", () => {
   });
 
   it("leaves a rejection the server's own words, without the key list", async () => {
-    const server = await remote({ rejection: { status: 422, body: errorBody("Remote validation failed") } });
+    const server = await remote({ createAnswer: { status: 422, body: errorBody("Remote validation failed") } });
     const { createWorkflowClient } = await import("../../src/workflows/workflow-client.js");
 
     const run = await createWorkflowClient(mintEndpoint(server.url), {
@@ -577,10 +577,7 @@ describe("create", () => {
 // A preview is the same authenticated create body with `dry_run` added: one route, one request, and
 // an answer that is the endpoint's plan rather than a run this client may follow.
 describe("preview", () => {
-  const captured = () => {
-    const request = wireRequest("preview");
-    return { prompt: request.prompt, definition: request.workflow_config, workspace: SCRATCH_PATH };
-  };
+  const previewRequest = () => wireRun("preview", SCRATCH_PATH);
 
   // An arm changes one field of the captured 200 plan rather than inventing a shape the endpoint
   // never answers with.
@@ -599,7 +596,7 @@ describe("preview", () => {
   it("sends the captured preview body on the create route and reads back the captured plan", async () => {
     const server = await remote({ createAnswer: wireResponse("preview") });
 
-    const preview = await (await client(server.url)).preview(captured());
+    const preview = await (await client(server.url)).preview(previewRequest());
 
     expect(preview).toEqual({
       ok: true,
@@ -611,7 +608,7 @@ describe("preview", () => {
         nodes: [{ id: "check", strategy: "docker_command", tools: [] }],
       },
     });
-    expect(JSON.parse(createRequests(server)[0]!.body)).toEqual(wireRequest("preview"));
+    expect(createBody(server)).toEqual(wireRequest("preview"));
     expect(wire(server), "a preview is one request: no run route is opened behind it").toEqual(["POST /api/workflows"]);
   });
 
@@ -628,7 +625,7 @@ describe("preview", () => {
   ])("reports a preview answered by $arm as its own error, once", async ({ answer, hidden }) => {
     const server = await remote({ createAnswer: answer });
 
-    const refusal = previewError(await (await client(server.url)).preview(captured()));
+    const refusal = previewError(await (await client(server.url)).preview(previewRequest()));
 
     expect(refusal).toMatch(/preview/i);
     expect(refusal).toMatch(/not retried/i);
@@ -642,7 +639,7 @@ describe("preview", () => {
   it("refuses a complete plan the endpoint answered with a status other than 200", async () => {
     const server = await remote({ createAnswer: planAnswer(() => {}, 202) });
 
-    const refusal = previewError(await (await client(server.url)).preview(captured()));
+    const refusal = previewError(await (await client(server.url)).preview(previewRequest()));
 
     expect(refusal).toMatch(/answered no preview plan/);
     expect(refusal).toMatch(/not retried/i);
@@ -667,7 +664,7 @@ describe("preview", () => {
       },
     });
 
-    const refusal = previewError(await (await client(server.url)).preview(captured()));
+    const refusal = previewError(await (await client(server.url)).preview(previewRequest()));
 
     expect(refusal).toMatch(/refused the preview/);
     expect(refusal).toContain("HTTP 503");
@@ -731,7 +728,7 @@ describe("preview", () => {
   ])("refuses a 200 preview whose plan is an incomplete answer ($arm)", async ({ answer, hidden }) => {
     const server = await remote({ createAnswer: answer });
 
-    const refusal = previewError(await (await client(server.url)).preview(captured()));
+    const refusal = previewError(await (await client(server.url)).preview(previewRequest()));
 
     expect(refusal).toMatch(/preview/i);
     expect(refusal).toMatch(/not retried/i);
@@ -742,7 +739,7 @@ describe("preview", () => {
   // The other half of "complete": the endpoint answers `null` for a request that selected no
   // workspace, and that is the whole answer, not a missing field.
   it("previews a request that selected no workspace when its plan answers none", async () => {
-    const request = wireRequest("preview");
+    const captured = wireRequest("preview");
     const server = await remote({
       createAnswer: planAnswer((plan) => {
         plan.workspace = null;
@@ -752,8 +749,8 @@ describe("preview", () => {
     const preview = await (
       await client(server.url)
     ).preview({
-      prompt: request.prompt,
-      definition: request.workflow_config,
+      prompt: captured.prompt,
+      definition: captured.workflow_config,
     });
 
     expect(preview).toEqual({
@@ -766,14 +763,14 @@ describe("preview", () => {
         nodes: [{ id: "check", strategy: "docker_command", tools: [] }],
       },
     });
-    expect(Object.keys(JSON.parse(createRequests(server)[0]!.body))).toEqual(["prompt", "dry_run", "workflow_config"]);
+    expect(Object.keys(createBody(server))).toEqual(["prompt", "dry_run", "workflow_config"]);
     expect(wire(server)).toEqual(["POST /api/workflows"]);
   });
 
   it("reports a preview whose answer never arrived, sent once", async () => {
     const server = await remote({ loseCreateResponse: true });
 
-    const refusal = previewError(await (await client(server.url)).preview(captured()));
+    const refusal = previewError(await (await client(server.url)).preview(previewRequest()));
 
     expect(refusal).toMatch(/not retried/i);
     expect(createRequests(server)).toHaveLength(1);
@@ -783,7 +780,7 @@ describe("preview", () => {
     const server = await remote();
 
     const refusal = previewError(
-      await (await client(server.url)).preview({ ...captured(), workspace: "repos/checkout" }),
+      await (await client(server.url)).preview({ ...previewRequest(), workspace: "repos/checkout" }),
     );
 
     expect(refusal).toMatch(/absolute directory/i);
@@ -796,20 +793,12 @@ describe("preview", () => {
 // a route answers with carries run data as often as it carries an explanation.
 describe("refusals", () => {
   it("renders every captured field of the structured refusal for a malformed graph", async () => {
-    const server = await remote({ rejection: wireResponse("malformed") });
+    const server = await remote({ createAnswer: wireResponse("malformed") });
     const captured = wireRequest("malformed");
 
-    const refusal = previewError(
-      await (
-        await client(server.url)
-      ).preview({
-        prompt: captured.prompt,
-        definition: captured.workflow_config,
-        workspace: SCRATCH_PATH,
-      }),
-    );
+    const refusal = previewError(await (await client(server.url)).preview(wireRun("malformed", SCRATCH_PATH)));
 
-    expect(JSON.parse(createRequests(server)[0]!.body)).toEqual(captured);
+    expect(createBody(server)).toEqual(captured);
     expect(refusal).toMatch(/refused the preview/);
     expect(refusal).toMatch(/HTTP 422/);
     for (const entry of wireRefusals("malformed")) {
@@ -823,19 +812,13 @@ describe("refusals", () => {
   // one is asserted too - a report that stopped early would cut exactly that entry - and so is every
   // entry's own message, which the re-captured `invalid` body lengthened mid-report.
   it("renders every independent error of the captured refusal in one report", async () => {
-    const server = await remote({ rejection: wireResponse("invalid") });
+    const server = await remote({ createAnswer: wireResponse("invalid") });
     const captured = wireRequest("invalid");
     const refusals = wireRefusals("invalid");
 
-    const preview = await (
-      await client(server.url)
-    ).preview({
-      prompt: captured.prompt,
-      definition: captured.workflow_config,
-      workspace: MISSING_PATH,
-    });
+    const preview = await (await client(server.url)).preview(wireRun("invalid", MISSING_PATH));
 
-    expect(JSON.parse(createRequests(server)[0]!.body)).toEqual(captured);
+    expect(createBody(server)).toEqual(captured);
     const refusal = previewError(preview);
     expect(refusals.length).toBeGreaterThan(1);
     for (const entry of refusals) {
@@ -847,7 +830,7 @@ describe("refusals", () => {
 
   it("reads the structured refusal and none of the body around it", async () => {
     const server = await remote({
-      rejection: {
+      createAnswer: {
         status: 422,
         body: JSON.stringify({
           error: "Two defects",
@@ -865,7 +848,7 @@ describe("refusals", () => {
   });
 
   it("reports a refusal with no structured reason as a diagnostic, not the endpoint's bytes", async () => {
-    const server = await remote({ rejection: { status: 502, body: "<html>The upstream endpoint is down.</html>" } });
+    const server = await remote({ createAnswer: { status: 502, body: "<html>The upstream endpoint is down.</html>" } });
 
     const run = await (await client(server.url)).create(request());
 
@@ -878,7 +861,7 @@ describe("refusals", () => {
   it("keeps an echoed key out of a structured refusal's own words", async () => {
     const key = "example-private-key";
     const server = await remote({
-      rejection: {
+      createAnswer: {
         status: 422,
         body: JSON.stringify({
           errors: [{ code: "unknown_tool", field: "nodes[0].tools", message: `tool ${key} is not offered` }],

@@ -190,7 +190,7 @@ function unknownWorkflowMessage(name: string, available: string[]): string {
   if (available.length === 0) {
     return (
       `Unknown workflow "${name}". No workflows are available: add a YAML workflow file to ` +
-      "~/.pi/agent/workflows, <project>/.agents/workflows or <project>/.pi/workflows."
+      "~/.agents/workflows, the configured agent dir's workflows, <dir>/.pi/workflows in cwd, or <dir>/.agents/workflows in cwd and its ancestors up to the repository root."
     );
   }
   return `Unknown workflow "${name}". Available workflows: ${available.join(", ")}.`;
