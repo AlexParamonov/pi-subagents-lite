@@ -382,6 +382,14 @@ function resolveSystemPromptSources(
   return { mode, extras };
 }
 
+/**
+ * The agent's `preload_skills` names. One reader: the same list decides what the prompt injects as
+ * content and what Pi's own listing must drop, so the two cannot disagree about what was preloaded.
+ */
+function preloadSkillNames(agentConfig: ReturnType<typeof getAgentConfig>): string[] | undefined {
+  return Array.isArray(agentConfig?.preloadSkills) ? agentConfig.preloadSkills : undefined;
+}
+
 async function buildPrompt(
   type: SubagentType,
   agentConfig: ReturnType<typeof getAgentConfig>,
@@ -393,9 +401,9 @@ async function buildPrompt(
   resolverExtras: Pick<PromptExtras, "parentSystemPrompt" | "customSystemPrompt" | "contextFiles"> = {},
 ): Promise<string> {
   const extras: PromptExtras = { ...resolverExtras };
-  // Only a name list needs the pool: `skills: true` is Pi's own listing, and preload_skills is
-  // string[] | false. One resolution serves both lists; with neither, nothing is resolved.
-  const preloadNames = agentConfig?.preloadSkills;
+  // Only a name list needs the pool: `skills: true` is Pi's own listing. One resolution serves both
+  // lists; with neither, nothing is resolved.
+  const preloadNames = preloadSkillNames(agentConfig);
   const skillNames = Array.isArray(config.skills) ? config.skills : undefined;
   if (preloadNames || skillNames) {
     const pool = await loadAllSkills(cwd, settingsManager);
@@ -494,7 +502,7 @@ function createResourceLoader(
   const extensions = config.extensions;
   // skills: false or a whitelist means this extension renders the skill listing itself, so Pi loads none.
   const noSkills = config.skills === false || Array.isArray(config.skills);
-  const preloadNames = agentConfig?.preloadSkills;
+  const preloadNames = preloadSkillNames(agentConfig);
   const agentDir = getAgentDir();
   const loaderOpts: ConstructorParameters<typeof DefaultResourceLoader>[0] = {
     cwd,
@@ -513,7 +521,7 @@ function createResourceLoader(
     appendSystemPromptOverride: () => [],
     // A preloaded skill arrives in the prompt as content, so Pi must not also list it as metadata.
     // When noSkills, Pi lists nothing and this is inert: it only applies to Pi's implicit listing.
-    skillsOverride: Array.isArray(preloadNames)
+    skillsOverride: preloadNames
       ? (base) => ({ ...base, skills: base.skills.filter((skill) => !preloadNames.includes(skill.name)) })
       : undefined,
     extensionsOverride: buildExtOverride(extensions, agentConfig?.excludeExtensions, notify),
