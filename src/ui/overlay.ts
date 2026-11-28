@@ -9,9 +9,10 @@
 export const DETAILS_OVERLAY_COLUMNS = 160;
 
 /**
- * Content rows an overlay may paint:
- * header, footer). Nothing is held back for the surface behind, because an overlay paints over it, but
- * the chrome is part of the box's height and a frame taller than the terminal loses its bottom border.
+ * Content rows an overlay may paint: the terminal's rows minus the box's own chrome (borders,
+ * header, footer). Nothing is held back for the surface behind, because an overlay paints over it,
+ * but the chrome is part of the frame's height and a frame taller than the terminal is composited
+ * past its last line, which is the footer's bottom border.
  * Each overlay counts its own chrome, so one restyle cannot leave an overlay rendering more rows than
  * the window shows.
  */
