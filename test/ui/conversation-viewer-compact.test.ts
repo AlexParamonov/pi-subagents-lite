@@ -44,7 +44,7 @@ vi.mock("@earendil-works/pi-tui", () => {
         escape: ["\x1b"],
         q: ["q"],
         s: ["s"],
-        ctrlT: ["\x14"],
+        "ctrl+t": ["\x14", "\x1b[116;5u", "\x1b[116;5:1u"],
       };
       return (map[key] ?? [key]).includes(data);
     }),

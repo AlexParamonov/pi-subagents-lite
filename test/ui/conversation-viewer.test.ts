@@ -29,7 +29,7 @@ vi.mock("@earendil-works/pi-tui", () => ({
       escape: ["\x1b"],
       q: ["q"],
       s: ["s"],
-      ctrlT: ["\x14"],
+      "ctrl+t": ["\x14", "\x1b[116;5u", "\x1b[116;5:1u"],
     };
     return (map[key] ?? [key]).includes(data);
   }),
@@ -1545,6 +1545,26 @@ describe("ConversationViewer", () => {
       expect(frameText(viewer)).toContain("Let me think");
     });
 
+    it("toggles thinking visibility when ctrl+T arrives in Kitty's CSI-u form", () => {
+      const session = makeMockSession([
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "Let me think..." },
+            { type: "text", text: "Here is the answer." },
+          ],
+        },
+      ]);
+      const record = makeMockRecord({ execution: { settled: false, settlementCount: 0, session } });
+      const viewer = openViewer(session, record);
+
+      // Kitty terminals report ctrl+T as CSI-u, optionally with the press event type.
+      viewer.handleInput("\x1b[116;5u");
+      expect(frameText(viewer)).not.toContain("Let me think");
+      viewer.handleInput("\x1b[116;5:1u");
+      expect(frameText(viewer)).toContain("Let me think");
+    });
+
     it("hides stored thinking when the setting requests it but keeps the answer", () => {
       // Mock the setting to return true (thinking should be hidden)
       vi.mocked(getHideThinkingBlock).mockReturnValue(true);
@@ -1599,9 +1619,9 @@ describe("ConversationViewer", () => {
   });
 
   describe("footer action hints", () => {
-    /** Keybinding manager answering `app.tools.expand` with exactly these keys. */
+    /** Keybinding manager answering `app.tools.expand` with these keys and `app.thinking.toggle` with ctrl+t. */
     function boundTo(keys: string[]): ViewerKeybindings {
-      return { matches: () => false, getKeys: () => keys };
+      return { matches: () => false, getKeys: (id) => (id === "app.tools.expand" ? keys : ["ctrl+t"]) };
     }
 
     /** The footer row itself: the line above the bottom border. */
@@ -1629,6 +1649,29 @@ describe("ConversationViewer", () => {
       expect(footer).toContain("C-t thinking");
       expect(footer).not.toContain(" tools");
       expect(footer).not.toMatch(/·\s*↑/); // no empty hint slot left before the navigation group
+    });
+
+    it("names the thinking key the user bound, and drops it when the action is unbound", () => {
+      const remapped = footerOf(
+        {
+          keybindings: {
+            matches: () => false,
+            getKeys: (id) => (id === "app.thinking.toggle" ? ["alt+t"] : ["ctrl+o"]),
+          },
+        },
+        120,
+      );
+
+      expect(remapped).toContain("M-t thinking");
+      expect(remapped).not.toContain("C-t thinking");
+
+      const unbound = footerOf(
+        { keybindings: { matches: () => false, getKeys: (id) => (id === "app.thinking.toggle" ? [] : ["ctrl+o"]) } },
+        120,
+      );
+
+      expect(unbound).not.toContain("thinking");
+      expect(unbound).toContain("C-o tools");
     });
 
     it("drops the action group before the navigation group when the terminal is narrow", () => {

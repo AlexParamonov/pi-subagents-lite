@@ -316,7 +316,7 @@ export class ConversationViewer implements Component {
    * line. Undefined until something has been rendered.
    */
   private clickOrigin: { topRow: number; firstLine: number; rows: number } | undefined;
-  /** Thinking visibility: starts with pi's setting, toggled locally with ctrl+T. */
+  /** Thinking visibility: starts with pi's setting, toggled locally with pi's `app.thinking.toggle` key. */
   private thinkingVisible: boolean;
   /** Compact presentation, fixed at open: summarized call runs, no result bodies and no hidden thinking. */
   private readonly compactToolCalls: boolean;
@@ -690,7 +690,7 @@ export class ConversationViewer implements Component {
       return;
     }
 
-    if (data === "\x14" && this.sessionBacked()) {
+    if (this.keys.toggleThinking(data) && this.sessionBacked()) {
       this.thinkingVisible = !this.thinkingVisible;
       this.invalidate(); // Clear cache so messages re-render with new visibility
       this.tui.requestRender();
@@ -863,7 +863,8 @@ export class ConversationViewer implements Component {
         actions.push(this.stopArmed ? th.fg("error", "s again to STOP") : th.fg("dim", "s stop"));
       }
       const sessionBacked = this.sessionBacked();
-      if (sessionBacked) actions.push(th.fg("dim", "C-t thinking"));
+      const thinkingKey = sessionBacked ? this.keys.thinkingHint() : undefined;
+      if (thinkingKey !== undefined) actions.push(th.fg("dim", `${keyLabel(thinkingKey)} thinking`));
       // The expand key's verb names what it unfolds here: a session's call results, a run's node text.
       const expandKey = this.keys.expandHint();
       if (expandKey !== undefined) {

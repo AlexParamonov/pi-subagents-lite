@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A conversation viewer's thinking toggle (`C-t` by default) now works in terminals such as foot that report keys through the Kitty keyboard protocol, and follows `app.thinking.toggle` when rebound; its footer names the bound key.
 - A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it.
 - An agent that preloads a skill still sees its other skills listed. With `loadSkillsImplicitly` off, or an explicit `skills` list, a Subagent sees only what it names.
 - A Subagent no longer receives skills from an **untrusted** project, matching how its [other project resources](README.md#worktree-paths-and-trust) are ignored.
