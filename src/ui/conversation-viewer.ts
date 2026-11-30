@@ -48,7 +48,7 @@ const STREAM_RENDER_DEBOUNCE_MS = 100;
 /** Redraw interval for the "Elapsed" readout of running tool calls. */
 const TOOL_TIMER_TICK_MS = 1000;
 
-/** Result lines shown under a collapsed tool call (the viewer is only ~3/5 of the terminal tall). */
+/** Result lines shown under a collapsed tool call; the reader expands it for the rest. */
 const COLLAPSED_RESULT_LINES = 3;
 
 /**
@@ -947,7 +947,8 @@ export class ConversationViewer implements Component {
   }
 
   private viewportHeight(): number {
-    // The share cap matters here: rendering more rows than the overlay shows would clip the footer.
+    // The chrome is counted here rather than painted over the rows: a frame taller than the terminal
+    // is composited past its last line, which is the footer's bottom border.
     return overlayViewportRows(this.tui.terminal.rows, this.chromeLines());
   }
 

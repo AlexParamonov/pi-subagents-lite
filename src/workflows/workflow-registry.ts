@@ -19,7 +19,7 @@ export type WorkflowResolution =
   | { kind: "resolved"; definition: Record<string, unknown>; listingChanged: boolean }
   | { kind: "not-found"; available: string[]; listingChanged: boolean };
 
-let folders: WorkflowFolders = { global: "", shared: "", project: "" };
+let folders: WorkflowFolders = { global: "", globalPi: "", projects: [] };
 let listing = new Map<string, WorkflowListingEntry>();
 
 /** Set the Workflow folders to scan; an empty path is a folder the caller has gated off. */

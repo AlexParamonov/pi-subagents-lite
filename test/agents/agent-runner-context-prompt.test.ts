@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import fs from "node:fs";
-import { fakeCtx, fakePi as makeFakePi } from "../fixtures.js";
+import { fakeCtx, fakePi as makeFakePi, makeSkill } from "../fixtures.js";
 import { mockModules, defaultConfig, defaultAgentConfig, resetMocks, createMockSession } from "./agent-runner-mocks.js";
 import type { CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent";
 
@@ -587,6 +587,44 @@ describe("runAgent — custom mode", () => {
     await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
 
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Failed to read custom prompt file"), "warning");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/*  runAgent — skill pool resolution                                  */
+/* ------------------------------------------------------------------ */
+
+describe("runAgent — skill pool", () => {
+  // The skill loader is mocked here, so the pool only has to be the same array in both lookups' hands.
+  const pool = [makeSkill("preloaded-skill", "From the resolved pool", "/skills/preloaded-skill/SKILL.md")];
+
+  beforeEach(() => {
+    resetMocks();
+    fakePi.exec.mockResolvedValue({ code: 0, stdout: "true" });
+    const session = createMockSession();
+    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
+    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+  });
+
+  // One resolution serves both lists, so the content the prompt injects and the listing it narrows
+  // cannot disagree about which skills exist.
+  it("resolves the pool once for a preload list and a skills whitelist", async () => {
+    mockModules.mockLoadAllSkills.mockResolvedValue(pool);
+    mockModules.mockGetConfig.mockReturnValue({ ...defaultConfig, skills: ["listed-skill"] });
+    mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, preloadSkills: ["preloaded-skill"] });
+
+    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+
+    expect(mockModules.mockLoadAllSkills).toHaveBeenCalledTimes(1);
+    expect(mockModules.mockPreloadSkills).toHaveBeenCalledWith(pool, ["preloaded-skill"]);
+    expect(mockModules.mockLoadSkillMeta).toHaveBeenCalledWith(pool, ["listed-skill"]);
+  });
+
+  // `skills: true` is Pi's own listing and no agent preloads, so nothing names a skill by name.
+  it("resolves no pool when nothing names a skill by name", async () => {
+    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+
+    expect(mockModules.mockLoadAllSkills).not.toHaveBeenCalled();
   });
 });
 

@@ -74,6 +74,7 @@ import {
   type Workspace,
 } from "./fixtures.js";
 import { rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
+import { SCRATCH_CHECK_YAML, SCRATCH_PATH, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
 
 let ws: Workspace;
 let api: MockExtensionAPI | undefined;
@@ -370,12 +371,15 @@ describe("foreground workflow execution", () => {
         nodes: [{ id: "analysis", params: { task_description: "{{task_description}}" } }],
         edges: [],
         entry_node: "analysis",
-        prompt_vars: { working_dir: ws.project },
       },
     });
+    expect(
+      request.body,
+      "nothing else supplies a directory: the session's own cwd never reaches the wire",
+    ).not.toContain(ws.project);
   });
 
-  it("targets the selected endpoint with the requested working directory", async () => {
+  it("targets the selected endpoint with the workspace the call named", async () => {
     const fallback = await server();
     const selected = await server();
     write(
@@ -401,13 +405,14 @@ describe("foreground workflow execution", () => {
     expect(fallback.requests).toEqual([]);
     expect(JSON.parse(request.body)).toEqual({
       prompt: "Review release",
+      workspace: { mode: "path", path: "/srv/checkout" },
       workflow_config: {
         name: "audit",
         description: "Inspect a repository",
         nodes: [{ id: "analysis", params: { task_description: "{{task_description}}" } }],
         edges: [],
         entry_node: "analysis",
-        prompt_vars: { branch: "stable", working_dir: "/srv/checkout" },
+        prompt_vars: { branch: "stable" },
       },
     });
   });
@@ -987,7 +992,7 @@ describe("foreground workflow execution", () => {
 
 describe("workflow run answered by recorded endpoint bytes", () => {
   // Every stream and body in this block is served verbatim out of `recorded/` (no `result:`,
-  // `states:` or `rejection:` construction), so a pass means the client read the bytes as the
+  // `states:` or `createAnswer:` construction), so a pass means the client read the bytes as the
   // workflow API answers them. `recorded/PROVENANCE.md` says which of them are captured and which
   // are the contract-derived declared-output payload. A recorded body keeps the run id it was taken
   // under, which need not be the id the endpoint handed this run: the client keys on its own create
@@ -1189,7 +1194,7 @@ describe("workflow run answered by recorded endpoint bytes", () => {
 
   for (const name of ["create-missing-prompt", "create-prompt-too-long", "create-config-not-object"]) {
     it(`surfaces the captured ${name.replace("create-", "")} rejection as the server states it`, async () => {
-      const remote = await server({ rejection: recordedResponse(name) });
+      const remote = await server({ createAnswer: recordedResponse(name) });
       install(remote);
       const tool = executable(await start());
 
@@ -1265,6 +1270,7 @@ describe("workflow selection", () => {
           workflow: expect.objectContaining({ type: "string" }),
           prompt: expect.objectContaining({ type: "string" }),
           path: expect.objectContaining({ type: "string" }),
+          preview: expect.objectContaining({ type: "boolean" }),
           run_in_background: expect.objectContaining({ type: "boolean" }),
         },
       },
@@ -1273,6 +1279,7 @@ describe("workflow selection", () => {
     expect(workflowTool(api)?.parameters.required?.slice().sort()).toEqual(["prompt", "workflow"]);
     expect(Object.keys(workflowTool(api)!.parameters.properties).sort()).toEqual([
       "path",
+      "preview",
       "prompt",
       "run_in_background",
       "workflow",
@@ -1282,7 +1289,7 @@ describe("workflow selection", () => {
   it("lists each discovered workflow for selection", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Inspect repository changes"));
     write(join(ws.project, ".agents", "workflows", "release.yml"), workflow("release-review", "Review a release"));
-    write(join(ws.project, ".pi", "workflows", "security.yaml"), workflow("security-review", "Examine security"));
+    write(join(ws.project, ".agents", "workflows", "security.yaml"), workflow("security-review", "Examine security"));
     const description = selectionDescription(await start());
 
     for (const needle of [
@@ -1297,15 +1304,13 @@ describe("workflow selection", () => {
     }
   });
 
-  it("uses the project description when definitions share a name", async () => {
+  it("uses the project description when definitions share a name in the global and project folders", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
-    write(join(ws.project, ".agents", "workflows", "audit.yml"), workflow("audit", "Shared audit"));
-    write(join(ws.project, ".pi", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
+    write(join(ws.project, ".agents", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
     const description = selectionDescription(await start());
 
     expect(description).toContain("Project audit");
     expect(description).not.toContain("Global audit");
-    expect(description).not.toContain("Shared audit");
   });
 
   it("prefers the shared definition over the global one", async () => {
@@ -1341,7 +1346,6 @@ describe("workflow selection", () => {
       edges: [],
       entry_node: "shared-node",
       owner: "shared",
-      prompt_vars: { working_dir: ws.project },
     });
   });
 
@@ -1570,7 +1574,7 @@ describe("workflow endpoint and input errors", () => {
       const key = "example-private-key";
       const logs = captureConsole();
       const remote = await server({
-        rejection: { status, body: errorBody(`Remote validation failed; credential ${key}`) },
+        createAnswer: { status, body: errorBody(`Remote validation failed; credential ${key}`) },
       });
       install(remote, key);
       const tool = executable(await start());
@@ -1666,6 +1670,116 @@ describe("workflow endpoint and input errors", () => {
     expect(createRequests(remote)).toHaveLength(1);
     expect(wire(remote), "nothing is retried and nothing is followed").toEqual(["POST /api/workflows"]);
     expect(text(await run(executable(capture, "AgentStatus"), {}))).toMatch(/no agents running or completed/i);
+  });
+});
+
+describe("workflow preview", () => {
+  // The captured 200 preview is answered on the same route a create uses, so what a pass proves is
+  // the whole preview contract: the captured request went out, the captured plan came back, and no
+  // run, stream, read or notification was created behind it.
+  it("previews the selected graph and creates no run", async () => {
+    const remote = await server({ createAnswer: wireResponse("preview") });
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    configure(ws, remote.url);
+    const capture = await start();
+    const tool = executable(capture);
+
+    const result = await run(tool, {
+      workflow: "scratch-check",
+      prompt: "Check the scratch checkout",
+      path: SCRATCH_PATH,
+      preview: true,
+    });
+
+    expect(JSON.parse(createRequest(remote).body)).toEqual(wireRequest("preview"));
+    expect(result.isError ?? false).toBe(false);
+    expect(text(result)).toContain("docker_command");
+    expect(text(result)).toContain(SCRATCH_PATH);
+    expect(text(result)).toMatch(/no run/i);
+    expect(result.details).toEqual({});
+    expect(wire(remote), "no run route, no SSE, no GET").toEqual(["POST /api/workflows"]);
+    expect(text(await run(executable(capture, "AgentStatus"), {}))).toMatch(/no agents running or completed/i);
+  });
+
+  // Two selected definitions, two authored graphs: the graph-level strategy the fixture inherits and
+  // the per-node strategy the second file names (authored here, not captured) both reach the endpoint
+  // as the file says them, beside the same workspace and no `dry_run`.
+  it("sends each selected definition its own authored graph", async () => {
+    const remote = await server();
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    write(
+      join(ws.agentDir, "workflows", "check-then-report.yml"),
+      [
+        "name: check-then-report",
+        "description: Check, then report with a model",
+        "strategy: docker_command",
+        "entry_node: check",
+        "nodes:",
+        "  - id: check",
+        "    params:",
+        '      cmd: ["git", "status", "--porcelain"]',
+        "  - id: report",
+        "    params:",
+        "      strategy: react_docker",
+        "      tools: []",
+        "edges:",
+        "  - from: check",
+        "    to: report",
+        "",
+      ].join("\n"),
+    );
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    await run(tool, { workflow: "scratch-check", prompt: "Check the scratch checkout", path: SCRATCH_PATH });
+    await run(tool, { workflow: "check-then-report", prompt: "Check and report", path: SCRATCH_PATH });
+
+    const bodies = createRequests(remote).map((entry) => JSON.parse(entry.body) as Record<string, unknown>);
+    expect(bodies[0]).toEqual(wireRequest("create"));
+    expect(bodies[1]).toEqual({
+      prompt: "Check and report",
+      workspace: { mode: "path", path: SCRATCH_PATH },
+      workflow_config: {
+        name: "check-then-report",
+        description: "Check, then report with a model",
+        strategy: "docker_command",
+        entry_node: "check",
+        nodes: [
+          { id: "check", params: { cmd: ["git", "status", "--porcelain"] } },
+          { id: "report", params: { strategy: "react_docker", tools: [] } },
+        ],
+        edges: [{ from: "check", to: "report" }],
+      },
+    });
+  });
+  // Criterion: a refusal is visible to the caller in the endpoint's own structured words, no successful
+  // run is shown behind it, and nothing the run was asked to do is written to the log.
+  it("shows the server's structured refusal and no successful run", async () => {
+    const remote = await server({ createAnswer: wireResponse("malformed") });
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    configure(ws, remote.url);
+    const capture = await start();
+    const logged = captureConsole();
+
+    const result = await run(executable(capture), {
+      workflow: "scratch-check",
+      prompt: "Check the scratch checkout",
+      path: SCRATCH_PATH,
+    });
+
+    const refusal = text(result);
+    expect(result.isError ?? false).toBe(true);
+    for (const entry of wireRefusals("malformed")) {
+      expect(refusal).toContain(entry.field);
+      expect(refusal).toContain(entry.message);
+      expect(refusal).toContain(entry.code);
+    }
+    expect(refusal).not.toMatch(/completed|no run was created/i);
+    expect(wire(remote)).toEqual(["POST /api/workflows"]);
+    expect(text(await run(executable(capture, "AgentStatus"), {}))).toMatch(/no agents running or completed/i);
+    expect(logged.join("\n"), "no diagnostic repeats the task the run was handed").not.toContain(
+      "Check the scratch checkout",
+    );
   });
 });
 
@@ -2293,7 +2407,7 @@ describe("workflow call display", () => {
     const tool = workflowTool(await start());
     const prompt = "Investigate all relevant changes. ".repeat(5);
     const call = tool?.renderCall?.(
-      { workflow: "audit", prompt, path: "/srv/project", run_in_background: false },
+      { workflow: "audit", prompt, path: "/srv/project", preview: true, run_in_background: false },
       defaultTheme,
     );
 
@@ -2302,6 +2416,7 @@ describe("workflow call display", () => {
       // pi-tui pads each row to the full width, so the prompt's own trailing space is padding here.
       `  prompt=${prompt.trimEnd()}`,
       "  path=/srv/project",
+      "  preview=true",
       "  run_in_background=false",
     ]);
   });
@@ -2332,7 +2447,7 @@ describe("workflow call display", () => {
     // reach the sanitizer on the error path too.
     const sequence = "\u001b]0;injected title\u0007";
     const remote = await server({
-      rejection: { status: 422, body: errorBody(`Remote validation failed ${sequence} keep this part`) },
+      createAnswer: { status: 422, body: errorBody(`Remote validation failed ${sequence} keep this part`) },
     });
     install(remote);
     const tool = executable(await start());

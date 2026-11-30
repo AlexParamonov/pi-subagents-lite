@@ -448,7 +448,7 @@ describe("workflow credentials", () => {
   it.for([
     {
       name: "create rejection",
-      options: { rejection: { status: 422, body: errorBody(`Input refused: ${AUTH_ECHO}`) } },
+      options: { createAnswer: { status: 422, body: errorBody(`Input refused: ${AUTH_ECHO}`) } },
       label: "Input refused",
     },
     {
@@ -492,7 +492,7 @@ describe("workflow credentials", () => {
       const remote = await server({
         prefix: path,
         echoTarget: true,
-        rejection: { status: 422, body: errorBody(`Input refused for ${TARGET_ECHO}`) },
+        createAnswer: { status: 422, body: errorBody(`Input refused for ${TARGET_ECHO}`) },
       });
       install(`${remote.url}${path}`, key);
       const logs = consoleLines();
@@ -530,7 +530,7 @@ describe("workflow credentials", () => {
       const remote = await server({
         prefix: path,
         echoTarget: true,
-        rejection: { status: 422, body: errorBody(`Input refused for ${TARGET_ECHO}`) },
+        createAnswer: { status: 422, body: errorBody(`Input refused for ${TARGET_ECHO}`) },
       });
       install(`${remote.url}${path}`, key);
       const logs = consoleLines();
@@ -562,7 +562,7 @@ describe("workflow credentials", () => {
     const remote = await server({
       prefix: path,
       echoTarget: true,
-      rejection: { status: 422, body: errorBody(`Input refused for ${TARGET_ECHO}`) },
+      createAnswer: { status: 422, body: errorBody(`Input refused for ${TARGET_ECHO}`) },
     });
     install(`${remote.url}${path}`, key);
 

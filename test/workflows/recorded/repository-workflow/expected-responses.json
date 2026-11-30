@@ -1,0 +1,106 @@
+{
+  "_capture": "Captured through the authenticated router on the host this wave configures. Only the scratch path and the workflow id are replaced, by <scratch-path> and <workflow-id>. See README.md.",
+  "preview": {
+    "body": {
+      "plan": {
+        "edges": [],
+        "entry_node": "check",
+        "name": "scratch-check",
+        "nodes": [
+          {
+            "id": "check",
+            "strategy": "docker_command",
+            "tools": []
+          }
+        ],
+        "output_node": "check",
+        "workspace": {
+          "mode": "path",
+          "path": "<scratch-path>"
+        }
+      }
+    },
+    "status": 200
+  },
+  "create": {
+    "body": {
+      "workflow_id": "<workflow-id>",
+      "task_id": "<workflow-id>"
+    },
+    "status": 201
+  },
+  "malformed": {
+    "body": {
+      "error": "workflow_config.name: graph name must be a non-empty string; workflow_config.edges: edges must be a list of edge objects",
+      "errors": [
+        {
+          "code": "invalid_name",
+          "field": "workflow_config.name",
+          "message": "graph name must be a non-empty string"
+        },
+        {
+          "code": "invalid_edges",
+          "field": "workflow_config.edges",
+          "message": "edges must be a list of edge objects"
+        }
+      ]
+    },
+    "status": 422
+  },
+  "missing_prompt": {
+    "body": {
+      "error": "prompt: prompt is required",
+      "errors": [
+        {
+          "code": "missing_prompt",
+          "field": "prompt",
+          "message": "prompt is required"
+        }
+      ]
+    },
+    "status": 422
+  },
+  "invalid": {
+    "body": {
+      "error": "workspace.path: unusable workspace path: :enoent; workflow_config.descripton: unknown key \"descripton\": nothing on this host reads it; workflow_config.nodes[0].lable: unknown key \"lable\": nothing on this host reads it; workflow_config.nodes[0].params.tools[0]: tool \"not_a_workflow_tool\" is not a tool this host offers; this host declares none; workflow_config.nodes[1].params.strategy: docker_pi runs a model loop that ignores the HTTP tool grant; accepted \"docker_command\", \"echo\", \"local\", \"react_docker\", \"react_local\"; workflow_config.nodes[3].id: node id \"report\" is declared more than once; workflow_config.nodes[4].id: node \"unused\" is not reachable from entry_node \"build\"",
+      "errors": [
+        {
+          "code": "invalid_workspace_path",
+          "field": "workspace.path",
+          "message": "unusable workspace path: :enoent"
+        },
+        {
+          "code": "unknown_key",
+          "field": "workflow_config.descripton",
+          "message": "unknown key \"descripton\": nothing on this host reads it"
+        },
+        {
+          "code": "unknown_key",
+          "field": "workflow_config.nodes[0].lable",
+          "message": "unknown key \"lable\": nothing on this host reads it"
+        },
+        {
+          "code": "unknown_tool",
+          "field": "workflow_config.nodes[0].params.tools[0]",
+          "message": "tool \"not_a_workflow_tool\" is not a tool this host offers; this host declares none"
+        },
+        {
+          "code": "unsupported_tool_grant",
+          "field": "workflow_config.nodes[1].params.strategy",
+          "message": "docker_pi runs a model loop that ignores the HTTP tool grant; accepted \"docker_command\", \"echo\", \"local\", \"react_docker\", \"react_local\""
+        },
+        {
+          "code": "duplicate_node",
+          "field": "workflow_config.nodes[3].id",
+          "message": "node id \"report\" is declared more than once"
+        },
+        {
+          "code": "unreachable_node",
+          "field": "workflow_config.nodes[4].id",
+          "message": "node \"unused\" is not reachable from entry_node \"build\""
+        }
+      ]
+    },
+    "status": 422
+  }
+}

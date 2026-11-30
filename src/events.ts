@@ -14,6 +14,7 @@ import { invalidateAgentRow, cleanupInvalidations } from "./ui/renderer.ts";
 import { registerAgentTool } from "./registration.ts";
 import { registerWorkflowTool } from "./workflows/workflow-tool.ts";
 import { setWorkflowScanDirs, scanWorkflows } from "./workflows/workflow-registry.ts";
+import { workflowFolders } from "./workflows/workflow-discovery.ts";
 import { workflowWarningSink } from "./workflows/workflow-notices.ts";
 import {
   getManager,
@@ -100,12 +101,7 @@ async function scanAndRegisterWorkflows(pi: ExtensionAPI, ctx: ExtensionContext)
   // Nothing consumes the listing while the tool is unregistered, so off means the folders are not read and
   // their warnings are not shown to a session that has no Workflow tool at all.
   if (!getStore().workflows.enabled) return;
-  const trusted = ctx.isProjectTrusted();
-  setWorkflowScanDirs({
-    global: path.join(getAgentDir(), "workflows"),
-    shared: trusted ? path.join(ctx.cwd, ".agents", "workflows") : "",
-    project: trusted ? path.join(ctx.cwd, ".pi", "workflows") : "",
-  });
+  setWorkflowScanDirs(workflowFolders(ctx.cwd, ctx.isProjectTrusted()));
   await scanWorkflows(workflowWarningSink(ctx));
   registerWorkflowTool(pi);
 }

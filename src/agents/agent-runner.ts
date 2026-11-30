@@ -25,7 +25,7 @@ import type { AgentUsage } from "./usage.ts";
 import { findModelInRegistry, GIT_EXEC_TIMEOUT_MS } from "../utils.ts";
 import { DEFAULT_AGENTS } from "./default-agents.ts";
 import { buildAgentPrompt, type PromptExtras } from "../prompt/prompts.ts";
-import { preloadSkills, loadSkillMeta } from "../prompt/skill-loader.ts";
+import { preloadSkills, loadSkillMeta, loadAllSkills } from "../prompt/skill-loader.ts";
 import { type EnvInfo, type RunCallbacks, type RunTunables, SHORT_ID_LENGTH } from "../types.ts";
 import type { SubagentType, SystemPromptMode } from "./types.ts";
 import { getManager, getStore } from "../shell.ts";
@@ -382,21 +382,37 @@ function resolveSystemPromptSources(
   return { mode, extras };
 }
 
-function buildPrompt(
+/**
+ * The agent's `preload_skills` names. One reader: the same list decides what the prompt injects as
+ * content and what Pi's own listing must drop, so the two cannot disagree about what was preloaded.
+ */
+function preloadSkillNames(agentConfig: ReturnType<typeof getAgentConfig>): string[] | undefined {
+  return Array.isArray(agentConfig?.preloadSkills) ? agentConfig.preloadSkills : undefined;
+}
+
+async function buildPrompt(
   type: SubagentType,
   agentConfig: ReturnType<typeof getAgentConfig>,
   config: ReturnType<typeof getConfig>,
   cwd: string,
   env: EnvInfo,
+  settingsManager: SettingsManager,
   systemPromptMode: SystemPromptMode = "replace",
   resolverExtras: Pick<PromptExtras, "parentSystemPrompt" | "customSystemPrompt" | "contextFiles"> = {},
-): string {
+): Promise<string> {
   const extras: PromptExtras = { ...resolverExtras };
-  if (Array.isArray(agentConfig?.preloadSkills)) {
-    extras.skillBlocks = preloadSkills(agentConfig.preloadSkills, cwd);
-  }
-  if (Array.isArray(config.skills)) {
-    extras.skillMetas = loadSkillMeta(config.skills, cwd);
+  // Only a name list needs the pool: `skills: true` is Pi's own listing. One resolution serves both
+  // lists; with neither, nothing is resolved.
+  const preloadNames = preloadSkillNames(agentConfig);
+  const skillNames = Array.isArray(config.skills) ? config.skills : undefined;
+  if (preloadNames || skillNames) {
+    const pool = await loadAllSkills(cwd, settingsManager);
+    if (preloadNames) {
+      extras.skillBlocks = preloadSkills(pool, preloadNames);
+    }
+    if (skillNames) {
+      extras.skillMetas = loadSkillMeta(pool, skillNames);
+    }
   }
   if (agentConfig) {
     return buildAgentPrompt(agentConfig, cwd, env, extras, systemPromptMode);
@@ -484,7 +500,9 @@ function createResourceLoader(
   notify?: (msg: string) => void,
 ) {
   const extensions = config.extensions;
-  const noSkills = config.skills === false || Array.isArray(config.skills) || Array.isArray(agentConfig?.preloadSkills);
+  // skills: false or a whitelist means this extension renders the skill listing itself, so Pi loads none.
+  const noSkills = config.skills === false || Array.isArray(config.skills);
+  const preloadNames = preloadSkillNames(agentConfig);
   const agentDir = getAgentDir();
   const loaderOpts: ConstructorParameters<typeof DefaultResourceLoader>[0] = {
     cwd,
@@ -501,6 +519,11 @@ function createResourceLoader(
     noContextFiles: true,
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
+    // A preloaded skill arrives in the prompt as content, so Pi must not also list it as metadata.
+    // When noSkills, Pi lists nothing and this is inert: it only applies to Pi's implicit listing.
+    skillsOverride: preloadNames
+      ? (base) => ({ ...base, skills: base.skills.filter((skill) => !preloadNames.includes(skill.name)) })
+      : undefined,
     extensionsOverride: buildExtOverride(extensions, agentConfig?.excludeExtensions, notify),
   };
   const loader = new DefaultResourceLoader(loaderOpts);
@@ -830,7 +853,16 @@ export async function createChildSession(
 
       const { mode, extras: promptExtras } = resolveSystemPromptSources(ctx, effectiveCwd, bufferNotify, agentConfig);
 
-      const systemPrompt = buildPrompt(type, agentConfig, config, effectiveCwd, env, mode, promptExtras);
+      const systemPrompt = await buildPrompt(
+        type,
+        agentConfig,
+        config,
+        effectiveCwd,
+        env,
+        settingsManager,
+        mode,
+        promptExtras,
+      );
       const { loader, reloadAndMap } = createResourceLoader(
         config,
         agentConfig,

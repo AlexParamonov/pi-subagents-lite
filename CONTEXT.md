@@ -71,7 +71,7 @@ A graph pipeline executed remotely by a workflow API, triggered through the `Wor
 _Avoid_: Pipeline, flow job, remote agent
 
 **Workflow file**:
-A `.yaml` file in graph's own workflow schema (`name`, `description`, `nodes`, `edges`, `entry_node`), discovered in `~/.pi/agent/workflows/`, `<project>/.agents/workflows/`, and `<project>/.pi/workflows/` with the same trust gating as agent files. Same-name collisions resolve by whole-file replacement, project > shared > global.
+A `.yaml` file in graph's own workflow schema (`name`, `description`, `nodes`, `edges`, `entry_node`), discovered in `~/.agents/workflows/` and the configured agent dir's `workflows/` (normally `~/.pi/agent/workflows/`), in cwd's `.pi/workflows/`, and in `<dir>/.agents/workflows/` in cwd and its ancestors up to the repository root, with the same trust gating as agent files. Same-name collisions resolve by whole-file replacement: closest directory wins, `.pi` over `.agents` in one directory, project over user.
 _Avoid_: Workflow definition, workflow agent
 
 **Workflow endpoint**:

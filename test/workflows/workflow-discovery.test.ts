@@ -1,6 +1,6 @@
 /**
  * workflow-discovery.test.ts — Workflow file discovery: YAML parsing, invalid-file skipping,
- * whole-file precedence and same-folder duplicate resolution.
+ * ancestor folders, whole-file precedence and same-folder duplicate resolution.
  *
  * Drives the real folders on disk: the scan is the seam, so precedence and the warnings a
  * developer sees are the ones the extension's session-start scan produces.
@@ -9,8 +9,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { scanWorkflowFiles } from "../../src/workflows/workflow-discovery.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { scanWorkflowFiles, workflowFolders } from "../../src/workflows/workflow-discovery.js";
+
+vi.mock("@earendil-works/pi-coding-agent", () => ({
+  getAgentDir: () => join(root, "home", ".pi", "agent"),
+}));
 
 /** A graph-schema Workflow file: nested nodes, `{{...}}` interpolation strings, no frontmatter. */
 const AUDIT = `name: audit
@@ -27,15 +31,19 @@ entry_node: analysis
 `;
 
 let root: string;
-let dirs: { global: string; shared: string; project: string };
+let dirs: { global: string; globalPi: string; projects: string[] };
 let warnings: string[];
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "workflow-discovery-"));
   dirs = {
-    global: join(root, "agent", "workflows"),
-    shared: join(root, "project", ".agents", "workflows"),
-    project: join(root, "project", ".pi", "workflows"),
+    global: join(root, "home", ".agents", "workflows"),
+    globalPi: join(root, "home", ".pi", "agent", "workflows"),
+    projects: [
+      join(root, "repo", "nested", ".pi", "workflows"),
+      join(root, "repo", "nested", ".agents", "workflows"),
+      join(root, "repo", ".agents", "workflows"),
+    ],
   };
   warnings = [];
 });
@@ -44,11 +52,15 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function write(relativeDir: keyof typeof dirs, fileName: string, content: string): string {
-  const filePath = join(dirs[relativeDir], fileName);
+function write(dir: string, fileName: string, content: string): string {
+  const filePath = join(dir, fileName);
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, content);
   return filePath;
+}
+
+function writeProject(index: number, fileName: string, content: string): string {
+  return write(dirs.projects[index], fileName, content);
 }
 
 function scan() {
@@ -61,7 +73,7 @@ function named(description: string, node: string, name = "audit"): string {
 
 describe("Workflow file discovery", () => {
   it("reads the name and description of a graph-schema Workflow file", async () => {
-    const file = write("global", "audit.yaml", AUDIT);
+    const file = write(dirs.global, "audit.yaml", AUDIT);
 
     const listing = await scan();
 
@@ -69,10 +81,10 @@ describe("Workflow file discovery", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("replaces a same-named global and shared file with the project one", async () => {
-    write("global", "audit.yaml", named("Global audit", "global-node"));
-    write("shared", "audit.yml", named("Shared audit", "shared-node"));
-    const projectFile = write("project", "audit.yaml", named("Project audit", "project-node"));
+  it("replaces a same-named global and ancestor file with the closest project one", async () => {
+    write(dirs.global, "audit.yaml", named("Global audit", "global-node"));
+    writeProject(2, "audit.yml", named("Ancestor audit", "ancestor-node"));
+    const projectFile = writeProject(0, "audit.yaml", named("Project audit", "project-node"));
 
     const listing = await scan();
 
@@ -80,18 +92,53 @@ describe("Workflow file discovery", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("replaces a same-named global file with the shared one", async () => {
-    write("global", "audit.yaml", named("Global audit", "global-node"));
-    const sharedFile = write("shared", "audit.yml", named("Shared audit", "shared-node"));
+  it("replaces a same-named global file with the ancestor when no closer project declares it", async () => {
+    write(dirs.global, "audit.yaml", named("Global audit", "global-node"));
+    const ancestorFile = writeProject(2, "audit.yml", named("Ancestor audit", "ancestor-node"));
 
     const listing = await scan();
 
-    expect([...listing.values()]).toEqual([{ name: "audit", description: "Shared audit", filePath: sharedFile }]);
+    expect([...listing.values()]).toEqual([{ name: "audit", description: "Ancestor audit", filePath: ancestorFile }]);
+  });
+
+  it("finds .pi only in cwd, but .agents in cwd and its ancestors up to the repository root, only when trusted", () => {
+    mkdirSync(join(root, "repo", ".git"), { recursive: true });
+    mkdirSync(join(root, "repo", "nested"));
+
+    expect(workflowFolders(join(root, "repo", "nested"), true).projects).toEqual(dirs.projects);
+    expect(workflowFolders(join(root, "repo", "nested"), false).projects).toEqual([]);
+  });
+
+  it("derives the global .pi folder from the configured agent dir, not HOME", () => {
+    expect(workflowFolders(join(root, "repo"), true).globalPi).toBe(dirs.globalPi);
+  });
+
+  it("lets a same-named global .pi workflow win over global .agents", async () => {
+    write(dirs.global, "audit.yaml", named("From global .agents", "agents-node"));
+    const globalPiFile = write(dirs.globalPi, "audit.yaml", named("From global .pi", "pi-node"));
+
+    const listing = await scan();
+
+    expect(listing.get("audit")).toEqual({ name: "audit", description: "From global .pi", filePath: globalPiFile });
+    expect(warnings).toEqual([]);
+  });
+
+  it("lets a same-named .pi workflow win over .agents in the same directory", async () => {
+    mkdirSync(join(root, "repo", ".git"), { recursive: true });
+    mkdirSync(join(root, "repo", "nested"));
+    write(dirs.projects[1], "audit.yaml", named("From .agents", "agents-node"));
+    const piFile = write(dirs.projects[0], "audit.yaml", named("From .pi", "pi-node"));
+
+    const folders = workflowFolders(join(root, "repo", "nested"), true);
+    const listing = await scanWorkflowFiles(folders, (message) => warnings.push(message));
+
+    expect(listing.get("audit")).toEqual({ name: "audit", description: "From .pi", filePath: piFile });
+    expect(warnings).toEqual([]);
   });
 
   it("reads both extensions", async () => {
-    const yamlFile = write("global", "audit.yaml", named("From yaml", "analysis"));
-    const ymlFile = write("global", "release.yml", named("From yml", "release", "release"));
+    const yamlFile = write(dirs.global, "audit.yaml", named("From yaml", "analysis"));
+    const ymlFile = write(dirs.global, "release.yml", named("From yml", "release", "release"));
 
     const listing = await scan();
 
@@ -100,8 +147,8 @@ describe("Workflow file discovery", () => {
   });
 
   it("ignores files that are not Workflow files", async () => {
-    write("global", "README.md", "Notes about the workflows in this folder.\n");
-    write("global", "audit.yaml", named("A workflow", "analysis"));
+    write(dirs.global, "README.md", "Notes about the workflows in this folder.\n");
+    write(dirs.global, "audit.yaml", named("A workflow", "analysis"));
 
     const listing = await scan();
 
@@ -115,18 +162,18 @@ describe("Workflow file discovery", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("skips a folder whose path is empty", async () => {
-    write("global", "audit.yaml", named("A workflow", "analysis"));
+  it("skips project folders when the project is untrusted", async () => {
+    write(dirs.global, "audit.yaml", named("A workflow", "analysis"));
 
-    const listing = await scanWorkflowFiles({ ...dirs, project: "", shared: "" }, (message) => warnings.push(message));
+    const listing = await scanWorkflowFiles({ ...dirs, projects: [] }, (message) => warnings.push(message));
 
     expect([...listing.keys()]).toEqual(["audit"]);
     expect(warnings).toEqual([]);
   });
 
   it("warns and skips a file whose YAML cannot be parsed, keeping the valid ones", async () => {
-    write("global", "bad-workflow.yaml", "name: [unterminated\n");
-    const valid = write("global", "valid.yml", named("A workflow", "analysis"));
+    write(dirs.global, "bad-workflow.yaml", "name: [unterminated\n");
+    const valid = write(dirs.global, "valid.yml", named("A workflow", "analysis"));
 
     const listing = await scan();
 
@@ -142,7 +189,7 @@ describe("Workflow file discovery", () => {
     ["a YAML list at the top level", "- name: audit\n"],
   ] as const) {
     it(`warns and skips a file with a ${label}`, async () => {
-      write("global", "broken.yaml", content);
+      write(dirs.global, "broken.yaml", content);
 
       const listing = await scan();
 
@@ -152,8 +199,8 @@ describe("Workflow file discovery", () => {
   }
 
   it("lists workflows by name whichever folder they came from", async () => {
-    write("global", "zulu.yaml", named("Global zulu", "z", "zulu"));
-    write("project", "alpha.yaml", named("Project alpha", "a", "alpha"));
+    write(dirs.global, "zulu.yaml", named("Global zulu", "z", "zulu"));
+    writeProject(0, "alpha.yaml", named("Project alpha", "a", "alpha"));
 
     const listing = await scan();
 
@@ -170,8 +217,8 @@ describe("Workflow file discovery", () => {
   });
 
   it("lets the later alphabetical file win when one folder holds the same name twice", async () => {
-    write("global", "a-audit.yaml", named("Earlier definition", "first-node"));
-    const later = write("global", "z-audit.yml", named("Later definition", "second-node"));
+    write(dirs.global, "a-audit.yaml", named("Earlier definition", "first-node"));
+    const later = write(dirs.global, "z-audit.yml", named("Later definition", "second-node"));
 
     const listing = await scan();
 

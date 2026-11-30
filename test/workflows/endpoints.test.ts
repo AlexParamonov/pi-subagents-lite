@@ -280,6 +280,94 @@ describe("the effective credential", () => {
   }
 });
 
+// The one credential shape the publisher cannot redact reliably: a key a published `[redacted]` marker
+// can be re-spelled from, whose own bytes then stand beside the marker. Excluded here, where the
+// credential is admitted, next to the bytes no transport can send.
+const MARKER = "[redacted]";
+const MARKER_EDGES = Array.from({ length: MARKER.length - 1 }, (_, n) => n + 1);
+const MARKER_HEADS = MARKER_EDGES.map((n) => MARKER.slice(0, n));
+const MARKER_TAILS = MARKER_EDGES.map((n) => MARKER.slice(MARKER.length - n));
+
+/**
+ * A copy of `key` crossing a span boundary ends with a marker head, begins with a marker tail, or
+ * carries the whole marker and more of its own. Written from that boundary, so the sweep below tests the
+ * production rule instead of restating its code.
+ */
+function respellsTheMarker(key: string): boolean {
+  return (
+    (key.includes(MARKER) && key.length > MARKER.length) ||
+    MARKER_HEADS.some((head) => key.endsWith(head)) ||
+    MARKER_TAILS.some((tail) => key.startsWith(tail))
+  );
+}
+
+/** Every refused credential gets this one message: naming the credential would defeat the rule. */
+const MARKER_REFUSAL =
+  'Workflow endpoint "broken" (workflows.endpoints[broken].apiKey) declares a credential that a published ' +
+  '"[redacted]" marker can re-spell (it carries that marker, ends with its opening bytes, or begins with ' +
+  "its closing bytes): choose another credential. Configured endpoints: broken.";
+
+describe("a credential a published marker can re-spell", () => {
+  // Every way a key can be re-spelled from a published marker: the marker's own bytes plus more of its
+  // own, a marker head at the end, a marker tail at the start. `][` and `d]x` are the keys
+  // public-text.test.ts keeps as scan cases - refused now, so no run reaches that behaviour, and the
+  // merged spans stay behind this rule as defence in depth.
+  for (const apiKey of [
+    "[",
+    "]",
+    "][",
+    "d]x",
+    "redacted]S",
+    "[redacted]SECRET",
+    "a[redacted]b",
+    "zk9Q-7HbTmWxPv2Lr4NsYdKcFgAeJhU[",
+    "zk9Q-7HbTmWxPv2Lr4NsYdKcFgAeJhU[redac",
+  ]) {
+    it(`refuses the credential ${JSON.stringify(apiKey)} that re-spells the marker, echoing no part of it`, () => {
+      expect(expectBrokenEndpointRefusal({ url: "http://localhost:4001", apiKey })).toBe(MARKER_REFUSAL);
+    });
+  }
+
+  // A credential one glyph away from the marker's own spelling cannot be re-spelled from it, and stays
+  // configurable: the exact marker included, whose bytes can only ever stand as the marker's own.
+  for (const apiKey of ["red", "redacted", MARKER, "[redcte]", "dact]e", "x]redacted"]) {
+    it(`resolves the near-miss credential ${JSON.stringify(apiKey)} that cannot re-spell the marker`, () => {
+      expect(
+        resolveWorkflowEndpoint(settings({ local: { url: "http://localhost:4001", apiKey } }, "local"), "local").ok,
+      ).toBe(true);
+    });
+  }
+
+  // The coupling, swept over the marker's own alphabet at three code units (512 keys): that base's
+  // longest run of these bytes is two, so no swept credential reaches the request path and every
+  // refusal here is this rule's. Nothing the config admits may re-spell the marker.
+  it("refuses the swept credentials that re-spell the marker, and only those", () => {
+    const glyphs = [...new Set(MARKER)];
+    const keys = glyphs.flatMap((first) =>
+      glyphs.flatMap((second) => glyphs.map((third) => `${first}${second}${third}`)),
+    );
+    const breaks: string[] = [];
+    let refused = 0;
+    for (const key of keys) {
+      const resolution = resolveWorkflowEndpoint(
+        settings({ broken: { url: "http://localhost:4001", apiKey: key } }, "broken"),
+        "broken",
+      );
+      const wantsRefusal = respellsTheMarker(key);
+      if (resolution.ok === wantsRefusal)
+        breaks.push(`${JSON.stringify(key)}: ${resolution.ok ? "accepted, though it re-spells" : resolution.error}`);
+      else if (!resolution.ok && resolution.error !== MARKER_REFUSAL)
+        breaks.push(`${JSON.stringify(key)}: refused for another reason: ${resolution.error}`);
+      if (!resolution.ok) refused++;
+    }
+
+    // Both classes are present in force, so the agreement above cannot be one constant answer.
+    expect(refused).toBeGreaterThan(100);
+    expect(refused).toBeLessThan(keys.length - 100);
+    expect(breaks.slice(0, 5)).toEqual([]);
+  });
+});
+
 // `%` and `+` anywhere in the base - host or path - are the two characters a transport or an
 // intermediary can turn into another spelling of the same bytes, so a base carrying either refuses:
 // from a base without them every byte this client puts in a request target reaches the endpoint as its

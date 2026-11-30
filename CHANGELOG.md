@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Changed
 
 - Compacting the main session no longer removes a background agent that completed moments earlier before the main agent has heard of it. The main agent can then still resume it with `MessageAgent` to ask for changes, and it stays in `AgentStatus` and `/agents`. Such an agent is kept until its report is delivered, and cleared by the next compaction or Clear done.
+- The conversation viewer and a record's result/error text viewer now use the **whole terminal height**. The old 70% cap held rows back for the surface an overlay covers anyway, so a short terminal keeps its footer on screen.
+
+### Fixed
+
+- A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it.
+- An agent that preloads a skill still sees its other skills listed. With `loadSkillsImplicitly` off, or an explicit `skills` list, a Subagent sees only what it names.
+- A Subagent no longer receives skills from an **untrusted** project, matching how its [other project resources](README.md#worktree-paths-and-trust) are ignored.
 
 ## [1.20.0] - 2026-11-24
 

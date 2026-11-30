@@ -4,12 +4,13 @@
  *
  * The file's own `endpoint` key wins, otherwise the configured default; the config layers keep what
  * was written and only here is usability decided - the request base and the effective credential are
- * both derived here. Lookup uses own keys. Refusals explain the invalid selection or setting and
- * list the configured keys without quoting the configured URL. `validatedBase` is the only mint for
+ * both derived here. Lookup uses own keys. Refusals explain the invalid selection or setting and list
+ * the configured keys, quoting no URL and no credential. `validatedBase` is the only mint for
  * `ValidatedBase`.
  */
 
 import type { SubagentsConfig } from "../models/model-precedence.ts";
+import { REDACTED, respellable } from "./public-text.ts";
 
 declare const validatedBaseBrand: unique symbol;
 
@@ -52,7 +53,7 @@ export function resolveWorkflowEndpoint(workflows: WorkflowTargets, fileEndpoint
   const base = validatedBase(entry.url);
   if (!base.ok) return refused(about(requested, "url", base.problem), configured);
   const key = effectiveCredential(entry.apiKey);
-  if (!key.ok) return refused(about(requested, "apiKey", "declares an unusable credential"), configured);
+  if (!key.ok) return refused(about(requested, "apiKey", key.problem), configured);
   if (key.apiKey !== undefined && targetCarriesCredential(`${base.url}${API_ROUTE}`, key.apiKey)) {
     return refusedCredentialPath(requested, configured);
   }
@@ -63,7 +64,14 @@ export function resolveWorkflowEndpoint(workflows: WorkflowTargets, fileEndpoint
 }
 
 /** The credential one run authenticates with and redacts with, or the reason it cannot be either. */
-type Credential = { ok: true; apiKey?: string } | { ok: false };
+type Credential = { ok: true; apiKey?: string } | { ok: false; problem: string };
+
+const UNUSABLE_CREDENTIAL_REASON = "declares an unusable credential";
+
+/** Names the marker and the fix, never the credential: operator text is what this rule protects. */
+const UNREDACTABLE_REASON =
+  `declares a credential that a published "${REDACTED}" marker can re-spell (it carries that marker, ends ` +
+  "with its opening bytes, or begins with its closing bytes): choose another credential";
 
 /**
  * The text every request target begins with once the base is joined with the API route, up to and
@@ -78,13 +86,16 @@ const USABLE_CREDENTIAL = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
 /**
  * One value for both sides of the boundary: outer SP/TAB is normalized because the wire strips it
  * from a header value, and anything the transport, a display layer or a JSON body would rewrite
- * before the redaction needle can match it is refused rather than sent. Only absence is keyless.
+ * before the redaction needle can match it is refused rather than sent, as is the one credential the
+ * publisher cannot guarantee redacting. Only absence is keyless.
  */
 function effectiveCredential(declared: unknown): Credential {
   if (declared === undefined) return { ok: true };
-  if (typeof declared !== "string") return { ok: false };
+  if (typeof declared !== "string") return { ok: false, problem: UNUSABLE_CREDENTIAL_REASON };
   const effective = declared.replace(/^[ \t]+|[ \t]+$/g, "");
-  return USABLE_CREDENTIAL.test(effective) ? { ok: true, apiKey: effective } : { ok: false };
+  if (!USABLE_CREDENTIAL.test(effective)) return { ok: false, problem: UNUSABLE_CREDENTIAL_REASON };
+  // The one key shape redaction cannot be relied on for, refused on the same grounds as the bytes above.
+  return respellable(effective) ? { ok: false, problem: UNREDACTABLE_REASON } : { ok: true, apiKey: effective };
 }
 
 /**

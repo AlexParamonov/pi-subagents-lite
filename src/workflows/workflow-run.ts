@@ -4,7 +4,8 @@
  * The AgentManager claim owns the run beyond the tool waiter's lifetime. Progress and observation
  * health stay on the record; the per-run client retains retry pacing. A background launch and a
  * foreground hand-back leave the same detached watch behind, enrolled for one settlement
- * notification. Session shutdown releases the waiter without settling the run.
+ * notification. Session shutdown releases the waiter without settling the run, and a preview request
+ * claims nothing at all: no record, no watch, no notification.
  * See `docs/adr/0013-get-authoritative-workflow-client.md`.
  */
 
@@ -17,6 +18,7 @@ import { progressLines } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
 import type { WorkflowEndpoint } from "./endpoints.ts";
 import type { WorkflowClient, WorkflowOutcome, WorkflowStop } from "./workflow-client.ts";
+import { previewText } from "./workflow-plan.ts";
 
 /** What a run needs to be sent, and where its updates go. */
 export interface WorkflowRunArgs {
@@ -25,10 +27,13 @@ export interface WorkflowRunArgs {
   endpoint: WorkflowEndpoint;
   definition: Record<string, unknown>;
   prompt: string;
-  workingDir: string;
+  /** The workspace the caller chose: the tool's `path` supplied verbatim, absent when it was omitted. */
+  workspace?: unknown;
   toolCallId?: string;
   /** Return as soon as the endpoint admits the run; its outcome arrives as a notification. */
   runInBackground?: boolean;
+  /** Ask the endpoint what this graph would do, and run nothing. */
+  preview?: boolean;
   signal?: AbortSignal;
   onUpdate?: AgentToolUpdateCallback<Record<string, unknown>>;
   /** The calling tool's context, kept on the record so a later notification has somewhere to go. */
@@ -82,6 +87,19 @@ export async function runWorkflow(
     return failure("The workflow run was cancelled before it was sent; nothing reached the endpoint.");
   }
 
+  const request = { prompt: args.prompt, definition: args.definition, workspace: args.workspace };
+
+  // A preview is the one request that must leave no trace here: it claims no run, so it opens no
+  // record, no watch, and no notification, and the caller reads the plan the endpoint answered with.
+  if (args.preview === true) {
+    const preview = await client.preview(request);
+    if (!preview.ok) return failure(preview.error);
+    return {
+      content: [{ type: "text", text: published.shown(previewText(args.name, preview.plan)) }],
+      details: {},
+    };
+  }
+
   // The session owns the run from before the create request to the end of its observation, which is
   // what makes a shutdown reach a run whose create answer has not arrived yet.
   const ownership = manager.beginWorkflowRun(end);
@@ -106,11 +124,7 @@ export async function runWorkflow(
     handBackNote = resolve;
   });
 
-  const created = await client.create({
-    prompt: args.prompt,
-    definition: args.definition,
-    workingDir: args.workingDir,
-  });
+  const created = await client.create(request);
   if (!created.ok) {
     ownership.abandon();
     return failure(created.error);

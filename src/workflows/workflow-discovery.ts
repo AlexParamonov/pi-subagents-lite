@@ -1,11 +1,14 @@
 /**
  * workflow-discovery.ts — Workflow file reading: real YAML in graph's own schema, discovered from
- * `~/.pi/agent/workflows/`, `<project>/.agents/workflows/` and `<project>/.pi/workflows/`.
- * Whole-file precedence (the flat agent frontmatter parser cannot read this schema).
+ * `~/.agents/workflows/` and the configured agent dir's `workflows/`, cwd's `.pi/workflows/`, and
+ * `<dir>/.agents/workflows/` in cwd and its ancestors up to the repository root. Whole-file precedence
+ * (the flat agent frontmatter parser cannot read this schema).
  */
 
 import * as fs from "node:fs";
+import { homedir } from "node:os";
 import * as path from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "yaml";
 import { record } from "./payload.ts";
 
@@ -24,16 +27,38 @@ export interface WorkflowDefinitionFile extends WorkflowListingEntry {
 /** Where a skipped or shadowed Workflow file is announced to the user. */
 export type WorkflowWarning = (message: string) => void;
 
-/** The three Workflow folders; an empty path means that folder is not scanned (trust gating). */
+/** The user folders and the project folders, nearest first; an empty project list is the trust gate. */
 export interface WorkflowFolders {
   global: string;
-  shared: string;
-  project: string;
+  globalPi: string;
+  projects: string[];
+}
+
+/** The folders a session scans: the user's two global folders plus trusted cwd ancestors. */
+export function workflowFolders(cwd: string, trusted: boolean): WorkflowFolders {
+  const home = process.env.HOME || homedir();
+  const global = path.join(home, ".agents", "workflows");
+  const globalPi = path.join(getAgentDir(), "workflows");
+  const projects: string[] = [];
+  if (trusted) {
+    const cwdDir = path.resolve(cwd);
+    projects.push(path.join(cwdDir, ".pi", "workflows"));
+    let dir = cwdDir;
+    for (;;) {
+      const candidate = path.join(dir, ".agents", "workflows");
+      if (candidate !== global) projects.push(candidate);
+      if (fs.existsSync(path.join(dir, ".git"))) break;
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return { global, globalPi, projects };
 }
 
 /**
- * Read the Workflow folders in precedence order (project > shared > global), whole file per name.
- * The returned listing is ordered by name, so the roster does not depend on which folder won.
+ * Read the Workflow folders in precedence order (closest project > ancestor > global), whole file
+ * per name. The returned listing is ordered by name, so the roster does not depend on which folder won.
  */
 export async function scanWorkflowFiles(
   folders: WorkflowFolders,
@@ -41,8 +66,10 @@ export async function scanWorkflowFiles(
 ): Promise<Map<string, WorkflowListingEntry>> {
   const listing = new Map<string, WorkflowListingEntry>();
   for (const entry of await readFolder(folders.global, warn)) listing.set(entry.name, entry);
-  for (const entry of await readFolder(folders.shared, warn)) listing.set(entry.name, entry);
-  for (const entry of await readFolder(folders.project, warn)) listing.set(entry.name, entry);
+  for (const entry of await readFolder(folders.globalPi, warn)) listing.set(entry.name, entry);
+  for (const dir of [...folders.projects].reverse()) {
+    for (const entry of await readFolder(dir, warn)) listing.set(entry.name, entry);
+  }
   return new Map([...listing].sort(([a], [b]) => a.localeCompare(b)));
 }
 

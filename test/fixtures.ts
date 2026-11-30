@@ -11,6 +11,7 @@ import type {
   ExtensionCommandContext,
   ExtensionContext,
   ExtensionUIContext,
+  Skill,
 } from "@earendil-works/pi-coding-agent";
 import { shallowMerge, defaultUi, defaultSessionManager, defaultModel, defaultModelRegistry } from "./mock-utils.js";
 import type { TObject } from "typebox";
@@ -583,23 +584,54 @@ export function makeResolvablePromise() {
 /* ------------------------------------------------------------------ */
 
 /**
- * Create a skill directory with SKILL.md in <tmpDir>/.pi/skills/<name>/.
+ * Create a skill directory with SKILL.md in <tmpDir>/.pi/skills/<name>/. Returns the SKILL.md path,
+ * the value a resolved pool entry carries.
  */
-export function createSkillDir(tmpDir: string, name: string, description: string, body: string) {
+export function createSkillDir(tmpDir: string, name: string, description: string, body: string): string {
   const skillDir = join(tmpDir, ".pi", "skills", name);
   mkdirSync(skillDir, { recursive: true });
   const content = `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
-  writeFileSync(join(skillDir, "SKILL.md"), content);
+  const skillFile = join(skillDir, "SKILL.md");
+  writeFileSync(skillFile, content);
+  return skillFile;
 }
 
 /**
- * Create a flat skill file in <tmpDir>/.pi/skills/<name>.md.
+ * A skill pool entry as Pi's resolver returns one: `filePath` names the file, `baseDir` and
+ * `sourceInfo` exist because pi's `Skill` requires them.
  */
-export function createFlatSkill(tmpDir: string, name: string, description: string, body: string) {
-  const skillsDir = join(tmpDir, ".pi", "skills");
-  mkdirSync(skillsDir, { recursive: true });
-  const content = `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
-  writeFileSync(join(skillsDir, `${name}.md`), content);
+export function makeSkill(
+  name: string,
+  description: string,
+  filePath: string,
+  opts: { disableModelInvocation?: boolean } = {},
+): Skill {
+  return {
+    name,
+    description,
+    filePath,
+    baseDir: join(filePath, ".."),
+    sourceInfo: {} as Skill["sourceInfo"],
+    disableModelInvocation: opts.disableModelInvocation ?? false,
+  };
+}
+
+/**
+ * Write a local pi package at `packageDir` contributing one skill directory, the shape pi's package
+ * manager resolves. Returns the SKILL.md path; the caller configures it as a package where needed.
+ * The skill description is "Contributed by the fixture package".
+ */
+export function createSkillPackage(packageDir: string, skillName: string): string {
+  const skillDir = join(packageDir, "skills", skillName);
+  mkdirSync(skillDir, { recursive: true });
+  const manifest = JSON.stringify({ name: "fixture-package", pi: { skills: ["./skills"] } });
+  writeFileSync(join(packageDir, "package.json"), manifest);
+  const skillFile = join(skillDir, "SKILL.md");
+  writeFileSync(
+    skillFile,
+    `---\nname: ${skillName}\ndescription: Contributed by the fixture package\n---\n\nFixture body.`,
+  );
+  return skillFile;
 }
 
 /**

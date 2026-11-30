@@ -56,10 +56,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createChildSession } from "../../src/agents/agent-runner.js";
 import { registerAgents } from "../../src/agents/agent-types.js";
+import type { AgentConfig } from "../../src/agents/types.js";
 import { disposeChildSession } from "../../src/agents/session-teardown.js";
 import { importPiBuiltInExtensions } from "../agents/pi-builtin-registry.js";
 import { asExtensionAPI, asExtensionContext } from "../pi-boundaries.js";
 import { defaultSessionManager } from "../mock-utils.js";
+import { createSkillDir, createSkillPackage } from "../fixtures.js";
 
 /** One observed timeline entry, plus its payload when the line carries one. */
 interface Observed {
@@ -610,5 +612,116 @@ describe("contract: child session announced on the parent's event bus", () => {
     ]);
 
     await disposeChildSession(child);
+  });
+});
+
+describe("contract: subagent skills in the system prompt", () => {
+  /** A local pi package contributing one skill, next to the fixture project. */
+  function writeSkillPackage(workspace: Workspace, skillName: string): void {
+    const packageDir = path.join(path.dirname(workspace.project), "pkg");
+    createSkillPackage(packageDir, skillName);
+    workspace.writeGlobalSettings({ packages: [packageDir] });
+  }
+
+  async function spawnWith(agent: AgentConfig, workspaceName: string, projectSkill?: string): Promise<AgentSession> {
+    registerAgents(new Map([[agent.name, agent]]));
+    const workspace = makeWorkspace(workspaceName);
+    writeSkillPackage(workspace, "pkg-skill");
+    if (projectSkill) {
+      createSkillDir(workspace.project, projectSkill, "From the project directory", "Body.");
+    }
+    const { session } = await createChildSession(parentCtx(workspace.project), agent.name, {
+      pi: stubPi(),
+      cwd: workspace.project,
+    });
+    return session;
+  }
+
+  it("lists the resolved skills for an agent that names none, as a normal session does", async () => {
+    const session = await spawnWith(
+      { name: "contract-implicit-skills", description: "", systemPrompt: "", extensions: false },
+      "implicit-skills",
+    );
+
+    expect(session.systemPrompt).toContain("<available_skills>");
+    expect(session.systemPrompt).toContain("<description>Contributed by the fixture package</description>");
+
+    await disposeChildSession(session);
+  });
+
+  it("leaves a preloading agent with only its preload when implicit skill loading is off", async () => {
+    contractStore.agent.loadSkillsImplicitly = false;
+    try {
+      const session = await spawnWith(
+        {
+          name: "contract-preload-explicit-off",
+          description: "",
+          systemPrompt: "",
+          extensions: false,
+          preloadSkills: ["pkg-skill"],
+        },
+        "preload-implicit-off",
+        "other-skill",
+      );
+
+      expect(session.systemPrompt).toContain("<content>---\nname: pkg-skill");
+      expect(session.systemPrompt).not.toContain("other-skill");
+
+      await disposeChildSession(session);
+    } finally {
+      contractStore.agent.loadSkillsImplicitly = true;
+    }
+  });
+
+  it("lists a whitelisted package skill even when implicit skill loading is off", async () => {
+    // The setting only decides what an agent gets when it names no skills; naming one is explicit.
+    contractStore.agent.loadSkillsImplicitly = false;
+    try {
+      const session = await spawnWith(
+        { name: "contract-whitelist-off", description: "", systemPrompt: "", extensions: false, skills: ["pkg-skill"] },
+        "whitelist-implicit-off",
+      );
+
+      expect(session.systemPrompt).toContain("<name>pkg-skill</name>");
+      expect(session.systemPrompt).toContain("<description>Contributed by the fixture package</description>");
+
+      await disposeChildSession(session);
+    } finally {
+      contractStore.agent.loadSkillsImplicitly = true;
+    }
+  });
+
+  it("adds a preloaded skill without taking the rest of the listing away", async () => {
+    const session = await spawnWith(
+      {
+        name: "contract-preload-adds",
+        description: "",
+        systemPrompt: "",
+        extensions: false,
+        preloadSkills: ["pkg-skill"],
+      },
+      "preload-adds",
+      "other-skill",
+    );
+
+    // The preloaded skill arrives once, as content; the workspace's other skills stay listed.
+    expect(session.systemPrompt.match(/<name>pkg-skill<\/name>/g)).toHaveLength(1);
+    expect(session.systemPrompt).toContain("<content>---\nname: pkg-skill");
+    expect(session.systemPrompt).toContain("<name>other-skill</name>");
+    expect(session.systemPrompt).toContain("<description>From the project directory</description>");
+    expect(session.systemPrompt).not.toContain("<content>---\nname: other-skill");
+
+    await disposeChildSession(session);
+  });
+
+  it("lists no skills when the agent turns them off", async () => {
+    const session = await spawnWith(
+      { name: "contract-no-skills", description: "", systemPrompt: "", extensions: false, skills: false },
+      "no-skills",
+    );
+
+    expect(session.systemPrompt).not.toContain("<available_skills>");
+
+    await disposeChildSession(session);
   });
 });

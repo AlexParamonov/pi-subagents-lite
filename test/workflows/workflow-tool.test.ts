@@ -45,7 +45,8 @@ let notices: Mock;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "workflow-tool-"));
-  agentDir = join(root, "agent");
+  agentDir = join(root, ".agents");
+  process.env.HOME = root;
   project = join(root, "project");
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(project, { recursive: true });
@@ -91,9 +92,14 @@ function workflowRegistrations(): ExecutableTool[] {
   return (api?.tools.filter((tool) => tool.name === "Workflow") ?? []) as ExecutableTool[];
 }
 
-function newestWorkflowParameterDescription(): string {
-  const property = workflowRegistrations().at(-1)?.parameters.properties.workflow as { description?: string };
+/** The description of one parameter of the newest `Workflow` registration: the text the model reads. */
+function parameterDescription(name: string): string {
+  const property = workflowRegistrations().at(-1)?.parameters.properties[name] as { description?: string };
   return property?.description ?? "";
+}
+
+function toolDescription(): string {
+  return workflowRegistrations().at(-1)?.description ?? "";
 }
 
 /** Call the tool through the registration the main agent sees. */
@@ -222,6 +228,21 @@ describe("Workflow endpoint", () => {
   });
 });
 
+describe("Workflow tool help", () => {
+  // US-22: an omitted path is the caller choosing no workspace, so the text the model reads has to
+  // rule out the one default that used to fill the gap.
+  it("says an omitted path submits no workspace and the session cwd is never one", async () => {
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+
+    for (const help of [parameterDescription("path"), toolDescription()]) {
+      expect(help).toMatch(/omit/i);
+      expect(help).toMatch(/no workspace/i);
+      expect(help).toMatch(/session/i);
+    }
+    expect(parameterDescription("path")).toMatch(/absolute/i);
+  });
+});
+
 describe("Workflow call line", () => {
   it("shows no placeholder for the workflow name while arguments stream", () => {
     const rows = renderWorkflowCall({ prompt: "Review changes" }, defaultTheme)
@@ -250,7 +271,7 @@ describe("Workflow schema refresh", () => {
 
     expect(result.isError).toBe(true);
     expect(text(result)).toContain("http://127.0.0.1:1/api/workflows");
-    expect(newestWorkflowParameterDescription()).toContain("release-review: Review a release");
+    expect(parameterDescription("workflow")).toContain("release-review: Review a release");
   });
 
   it("re-registers nothing when a rescan found no new workflow", async () => {

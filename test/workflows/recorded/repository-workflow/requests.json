@@ -1,0 +1,73 @@
+{
+  "create": {
+    "prompt": "Check the scratch checkout",
+    "workspace": {"mode": "path", "path": "<scratch-path>"},
+    "workflow_config": {
+      "name": "scratch-check",
+      "description": "Harmless Git check of a scratch checkout",
+      "strategy": "docker_command",
+      "entry_node": "check",
+      "output_node": "check",
+      "nodes": [{"id": "check", "params": {"cmd": ["git", "status", "--porcelain"]}}],
+      "edges": []
+    }
+  },
+  "preview": {
+    "prompt": "Check the scratch checkout",
+    "dry_run": true,
+    "workspace": {"mode": "path", "path": "<scratch-path>"},
+    "workflow_config": {
+      "name": "scratch-check",
+      "description": "Harmless Git check of a scratch checkout",
+      "strategy": "docker_command",
+      "entry_node": "check",
+      "output_node": "check",
+      "nodes": [{"id": "check", "params": {"cmd": ["git", "status", "--porcelain"]}}],
+      "edges": []
+    }
+  },
+  "malformed": {
+    "prompt": "Check the scratch checkout",
+    "dry_run": true,
+    "workspace": {"mode": "path", "path": "<scratch-path>"},
+    "workflow_config": {
+      "description": "A graph with no name and an edge object where a list belongs",
+      "strategy": "docker_command",
+      "entry_node": "check",
+      "nodes": [{"id": "check", "params": {"cmd": ["git", "status", "--porcelain"]}}],
+      "edges": {"from": "check", "to": "complete"}
+    }
+  },
+  "missing_prompt": {
+    "dry_run": true,
+    "workspace": {"mode": "path", "path": "<scratch-path>"},
+    "workflow_config": {
+      "name": "scratch-check",
+      "description": "The preview request with its prompt removed",
+      "strategy": "docker_command",
+      "entry_node": "check",
+      "output_node": "check",
+      "nodes": [{"id": "check", "params": {"cmd": ["git", "status", "--porcelain"]}}],
+      "edges": []
+    }
+  },
+  "invalid": {
+    "prompt": "Check the scratch checkout",
+    "dry_run": true,
+    "workspace": {"mode": "path", "path": "<missing-path>"},
+    "workflow_config": {
+      "name": "invalid-scratch-check",
+      "descripton": "This field is misspelled",
+      "strategy": "react_docker",
+      "entry_node": "build",
+      "nodes": [
+        {"id": "build", "lable": "Compile", "params": {"tools": ["not_a_workflow_tool"]}},
+        {"id": "legacy", "params": {"strategy": "docker_pi", "tools": []}},
+        {"id": "report", "params": {"tools": []}},
+        {"id": "report", "params": {"tools": []}},
+        {"id": "unused", "params": {"tools": []}}
+      ],
+      "edges": [{"from": "build", "to": "legacy"}, {"from": "legacy", "to": "report"}]
+    }
+  }
+}

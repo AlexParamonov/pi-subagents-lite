@@ -14,6 +14,10 @@ Only `read-completed-declared.body` and the `workflow_engine_finished` payload i
 socket. Where a capture was impossible, the row below says so and names the source the value came
 from.
 
+The wave 1 repository-workflow captures - the create and preview requests, the 200 preview plan and
+the structured 422 refusals - are a separate corpus in `repository-workflow/`, with their own
+`PROVENANCE.md` and `README.md`; nothing in this file describes those files.
+
 ## Capture provenance
 
 - Captured 2026-11-18 against a local dev node of the workflow API: HTTP responses from the server's
