@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-04
+
 ### Added
 
 - Expanding a background `Agent` card, by click or Ctrl+O, shows its model, thinking level, agent id and the prompt it was given.
