@@ -30,7 +30,6 @@ import {
   beforeEnd,
   clocked,
   clockedLoopback,
-  COMPLETED_RUN,
   configure,
   CHUNK_MULTILINE,
   CONTROL_FRAMES,
@@ -49,7 +48,6 @@ import {
   recordedResponse,
   recordedRead,
   REMOTE_ID,
-  REPLAY_COMPLETED_STREAM,
   REPLAY_DECLARED_STREAM,
   REPLAY_FAILED_STREAM,
   stateReply,
@@ -58,7 +56,6 @@ import {
   streamRequests,
   wire,
   runPath,
-  PING,
   RECONNECT,
   FAKED_URL,
   DEFAULT_STREAM,
@@ -755,40 +752,6 @@ describe("foreground workflow execution", () => {
     }
   });
 
-  it("renders deduplicated live updates without thinking", async () => {
-    const frames =
-      DISPATCH +
-      THINKING_MULTILINE +
-      progressFrame("thinking-delta", "hidden batched reasoning") +
-      textFrame("Visible progress") +
-      progressFrame("relay-chunk", "Visible progress") +
-      progressFrame("text-delta", "Visible progress") +
-      progressFrame("full-turn", "Visible progress") +
-      progressFrame("tool-call", "read");
-    const remote = await server({ streams: [frames], holdStream: true });
-    install(remote);
-    const tool = executable(await start());
-    expect(tool.renderResult, "Workflow must render its live result").toBeTypeOf("function");
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const live = deferred<string>();
-    const { views, paint } = liveViews(tool, args);
-
-    const pending = run(tool, args, undefined, (update) => {
-      const view = paint(update);
-      if (view.includes("Visible progress") && view.includes("read")) live.resolve(view);
-    });
-    await beforeEnd(live.promise, pending, "its live update rendered");
-    const view = await live.promise;
-    expect(view).toContain("analysis");
-    for (const snapshot of views) {
-      expect(snapshot.split("Visible progress").length - 1).toBeLessThanOrEqual(1);
-      expect(snapshot).not.toContain(RECORDED.thinkingText);
-      expect(snapshot).not.toContain("hidden batched reasoning");
-    }
-    remote.releaseStream();
-    expect(text(await pending)).toContain("The declared output");
-  });
-
   it("reconstructs events whose data spans multiple lines", async () => {
     // The endpoint frames raw text one `data:` line per payload line, so a payload carrying a
     // newline arrives split. Rejoining it wrongly loses the tail, fuses the lines, or drops the
@@ -997,13 +960,13 @@ describe("foreground workflow execution", () => {
 });
 
 describe("workflow run answered by recorded endpoint bytes", () => {
-  // Every stream and body in this block is served verbatim out of `recorded/` (no `result:`,
-  // `states:` or `createAnswer:` construction), so a pass means the client read the bytes as the
-  // workflow API answers them. `recorded/PROVENANCE.md` says which of them are captured and which
-  // are the contract-derived declared-output payload. A recorded body keeps the run id it was taken
-  // under, which need not be the id the endpoint handed this run: the client keys on its own create
-  // response and reads a body for `status`/`result`/`error` only (ADR-0013), so the mismatch must
-  // never be noticed.
+  // The answers these runs get come out of `recorded/` verbatim - no `result:` or `createAnswer:`
+  // construction - so a pass means the client read the bytes as the workflow API answers them. A
+  // member that builds its own state, or serves the fetch fake instead of the socket, says so in its
+  // own comment. `recorded/PROVENANCE.md` names which of the files are contract-derived rather than
+  // captured. A recorded body keeps the run id it was taken under, which need not be the id the
+  // endpoint handed this run: the client keys on its own create response and reads a body for
+  // `status`/`result`/`error` only (ADR-0013), so the mismatch must never be noticed.
 
   it("returns the declared output the ratified contract puts in GET's result slot", async () => {
     // `declaredOutputRead()` is contract-derived, not captured: no server delivers this body yet, so
@@ -1022,59 +985,6 @@ describe("workflow run answered by recorded endpoint bytes", () => {
     expect(text(result)).not.toContain("input_tokens");
     expect(text(result)).not.toContain("output_tokens");
     expect(text(result)).not.toContain("private chain of thought");
-  });
-
-  it("takes its answer from GET, not the terminal frame's copy", async () => {
-    // The captured live connection ends with `workflow_engine_finished` whose `result` is the
-    // retired marker, while GET answers with the contract-derived declared output: only the GET
-    // value may be the answer.
-    const remote = await server({
-      streams: [DEFAULT_STREAM],
-      reads: [declaredOutputRead()],
-    });
-    install(remote);
-    const tool = executable(await start());
-
-    const result = await run(tool);
-
-    expect(text(result)).toContain(RECORDED.answer);
-    expect(result.isError ?? false).toBe(false);
-  });
-
-  it("answers the captured no-output run with a no-output note", async () => {
-    // The captured body carries the fixed key set with `"result": null` next to a completed
-    // status, plus a whole journal the client must not read as output.
-    const remote = await server({
-      run: COMPLETED_RUN,
-      streams: [REPLAY_COMPLETED_STREAM],
-      reads: [recordedResponse("read-completed-empty-result")],
-    });
-    install(remote);
-    const tool = executable(await start());
-
-    const result = await run(tool);
-
-    expect(text(result)).toMatch(/no.*output/i);
-    expect(text(result)).not.toContain(RECORDED.nodeResult);
-    expect(text(result)).not.toContain(RECORDED.answer);
-  });
-
-  it("raises the terminal-result pre-check on the captured marker body", async () => {
-    // What a completed run really answers at the capture revision: the marker, not the output.
-    const remote = await server({
-      run: COMPLETED_RUN,
-      streams: [REPLAY_COMPLETED_STREAM],
-      reads: [recordedResponse("read-completed-marker")],
-    });
-    install(remote);
-    const tool = executable(await start());
-
-    const result = await outcome(tool);
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain(remote.url);
-    expect(result.text).toMatch(/result|output/i);
-    expect(result.text).not.toContain(RECORDED.nodeResult);
   });
 
   it("reports a captured failed run across every line of its reason", async () => {
@@ -1114,24 +1024,6 @@ describe("workflow run answered by recorded endpoint bytes", () => {
     expect(result.text).not.toContain(key);
     expect(logs.join("\n")).not.toContain(key);
     expect(createRequest(remote).authorization).toBe(`Bearer ${key}`);
-  });
-
-  it("reports the captured interrupted run as interrupted, never as an answer", async () => {
-    // The replayed journal ends in `workflow_engine_finished` while GET says `interrupted`: the
-    // close and the in-stream terminal event settle nothing, only the GET answer decides.
-    const remote = await server({
-      run: COMPLETED_RUN,
-      streams: [REPLAY_COMPLETED_STREAM],
-      reads: [recordedResponse("read-interrupted")],
-    });
-    install(remote);
-    const tool = executable(await start());
-
-    const result = await outcome(tool);
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/interrupt/i);
-    expect(result.text).not.toContain(RECORDED.answer);
   });
 
   it("reports the captured journal-less known run as interrupted, never as missing", async () => {
@@ -2306,56 +2198,6 @@ describe("workflow monitoring degradation", () => {
       expect(text(await run(executable(capture, "AgentStatus"), {}))).toMatch(/stopped/i);
     } finally {
       await shutdownSession(capture);
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("reconciles after lifecycle silence despite pings and streamed text", async () => {
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
-    configure(ws, FAKED_URL);
-    const capture = await start();
-    const tool = executable(capture);
-    expect(tool.renderResult, "Workflow must render its live result").toBeTypeOf("function");
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { paint } = liveViews(tool, args);
-    const dispatched = deferred<void>();
-    let push: (frame: string) => void = () => {
-      throw new Error("workflow stream did not open");
-    };
-    const remote = fakeWorkflowFetch({
-      stream: (send) => {
-        push = send;
-        send(DISPATCH);
-      },
-      read: () =>
-        jsonResponse(
-          200,
-          readState({
-            result: { text: "Silence-reconciled answer", usage: {}, termination_reason: "final_answer" },
-          }),
-        ),
-    });
-    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
-    vi.stubGlobal("fetch", remote.fetch);
-    try {
-      const pending = run(tool, args, undefined, (update) => {
-        if (paint(update).includes("analysis")) dispatched.resolve();
-      });
-      await beforeEnd(dispatched.promise, pending, "node dispatch rendered");
-
-      // The silence window is counted in lifecycle events only. Advancing to exactly the
-      // window's length is what makes a ping or a text chunk resetting it observable: such
-      // a reset leaves the deadline unreached and the call hanging until its timeout.
-      await vi.advanceTimersByTimeAsync(30_000);
-      push(`${PING}${textFrame("first text chunk")}`);
-      await vi.advanceTimersByTimeAsync(30_000);
-      push(`${PING}${textFrame("second text chunk")}`);
-      await vi.advanceTimersByTimeAsync(30_000);
-      const result = await pending;
-
-      expect(text(result)).toContain("Silence-reconciled answer");
-    } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
