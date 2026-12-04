@@ -348,7 +348,23 @@ describe("executeAgentTool — worktree_path with background spawn", () => {
     expect(result.content[0].text).toContain("running");
   });
 
-  it("reports the model with a background launch, for the card's expanded view", async () => {
+  it("returns the launch metadata in a background result", async () => {
+    mockGetRecord.mockReturnValue({
+      id: "agent-id-bg",
+      display: {
+        type: "general-purpose",
+        description: "Test agent",
+        invocation: { modelName: "claude-sonnet-4-5", thinkingLevel: "high" },
+      },
+      lifecycle: { status: "running", startedAt: Date.now() },
+      execution: {},
+      stats: {
+        lifetimeUsage: { input: 0, output: 0, cacheWrite: 0, cost: 0 },
+        toolUses: 0,
+        compactionCount: 0,
+      },
+    });
+
     const result = await executeAgentTool(
       "tc-bg-model",
       makeParams({ run_in_background: true }),
@@ -357,11 +373,14 @@ describe("executeAgentTool — worktree_path with background spawn", () => {
       ctx,
     );
 
-    expect(result.details).toHaveProperty("agentId");
-    expect(result.details).toHaveProperty("modelId");
-    expect(result.details).toHaveProperty("thinkingLevel");
+    expect(result.details).toMatchObject({
+      agentId: "agent-id-123",
+      status: "running",
+      modelName: "claude-sonnet-4-5",
+      modelId: "claude-sonnet-4-5",
+      thinkingLevel: "high",
+    });
   });
-
   it("returns error for invalid worktree_path in background spawn", async () => {
     mockValidateWorktreePath.mockResolvedValue({
       ok: false,
