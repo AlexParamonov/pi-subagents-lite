@@ -10,6 +10,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { poll } from "../fixtures.js";
 import {
   beforeEnd,
   clocked,
@@ -899,7 +900,7 @@ function watcher(signal?: AbortSignal): Watcher {
     view,
     until: (seen, settled, what) =>
       beforeEnd(
-        vi.waitFor(() => expect(snapshots.some(seen), `no view where ${what}`).toBe(true)),
+        poll(() => expect(snapshots.some(seen), `no view where ${what}`).toBe(true)),
         settled,
         `a view where ${what}`,
       ),
@@ -1037,10 +1038,10 @@ describe("monitor display", () => {
 
     const watch = watcher();
     const settled = run.monitor(REMOTE_ID, watch.view);
-    await vi.waitFor(() => expect(texts(watch.snapshots)).toEqual(["Reading the "]));
+    await poll(() => expect(texts(watch.snapshots)).toEqual(["Reading the "]));
 
     push(textFrame("changed files "));
-    await vi.waitFor(() => expect(texts(watch.snapshots)).toContain("Reading the changed files "));
+    await poll(() => expect(texts(watch.snapshots)).toContain("Reading the changed files "));
 
     push(progressFrame("full-turn", "Reading the changed files and reporting three findings."));
     push(TERMINAL);
@@ -1115,10 +1116,10 @@ describe("monitor display", () => {
 
     const watch = watcher();
     const settled = run.monitor(REMOTE_ID, watch.view);
-    await vi.waitFor(() => expect(textLines(watch.snapshots.at(-1)!)).toEqual(["Reading the diff "]));
+    await poll(() => expect(textLines(watch.snapshots.at(-1)!)).toEqual(["Reading the diff "]));
 
     push(textFrame("then the tests "));
-    await vi.waitFor(() => expect(texts(watch.snapshots)).toContain("Reading the diff then the tests "));
+    await poll(() => expect(texts(watch.snapshots)).toContain("Reading the diff then the tests "));
 
     push(progressFrame("assistant-turn", closedTurn));
     push(progressFrame("text-delta", nextTurn));
@@ -1201,13 +1202,13 @@ describe("monitor display", () => {
     const watch = watcher();
     const settled = run.monitor(REMOTE_ID, watch.view);
     push(DISPATCH + textFrame(turn));
-    await vi.waitFor(() => expect(textLines(watch.snapshots.at(-1)!)).toEqual([turn]));
+    await poll(() => expect(textLines(watch.snapshots.at(-1)!)).toEqual([turn]));
 
     // The boundary frame carries the text this turn's chunks already delivered: it replaces that
     // turn's contribution, so it is neither a new line nor the same line twice.
     push(progressFrame("full-turn", turn));
     push(progressFrame("tool-call"));
-    await vi.waitFor(() =>
+    await poll(() =>
       expect(
         watch.snapshots.at(-1)!.some((item) => item.type === "activity"),
         "the tool line arrived",
@@ -1216,7 +1217,7 @@ describe("monitor display", () => {
     expect(watch.snapshots).toHaveLength(2);
 
     push(lifecycle("node_complete", "analysis"));
-    await vi.waitFor(() =>
+    await poll(() =>
       expect(
         watch.snapshots.at(-1)!.some((item) => item.type === "node-status" && item.status === "completed"),
         "the completion arrived",
@@ -1483,7 +1484,7 @@ describe("monitor reconcile", () => {
     const w = watcher();
 
     const settled = run.monitor(REMOTE_ID, w.view);
-    await vi.waitFor(() => expect(w.snapshots.length).toBeGreaterThan(0));
+    await poll(() => expect(w.snapshots.length).toBeGreaterThan(0));
     expect(socket.reads()).toBe(0);
 
     push(RECONNECT);
@@ -1620,12 +1621,12 @@ describe("monitor reconcile", () => {
     const w = watcher();
 
     const settled = run.monitor(FAILED_RUN, w.view);
-    await vi.waitFor(() => expect(w.snapshots.length).toBeGreaterThan(0));
+    await poll(() => expect(w.snapshots.length).toBeGreaterThan(0));
     expect(socket.reads()).toBe(0);
 
     push(failed);
 
-    await vi.waitFor(() => expect(socket.reads()).toBe(1));
+    await poll(() => expect(socket.reads()).toBe(1));
     await expect(settled).resolves.toEqual({ status: "failed", error: "Runner lost its lease" });
     expect(socket.reads()).toBe(1);
   });
@@ -1689,7 +1690,7 @@ describe("monitor reconcile", () => {
     const abort = new AbortController();
 
     const settled = run.monitor(REMOTE_ID, watcher(abort.signal).view);
-    await vi.waitFor(() => expect(connecting).toBeTruthy());
+    await poll(() => expect(connecting).toBeTruthy());
     abort.abort();
 
     await expect(settled).resolves.toEqual({ status: "aborted" });
@@ -1858,7 +1859,7 @@ describe("monitor reconcile", () => {
     await run.create(request());
 
     const settled = run.monitor(REMOTE_ID, w.view);
-    await vi.waitFor(() => expect(connecting).toHaveLength(1));
+    await poll(() => expect(connecting).toHaveLength(1));
     abort.abort();
     opening.resolve();
 
