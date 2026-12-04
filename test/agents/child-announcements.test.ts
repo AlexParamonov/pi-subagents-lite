@@ -44,4 +44,17 @@ describe("child-session lifecycle channels", () => {
       { channel: "subagents:child:disposed", data: { sessionId: CHILD_ID } },
     ]);
   });
+
+  it("publishes disposal after creation without a bound event", () => {
+    const { events, heard } = liveSubscriber();
+    const session = asAgentSession({ sessionId: CHILD_ID });
+
+    announceChildSessionCreated(session, events, PARENT_ID);
+    announceChildSessionDisposed(session);
+
+    expect(heard).toEqual([
+      { channel: "subagents:child:session-created", data: { sessionId: CHILD_ID, parentSessionId: PARENT_ID } },
+      { channel: "subagents:child:disposed", data: { sessionId: CHILD_ID } },
+    ]);
+  });
 });
