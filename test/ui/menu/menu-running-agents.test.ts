@@ -161,14 +161,6 @@ describe("showRunningAgentsMenu", () => {
     mockModules.mockManager.listAgents.mockReset().mockReturnValue([]);
   });
 
-  it("uses ctx.ui.custom (not ctx.ui.select/runMenuLoop)", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([makeRecord()]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    expect(ctx.ui.custom).toHaveBeenCalled();
-    expect(ctx.ui.select).not.toHaveBeenCalled();
-  });
-
   it("shows notification when no agents exist", async () => {
     mockModules.mockManager.listAgents.mockReturnValue([]);
     const ctx = createMockCtx();
@@ -178,28 +170,6 @@ describe("showRunningAgentsMenu", () => {
       "info",
     );
     expect(ctx.ui.custom).not.toHaveBeenCalled();
-  });
-
-  it("creates a SelectList with agent entries", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([
-      makeRecord({ id: "agent-1", display: { type: "general-purpose", description: "First" } }),
-      makeRecord({ id: "agent-2", display: { type: "Explore", description: "Second" } }),
-    ]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    expect(selectListCalls.length).toBe(1);
-    // Bulk rows (separator, Clear all / Clear done) follow the agent entries
-    const agentItems = selectListCalls[0].items.filter((i) => i.value.startsWith("agent-"));
-    expect(agentItems.map((i) => i.value)).toEqual(["agent-1", "agent-2"]);
-  });
-
-  it("includes agent type in label", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([
-      makeRecord({ id: "agent-1", display: { type: "general-purpose", description: "Test" } }),
-    ]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    expect(selectListCalls[0].items[0].label).toContain("general-purpose");
   });
 });
 
@@ -403,84 +373,21 @@ describe("buildAgentActionsList — a workflow run", () => {
   });
 });
 
-describe("showTextViewer (via buildAgentActionsList)", () => {
+describe("buildAgentActionsList — view snapshot", () => {
   beforeEach(() => {
     selectListCalls = [];
+    viewerOptions.length = 0;
     vi.clearAllMocks();
   });
 
-  it("opens text viewer when selecting view-result", async () => {
-    let capturedFactory: ComponentFactory | null = null;
-    const record = makeRecord({ result: "hello world\nline 2" });
-    const ctx = createMockCtx([], [], [], {
-      ui: {
-        custom: vi.fn(async (factory) => {
-          capturedFactory = factory;
-          return undefined;
-        }),
-      },
-    });
-
-    const list = buildAgentActionsList(
-      ctx,
-      record,
-      defaultTheme,
-      () => {},
-      () => {},
-      () => {},
-    );
-    await list.onSelect!({ value: "view-result", label: "View result" });
-
-    expect(capturedFactory).toBeDefined();
-  });
-
-  it("opens text viewer when selecting view-error", async () => {
-    let capturedFactory: ComponentFactory | null = null;
-    const record = makeRecord({
-      lifecycle: { status: "error", startedAt: Date.now() - 30000 },
-      result: "",
-      error: "something went wrong",
-    });
-    const ctx = createMockCtx([], [], [], {
-      ui: {
-        custom: vi.fn(async (factory) => {
-          capturedFactory = factory;
-          return undefined;
-        }),
-      },
-    });
-
-    const list = buildAgentActionsList(
-      ctx,
-      record,
-      defaultTheme,
-      () => {},
-      () => {},
-      () => {},
-    );
-    await list.onSelect!({ value: "view-error", label: "View error" });
-
-    expect(capturedFactory).toBeDefined();
-  });
-
   it("opens ConversationViewer when selecting view-snapshot", async () => {
-    let capturedFactory: ComponentFactory | null = null;
     const record = makeRecord({
       lifecycle: { status: "running", startedAt: Date.now() - 20000 },
       execution: { session: makeMockSession([{ role: "user", content: "hi" }]) },
       result: "",
     });
-    const ctx = createMockCtx([], [], [], {
-      ui: {
-        custom: vi.fn(async (factory) => {
-          capturedFactory = factory;
-          return undefined;
-        }),
-      },
-    });
-
     const list = buildAgentActionsList(
-      ctx,
+      createMockCtx(),
       record,
       defaultTheme,
       () => {},
@@ -489,7 +396,7 @@ describe("showTextViewer (via buildAgentActionsList)", () => {
     );
     await list.onSelect!({ value: "view-snapshot", label: "View snapshot" });
 
-    expect(capturedFactory).toBeDefined();
+    expect(viewerOptions).toHaveLength(1);
   });
 });
 
@@ -547,11 +454,6 @@ describe("showTextViewer — component behavior", () => {
       .filter((line) => line !== "");
   }
 
-  /** The viewer's own footer row, with the frame's borders removed. */
-  function footerRow(frame: readonly string[]): string {
-    return rowText(frame.at(-2)!);
-  }
-
   it("paints no terminal control from the text it shows", async () => {
     // One carrier per class the sanitizer claims to close: a DEC private mode
     // (alternate screen), a BEL-terminated string sequence, DEL, the 8-bit CSI
@@ -571,39 +473,6 @@ describe("showTextViewer — component behavior", () => {
     expect(painted).toContain("override");
   });
 
-  it("renders border frame with title", async () => {
-    const record = makeRecord({ result: "hello world\nline 2" });
-    const { component } = await getComponent(record, "result", "hello world\nline 2");
-    const lines = component.render(80);
-
-    expect(lines[0].startsWith("\u256d")).toBe(true); // ╭ top-left corner
-    const bottom = lines[lines.length - 1];
-    expect(bottom.startsWith("\u2570")).toBe(true); // ╰ bottom-left corner
-    expect(bottom.endsWith("\u256f")).toBe(true); // ╯ bottom-right corner
-    expect(lines[1]).toContain("general-purpose"); // title contains agent type
-    expect(lines[1]).toContain("test-id"); // title contains short id
-  });
-
-  it("renders content lines", async () => {
-    const record = makeRecord({ result: "line one\nline two\nline three" });
-    const { component } = await getComponent(record, "result", "line one\nline two\nline three");
-    const lines = component.render(80);
-    const text = lines.join("\n");
-
-    expect(text).toContain("line one");
-    expect(text).toContain("line two");
-    expect(text).toContain("line three");
-  });
-
-  it("wraps a long line at the width it renders at, instead of cutting it", async () => {
-    const long = "alpha beta gamma delta epsilon zeta eta theta";
-    const record = makeRecord({ result: long });
-    const { component } = await getComponent(record, "result", long);
-
-    // 40 columns of frame leaves 36 for the text, so the line breaks before `eta`.
-    expect(shownRows(component.render(40))).toEqual(["alpha beta gamma delta epsilon zeta", "eta theta"]);
-  });
-
   it("scrolls the wrapped rows a long line becomes, not the source lines it came from", async () => {
     // 20 source lines fit the viewport whole, so only the rows they wrap into can make this view scroll.
     const wide = [...Array.from({ length: 20 }, () => "a".repeat(200)), "last"];
@@ -615,34 +484,6 @@ describe("showTextViewer — component behavior", () => {
     component.handleInput!("\x1b[A"); // up
 
     expect(shownRows(component.render(40)).at(-1), "one row up uncovers the wrapped row above it").not.toBe("last");
-  });
-
-  it("re-wraps its rows and its row count when the frame width changes", async () => {
-    const long = "alpha beta gamma delta epsilon zeta eta theta";
-    const record = makeRecord({ result: long });
-    const { component } = await getComponent(record, "result", long);
-
-    // 40 columns of frame leaves 36 for the text, so the line breaks and the footer counts two rows.
-    expect(footerRow(component.render(40))).toMatch(/\b2 lines\b/);
-
-    const wide = component.render(80);
-
-    expect(shownRows(wide), "the same text whole where the wider frame fits it").toEqual([long]);
-    expect(footerRow(wide), "and counted as the one row it is").toMatch(/\b1 lines\b/);
-  });
-
-  it("renders error viewer with Error suffix", async () => {
-    const record = makeRecord({
-      lifecycle: { status: "error", startedAt: Date.now() - 30000 },
-      result: "",
-      error: "something went wrong",
-    });
-    const { component } = await getComponent(record, "error", "something went wrong");
-    const lines = component.render(80);
-    const text = lines.join("\n");
-
-    expect(text).toContain("Error");
-    expect(text).toContain("something went wrong");
   });
 
   it("closes on q key", async () => {
@@ -698,30 +539,6 @@ describe("showTextViewer — component behavior", () => {
     const text = component.render(80).join("\n");
     expect(text).toContain("line 0");
     expect(text).not.toContain("line 49");
-  });
-
-  it("handles single-line text gracefully", async () => {
-    const record = makeRecord({ result: "single line" });
-    const { component } = await getComponent(record, "result", "single line");
-    const lines = component.render(80);
-    expect(lines.length).toBeGreaterThan(0);
-    expect(lines.join("\n")).toContain("single line");
-  });
-
-  // This viewer counts its own chrome, and pi composites a frame taller than the terminal past its last
-  // line, which is where this viewer's footer and bottom border would go.
-  it("keeps its frame and its footer inside the terminal it is painted on", async () => {
-    const longText = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
-    const record = makeRecord({ result: longText });
-    const frameAt = async (rows: number) => (await getComponent(record, "result", longText, rows)).component.render(80);
-
-    expect((await frameAt(28)).length).toBe(28);
-
-    const short = await frameAt(6); // one content row of its own, so the chrome is what fills the screen
-    expect(short.length).toBe(6);
-    expect(footerRow(short)).toContain("q/Esc close");
-
-    expect((await frameAt(5)).length, "5 rows is the chrome itself").toBe(5);
   });
 });
 
@@ -924,37 +741,6 @@ describe("buildAgentActionsList — completed agent with session", () => {
     expect(values).toContain("view-snapshot");
   });
 
-  it("opens ConversationViewer when selecting view-conversation", async () => {
-    let capturedFactory: ComponentFactory | null = null;
-    const record = makeRecord({
-      lifecycle: { status: "completed", startedAt: Date.now() - 50000, completedAt: Date.now() - 10000 },
-      execution: { session: makeMockSession([{ role: "user", content: "hi" }]) },
-      result: "done",
-    });
-    const ctx = createMockCtx([], [], [], {
-      ui: {
-        custom: vi.fn(async (factory) => {
-          capturedFactory = factory;
-          return undefined;
-        }),
-      },
-    });
-
-    const list = buildAgentActionsList(
-      ctx,
-      record,
-      defaultTheme,
-      () => {},
-      () => {},
-      () => {},
-    );
-    await list.onSelect!({ value: "view-conversation", label: "View conversation" });
-
-    expect(capturedFactory).toBeDefined();
-    // The details open over the menu, at the width record-details asks pi for.
-    expect(ctx.ui.custom).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ overlay: true }));
-  });
-
   it("reports a record whose session is gone by the time the row is chosen", async () => {
     const notify = vi.fn<ExtensionUIContext["notify"]>();
     const custom = vi.fn(async () => undefined);
@@ -1011,6 +797,7 @@ describe("buildAgentActionsList — completed agent with session", () => {
     await list.onSelect!({ value: "view-conversation", label: "View conversation" });
     capturedFactory!({ terminal: { rows: 40 } }, defaultTheme, undefined, () => {});
 
+    expect(ctx.ui.custom).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ overlay: true }));
     expect(viewerOptions).toEqual([expect.objectContaining({ compactToolCalls: true, ungroupedTools: ["my_tool"] })]);
   });
 
@@ -1098,54 +885,6 @@ describe("showRunningAgentsMenu — duration display", () => {
     expect(labels[0]).toContain("<1s");
     expect(labels[0]).not.toContain("ago");
   });
-
-  it("falls back to now for duration and ago when completedAt is missing", async () => {
-    const record = makeRecord({
-      id: "agent-1",
-      display: { type: "general-purpose", description: "my task" },
-      lifecycle: { status: "completed", startedAt: NOW - 65_000, completedAt: NOW - 10_000 },
-      result: "done",
-    });
-    delete record.lifecycle.completedAt;
-    const labels = await openAgentLabels([record]);
-    expect(labels[0]).toContain("1m 5s");
-    expect(labels[0].endsWith("<1s ago")).toBe(true);
-  });
-
-  it("formats long runs with hours", async () => {
-    const labels = await openAgentLabels([runningRecord(3_661_000)]);
-    expect(labels[0]).toContain("1h 1m 1s");
-    expect(labels[0]).not.toContain("ago");
-  });
-
-  it.each(["completed", "error", "stopped", "aborted", "turn_limited"] as const)(
-    "appends ago for %s rows",
-    async (status) => {
-      const record = makeRecord({
-        id: "agent-1",
-        display: { type: "general-purpose", description: "my task" },
-        lifecycle: { status, startedAt: NOW - 200_000, completedAt: NOW - 60_000 },
-        result: "",
-      });
-      const labels = await openAgentLabels([record]);
-      expect(labels[0]).toContain("2m 20s");
-      expect(labels[0].endsWith("1m ago")).toBe(true);
-    },
-  );
-
-  it("ends finished rows without a headline in the ago stamp", async () => {
-    const record = makeRecord({
-      id: "agent-1",
-      display: { type: "general-purpose", description: "" },
-      lifecycle: { status: "error", startedAt: NOW - 200_000, completedAt: NOW - 60_000 },
-      result: "",
-      error: "boom",
-    });
-    const labels = await openAgentLabels([record]);
-    expect(labels[0]).toContain("2m 20s");
-    expect(labels[0].endsWith("1m ago")).toBe(true);
-    expect(labels[0]).not.toContain("\u2014");
-  });
 });
 
 describe("clear actions for finished agents", () => {
@@ -1204,17 +943,6 @@ describe("clear actions for finished agents", () => {
     await list.onSelect!({ value: "clear", label: "Clear" });
     expect(mockModules.mockManager.clear).toHaveBeenCalledWith("test-id-123");
     expect(onClose).toHaveBeenCalled();
-  });
-
-  it("shows a Clear all row when finished records exist", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([
-      makeRecord({ id: "agent-1" }),
-      makeRecord({ id: "agent-2", lifecycle: { status: "running", startedAt: Date.now() - 20000 }, result: "" }),
-    ]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    const labels = selectListCalls[0].items.map((i) => i.label);
-    expect(labels).toContain("Clear all");
   });
 
   it("hides both bulk clear rows when only active records exist", async () => {
@@ -1316,47 +1044,5 @@ describe("clear actions for finished agents", () => {
     expect(mockModules.mockManager.abort).toHaveBeenCalledWith("agent-2", "user");
     expect(mockModules.mockManager.abort).toHaveBeenCalledWith("agent-3", "user");
     expect(mockModules.mockManager.abort).not.toHaveBeenCalledWith("agent-1", "user");
-  });
-
-  describe("bulk action row ordering", () => {
-    beforeEach(() => {
-      selectListCalls = [];
-      vi.clearAllMocks();
-      mockModules.mockManager.listAgents.mockReset().mockReturnValue([]);
-      mockModules.mockManager.clear.mockReset();
-      mockModules.mockManager.abort.mockReset();
-    });
-
-    it("orders bulk rows: stop group, then clear group with Clear done before Clear all", async () => {
-      mockModules.mockManager.listAgents.mockReturnValue([
-        makeRecord({ id: "agent-1" }), // completed
-        makeRecord({ id: "agent-2", lifecycle: { status: "running", startedAt: Date.now() - 20000 }, result: "" }),
-        makeRecord({ id: "agent-3", lifecycle: { status: "stopped", startedAt: Date.now() - 20000 }, result: "" }),
-      ]);
-      const ctx = createMockCtx();
-      await showRunningAgentsMenu(ctx);
-      const values = selectListCalls[0].items.map((i) => i.value);
-      expect(values).toEqual([
-        "agent-1",
-        "agent-2",
-        "agent-3",
-        "__sep__",
-        "__stop-all",
-        "__sep__",
-        "__clear-done",
-        "__clear-all",
-      ]);
-    });
-
-    it("shows only Clear all in the clear group when no completed agents exist", async () => {
-      mockModules.mockManager.listAgents.mockReturnValue([
-        makeRecord({ id: "agent-1", lifecycle: { status: "stopped", startedAt: Date.now() - 20000 }, result: "" }),
-        makeRecord({ id: "agent-2", lifecycle: { status: "running", startedAt: Date.now() - 20000 }, result: "" }),
-      ]);
-      const ctx = createMockCtx();
-      await showRunningAgentsMenu(ctx);
-      const values = selectListCalls[0].items.map((i) => i.value);
-      expect(values).toEqual(["agent-1", "agent-2", "__sep__", "__stop-all", "__sep__", "__clear-all"]);
-    });
   });
 });

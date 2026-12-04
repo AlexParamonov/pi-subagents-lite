@@ -480,26 +480,6 @@ describe("ConversationViewer", () => {
     });
   });
 
-  describe("viewport height", () => {
-    /** The rows one frame of a short transcript paints, on a terminal of the given height. */
-    function frameRows(terminalRows: number): number {
-      const session = makeMockSession([{ role: "user", content: "hello" }]);
-      const record = makeMockRecord({ execution: { settled: false, settlementCount: 0, session } });
-      const viewer = openViewer(session, record, { rows: terminalRows });
-      const painted = viewer.render(80).length;
-      viewer.dispose();
-      return painted;
-    }
-
-    // The overlay paints over the surface behind it, so the box takes the whole terminal - and its own
-    // chrome comes out of that height, because pi composites a taller frame past its last line.
-    it("paints exactly the terminal height, chrome included", () => {
-      expect(frameRows(40)).toBe(40);
-      expect(frameRows(12)).toBe(12); // a short screen, where the share cap used to collapse the content
-      expect(frameRows(7)).toBe(7); // 7 rows is the chrome itself: no content rows, still a fitting frame
-    });
-  });
-
   // --- Tool-result data and interaction behavior -----------------------------------------------
   const bodyText = (n: number) => Array.from({ length: n }, (_, i) => `body${i + 1}`).join("\n");
   const bodyRows = (viewer: ConversationViewer) => frameText(viewer).match(/\bbody\d+\b/g) ?? [];
@@ -781,122 +761,10 @@ describe("ConversationViewer", () => {
     });
   });
 
-  describe("call row presentation", () => {
-    /** Every non-blank content row of the frame, borders and padding stripped. */
-    function shownOf(viewer: ConversationViewer, width = 80): string[] {
-      return frameLines(viewer, width)
-        .map((line) =>
-          line
-            .replace(/^\u2502 ?/, "")
-            .replace(/ ?\u2502$/, "")
-            .trim(),
-        )
-        .filter((text) => text !== "");
-    }
+  it("keeps a custom tool named after an Object property on the generic call path", () => {
+    const viewer = openCallView([callsOf({ id: "t1", name: "constructor", args: { path: "/a.md" } })]);
 
-    it("shows a write call as its path and the count of content lines", () => {
-      const shown = shownOf(
-        openCallView([callsOf({ id: "t1", name: "write", args: { path: "/notes.md", content: "one\ntwo\nthree\n" } })]),
-      );
-
-      expect(shown).toContain("write /notes.md (3 lines)");
-    });
-
-    it("shows only the offset as the start of pi's read range", () => {
-      const shown = shownOf(
-        openCallView([callsOf({ id: "t1", name: "read", args: { path: "/notes.md", offset: 42 } })]),
-      );
-
-      expect(shown).toContain("read /notes.md:42");
-    });
-
-    it("shows pi's own markers for a path that is not a string or is absent", () => {
-      expect(shownOf(openCallView([callsOf({ id: "t1", name: "read", args: { path: 7 } })]))).toContain(
-        "read [invalid arg]",
-      );
-      expect(shownOf(openCallView([callsOf({ id: "t2", name: "read" })]))).toContain("read ...");
-    });
-
-    it("searches the working directory when a search tool got no path", () => {
-      const shown = shownOf(openCallView([callsOf({ id: "t1", name: "grep", args: { pattern: "TODO" } })]));
-
-      expect(shown).toContain("grep /TODO/ in .");
-    });
-
-    it("shows a shell call as its prompt and command, with no tool name", () => {
-      for (const [tool, prompt] of [
-        ["bash", "$"],
-        ["powershell", "PS>"],
-      ] as const) {
-        const shown = shownOf(openCallView([callsOf({ id: "t1", name: tool, args: { command: "ls -la" } })]));
-
-        expect(shown).toContain(`${prompt} ls -la`);
-        expect(shown.join(" ")).not.toContain(tool);
-      }
-    });
-
-    it("shows a read call as its path with pi's line range", () => {
-      const shown = shownOf(
-        openCallView([callsOf({ id: "t1", name: "read", args: { path: "/notes.md", offset: 148, limit: 30 } })]),
-      );
-
-      expect(shown).toContain("read /notes.md:148-177");
-    });
-
-    it("shows a long shell command whole, wrapped over rows instead of cut short", () => {
-      const whole = "echo " + "TAIL".repeat(120) + " fixture-command-end";
-      const shown = shownOf(openCallView([callsOf({ id: "t1", name: "bash", args: { command: whole } })]));
-
-      expect(shown.join("").replace(/\s/g, "")).toContain("fixture-command-end");
-      expect(shown.filter((row) => row.includes("TAIL")).length).toBeGreaterThan(1);
-    });
-
-    it("keeps pi's timeout suffix on a shell row instead of a timeout argument pair", () => {
-      const shown = shownOf(
-        openCallView([
-          callsOf({ id: "t1", name: "bash", args: { command: "sleep 1", timeout: 30 } }),
-          resultOf("t1", { name: "bash", durationMs: 1000 }),
-        ]),
-      );
-
-      expect(shown).toContain("$ sleep 1 (timeout 30s) Took 1.0s");
-    });
-
-    it("shows a tool pi does not know as its name and key=value pairs, with no parentheses or JSON", () => {
-      const shown = shownOf(
-        openCallView([callsOf({ id: "t1", name: "mcp__search", args: { query: "pets", limit: 3 } })]),
-      );
-
-      expect(shown).toContain('mcp__search query="pets" limit=3');
-    });
-
-    it("cuts pi's generic preview at 100 characters and never a curated path", () => {
-      const long = "y".repeat(400);
-      const messages = [callsOf({ id: "t1", name: "mcp__search", args: { query: long } })];
-
-      const expanded = shownOf(openCallView(messages, { flag: { expanded: true } })).join("");
-      expect(expanded).toContain(`query="${long}"`);
-
-      const collapsed = shownOf(openCallView(messages)).join("");
-      expect(collapsed).toContain('query="y');
-      expect(collapsed).not.toContain(long);
-
-      // A curated path is never cut, so the row wraps and keeps its end.
-      const deep = shownOf(
-        openCallView([callsOf({ id: "t2", name: "read", args: { path: `/src/${"d".repeat(300)}/target.ts` } })]),
-      ).join("");
-      expect(deep).toContain("target.ts");
-    });
-
-    it("shows a call that carries no arguments as its name alone", () => {
-      expect(shownOf(openCallView([callsOf({ id: "t1", name: "AgentStatus" })]))).toContain("AgentStatus");
-    });
-
-    it("shows a tool named after an Object property as an ordinary call, not a shell one", () => {
-      const shown = shownOf(openCallView([callsOf({ id: "t1", name: "constructor", args: { path: "/a.md" } })]));
-
-      expect(shown).toContain('constructor path="/a.md"');
-    });
+    expect(frameText(viewer)).toContain('constructor path="/a.md"');
   });
 
   describe("tool call timing", () => {

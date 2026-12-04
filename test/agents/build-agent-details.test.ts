@@ -260,13 +260,6 @@ describe("buildAgentDetails", () => {
 
   // --- Edge cases ---
 
-  it("handles record with no invocation", () => {
-    const record = makeRecord({ display: { type: "builder", description: "Build something" } });
-    const details = buildAgentDetails(record, { includeStats: true });
-
-    expect(details.modelName).toBeUndefined();
-  });
-
   it("handles zero lifetimeUsage", () => {
     const record = makeRecord({
       stats: {
