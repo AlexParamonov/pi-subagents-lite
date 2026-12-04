@@ -7,13 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
 - Compacting the main session no longer drops a completed background agent whose report has not been delivered yet, so `MessageAgent` can still resume it.
 - The conversation viewer and a record's result/error text viewer now use the **whole terminal height**, so a short terminal keeps its footer on screen.
-
-### Fixed
-
 - The conversation viewer's thinking toggle works in Kitty-keyboard-protocol terminals such as foot, follows `app.thinking.toggle` when rebound, and names the bound key in its footer.
 - A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it. See [frontmatter reference](README.md#frontmatter-reference).
 - An agent using `preload_skills` still sees its other skills listed.
