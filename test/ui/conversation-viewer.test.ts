@@ -480,6 +480,26 @@ describe("ConversationViewer", () => {
     });
   });
 
+  describe("viewport height", () => {
+    /** The rows one frame of a short transcript paints, on a terminal of the given height. */
+    function frameRows(terminalRows: number): number {
+      const session = makeMockSession([{ role: "user", content: "hello" }]);
+      const record = makeMockRecord({ execution: { settled: false, settlementCount: 0, session } });
+      const viewer = openViewer(session, record, { rows: terminalRows });
+      const painted = viewer.render(80).length;
+      viewer.dispose();
+      return painted;
+    }
+
+    // The overlay paints over the surface behind it, so the box takes the whole terminal - and its own
+    // chrome comes out of that height, because pi composites a taller frame past its last line.
+    it("paints exactly the terminal height, chrome included", () => {
+      expect(frameRows(40)).toBe(40);
+      expect(frameRows(12)).toBe(12); // a short screen, where the share cap used to collapse the content
+      expect(frameRows(7)).toBe(7); // 7 rows is the chrome itself: no content rows, still a fitting frame
+    });
+  });
+
   // --- Tool-result data and interaction behavior -----------------------------------------------
   const bodyText = (n: number) => Array.from({ length: n }, (_, i) => `body${i + 1}`).join("\n");
   const bodyRows = (viewer: ConversationViewer) => frameText(viewer).match(/\bbody\d+\b/g) ?? [];

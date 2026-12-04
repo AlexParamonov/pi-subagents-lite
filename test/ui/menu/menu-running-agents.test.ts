@@ -540,6 +540,22 @@ describe("showTextViewer — component behavior", () => {
     expect(text).toContain("line 0");
     expect(text).not.toContain("line 49");
   });
+
+  // This viewer counts its own chrome, and pi composites a frame taller than the terminal past its last
+  // line, which is where this viewer's footer and bottom border would go.
+  it("keeps its frame and its footer inside the terminal it is painted on", async () => {
+    const longText = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
+    const record = makeRecord({ result: longText });
+    const frameAt = async (rows: number) => (await getComponent(record, "result", longText, rows)).component.render(80);
+
+    expect((await frameAt(28)).length).toBe(28);
+
+    const short = await frameAt(6); // one content row of its own, so the chrome is what fills the screen
+    expect(short.length).toBe(6);
+    expect(rowText(short.at(-2)!)).toContain("q/Esc close");
+
+    expect((await frameAt(5)).length, "5 rows is the chrome itself").toBe(5);
+  });
 });
 
 describe("buildAgentActionsList — stop/steer callback routing", () => {
