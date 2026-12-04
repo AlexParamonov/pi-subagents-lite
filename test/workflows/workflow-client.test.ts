@@ -2143,16 +2143,19 @@ describe("monitor continuity", () => {
     await run.create(request());
 
     const watching = run.monitor(REMOTE_ID, watcher().view);
-    await vi.advanceTimersByTimeAsync(0);
+    // The unknown frames arrive mid-window, not at t=0: pushed at the opening, a client that rearmed
+    // the silence clock on any frame would still read at the same 90s and the test would see nothing.
+    await vi.advanceTimersByTimeAsync(60_000);
     push(
       ["constructor", "toString", "__proto__", "hasOwnProperty", "future_node_event"]
         .map((name) => `event: ${name}\ndata: {"node_id":"foreign-node"}\n\n`)
         .join(""),
     );
-    await vi.advanceTimersByTimeAsync(89_999);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(socket.reads(), "unknown names must not start an early read").toBe(0);
 
     await vi.advanceTimersByTimeAsync(1);
+    expect(socket.reads(), "an unknown frame must not push the silence deadline out").toBe(1);
     await expect(watching).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
   });
 
