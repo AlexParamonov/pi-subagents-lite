@@ -621,6 +621,35 @@ export async function beforeEnd(milestone: Promise<unknown>, ended: Promise<unkn
   ]);
 }
 
+/**
+ * Await `work` while the test owns the application's clock, and name the wait that never ended.
+ *
+ * Use it with `clockedLoopback`, where the client's waits (the pause before a stream is reopened, the
+ * read backoff) are virtual while a loopback socket delivers on the real event loop: each step yields
+ * to the socket before it advances the clock. Without the driver a test waits out those seconds for
+ * real, and a client that never lands its wait fails on the test's own timeout instead of by name.
+ */
+export async function clocked<T>(work: Promise<T>, reason: string): Promise<T> {
+  const tracked = work.then(
+    (value) => ({ value }) as const,
+    (error: unknown) => ({ error }) as const,
+  );
+  let finished: Awaited<typeof tracked> | undefined;
+  void tracked.then((outcome) => {
+    finished = outcome;
+  });
+  // 400 steps of 50ms is 20s of application clock: far past the 1s pause before a stream reopens,
+  // yet bounded, so a client that stopped observing fails this test instead of hanging it.
+  for (let step = 0; finished === undefined; step += 1) {
+    if (step >= 400) throw new Error(`the clock never carried the wait to its end: ${reason}`);
+    await new Promise((yieldToSocket) => setImmediate(yieldToSocket));
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  const outcome = finished!;
+  if ("error" in outcome) throw outcome.error;
+  return outcome.value;
+}
+
 /** Run real loopback HTTP with a virtual application clock. Restore globals before restoring timers. */
 export function clockedLoopback() {
   // Undici also schedules socket timers. Keep those real, so a pending clock job means the

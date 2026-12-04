@@ -20,6 +20,7 @@ import {
   createMockExtensionAPI,
   fakeCtx,
   loadExtension,
+  poll,
   type MockExtensionAPI,
   type RegisteredTool,
 } from "../fixtures.js";
@@ -27,6 +28,8 @@ import { asCommandContext, asUiCustom } from "../pi-boundaries.js";
 import { defaultTheme, defaultUi } from "../mock-utils.js";
 import {
   beforeEnd,
+  clocked,
+  clockedLoopback,
   COMPLETED_RUN,
   configure,
   CHUNK_MULTILINE,
@@ -108,8 +111,8 @@ afterEach(async () => {
   const shutdown = api?.listeners.find((listener) => listener.event === "session_shutdown");
   if (shutdown && ctx) await shutdown.handler({ type: "session_shutdown", reason: "quit" }, ctx);
   for (const server of endpoints) await server.close();
-  vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   api = undefined;
   ctx = undefined;
   vi.restoreAllMocks();
@@ -258,11 +261,9 @@ async function openRunningAgents(capture: MockExtensionAPI): Promise<MenuCompone
   const open = command!.handler("", asCommandContext(menuCtx));
   void open.catch(() => {});
 
-  await vi.waitFor(() => expect(menus, "the agents command must open its main menu").toHaveLength(1));
+  await poll(() => expect(menus, "the agents command must open its main menu").toHaveLength(1));
   menus[0].handleInput?.("\r");
-  await vi.waitFor(() =>
-    expect(menus, "the main menu's first entry must open the running-agents list").toHaveLength(2),
-  );
+  await poll(() => expect(menus, "the main menu's first entry must open the running-agents list").toHaveLength(2));
   // The shared menu's own title: proof the navigation landed on the run list, not on a
   // re-rendered main menu.
   expect(rendered(menus[1])).toContain("Running Agents");
@@ -313,7 +314,7 @@ async function viewMatching(
   if (!views.some(seen)) {
     try {
       await beforeEnd(
-        vi.waitFor(() => expect(views.some(seen), `no view matched: ${what}`).toBe(true), { interval: 1 }),
+        poll(() => expect(views.some(seen), `no view matched: ${what}`).toBe(true)),
         ended,
         `a view where ${what}`,
       );
@@ -878,11 +879,14 @@ describe("foreground workflow execution", () => {
     });
     install(remote);
     const tool = executable(await start());
+    // The pause the client owes before reopening a stream a read says is live is its own clock's
+    // business; the endpoint answers on a real socket, so the test steps that clock.
+    clockedLoopback();
     expect(tool.renderResult, "Workflow must render its live result").toBeTypeOf("function");
     const args = { workflow: "audit", prompt: "Review changes" };
     const { views, paint } = liveViews(tool, args);
 
-    const result = await run(tool, args, undefined, paint);
+    const result = await clocked(run(tool, args, undefined, paint), "the run whose stream reconnected");
 
     expect(text(result)).toContain("Final answer");
     expect(views.some((view) => view.includes("old-only text"))).toBe(true);
@@ -936,8 +940,9 @@ describe("foreground workflow execution", () => {
     install(remote);
     const capture = await start();
     const tool = executable(capture);
+    clockedLoopback();
 
-    const result = await run(tool);
+    const result = await clocked(run(tool), "the answer the second connection's read carried");
     const status = await run(executable(capture, "AgentStatus"), {});
 
     expect(text(result).split("Authoritative answer")).toHaveLength(2);
@@ -960,10 +965,11 @@ describe("foreground workflow execution", () => {
     });
     install(remote);
     const tool = executable(await start());
+    clockedLoopback();
     const args = { workflow: "audit", prompt: "Review changes" };
     const { views, paint } = liveViews(tool, args);
 
-    const result = await run(tool, args, undefined, paint);
+    const result = await clocked(run(tool, args, undefined, paint), "the run that replayed its journal");
     paint(result);
 
     expect(streamRequests(remote)).toHaveLength(2);
@@ -2152,6 +2158,7 @@ describe("workflow runs on the shared management surfaces", () => {
     const remote = await server({ holdStream: true });
     install(remote);
     const capture = await start();
+    clockedLoopback();
     const pending = outcome(executable(capture));
     await beforeEnd(remote.streamOpened, pending, "the stream opened");
     const list = await openRunningAgents(capture);
@@ -2163,7 +2170,7 @@ describe("workflow runs on the shared management surfaces", () => {
       .map((line) => line.trim())
       .filter(Boolean);
     remote.releaseStream();
-    await pending;
+    await clocked(pending, "the run the menu let go of");
 
     // The run row (id and all) is gone: what is rendered is the action set, not the run list.
     expect(rows.some((row) => /[0-9a-f]{8}/.test(row))).toBe(false);
@@ -2177,12 +2184,13 @@ describe("workflow runs on the shared management surfaces", () => {
     const remote = await server({ holdStream: true });
     install(remote);
     const capture = await start();
+    clockedLoopback();
     const pending = outcome(executable(capture));
     await beforeEnd(remote.streamOpened, pending, "the stream opened");
 
     const rows = rendered(await openRunningAgents(capture));
     remote.releaseStream();
-    await pending;
+    await clocked(pending, "the run the menu let go of");
 
     expect(rows).toContain("audit");
     expect(rows).toMatch(/workflow/i);

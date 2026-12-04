@@ -25,6 +25,8 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - When changing a contract or presentation, grep all callers and committed pins, then update them in the same change. Verify dependency claims against source and declarations.
 - Compare base and changed behaviour over the real input set before claiming a path is unchanged. Report mutation runs by their `FAIL` lines.
 - For timing tests, await meaningful milestones instead of polling or advancing clocks before work is scheduled. Restore fake timers in `afterEach`.
+- A suite's speed floor is the waits it takes on faith, not the code's speed: `vi.waitFor`'s 50ms default interval paced hundreds of polls, and a production pause a test merely observes (the client's reconnect delay) ran for real. Poll through one helper at a 1ms interval, and put a pause the code owns under the test's clock (`clockedLoopback` plus a driver that yields to the real socket before each clock step, because a virtual clock delivers no socket). Measure per test with `--reporter=json`: one 1s test hides inside a fast file, and the same test costs 2x under a full-suite run of parallel workers.
+- A file's first test pays its worker's module load (the extension's whole import graph), so the slowest test of a file is often unrelated to what it asserts. Compare per-test times across files before chasing one number.
 
 ## Boundaries, data, and lifecycle
 

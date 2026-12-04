@@ -9,6 +9,7 @@ import { asCommandContext, asTui, asUiCustom } from "../pi-boundaries.js";
 import {
   AUTH_ECHO,
   beforeEnd,
+  clocked,
   clockedLoopback,
   declaredOutputRead,
   deferred,
@@ -280,15 +281,21 @@ describe("workflow request base", () => {
     install(fallback.url);
     overrideProjectUrl(`${remote.url}${remote.prefix}/`);
     const capture = await start();
+    clockedLoopback();
     const esc = new AbortController();
     const pending = run(capture, esc.signal);
-    await beforeEnd(remote.streamOpened, pending, "the first prefixed stream opened");
+    await clocked(beforeEnd(remote.streamOpened, pending, "the first prefixed stream opened"), "the first stream");
     remote.sendStream(RECONNECT);
-    await beforeEnd(remote.requestAt(3), pending, "the running read reopened the prefixed stream");
+    // The read that says running buys the client a pause before the stream reopens, and that pause is
+    // the test's clock.
+    await clocked(
+      beforeEnd(remote.requestAt(3), pending, "the running read reopened the prefixed stream"),
+      "the reopened stream",
+    );
 
     esc.abort();
 
-    expect(text(await pending)).toMatch(/\bstopped\b/i);
+    expect(text(await clocked(pending, "the acknowledged stop"))).toMatch(/\bstopped\b/i);
     const path = runPath(remote);
     expect(wire(remote)).toEqual([
       `POST ${remote.prefix}/api/workflows`,

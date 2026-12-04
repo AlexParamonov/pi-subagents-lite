@@ -4,13 +4,16 @@
  * Everything enters at the client and leaves through a real loopback socket serving the recorded
  * bytes (`recorded/`, see `fixtures.ts`), so a pass means the request the endpoint documents
  * arrived and the bytes it answered became the caller's result. `recorded/PROVENANCE.md` names the
- * one body there that is contract-derived rather than captured. Only the timing tests replace the
- * socket, because they run on fake timers.
+ * one body there that is contract-derived rather than captured. The timing tests are the only ones
+ * that take the clock away from the client: they run on fake timers, over the fetch fake or over the
+ * socket with a virtual clock (`clockedLoopback`), so a pause the client owes costs no wall clock.
  */
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   beforeEnd,
+  clocked,
+  clockedLoopback,
   CHUNK_MULTILINE,
   CONTROL_FRAMES,
   COMPLETED_RUN,
@@ -1343,6 +1346,9 @@ describe("monitor display", () => {
   });
 
   it("rebuilds the view for each connection instead of appending to the last one", async () => {
+    // The pause the client owes before reopening a stream a running read points at is application
+    // time, so the test owns that clock; the endpoint stays a real loopback socket.
+    clockedLoopback();
     const server = await remote({
       streams: [DISPATCH + textFrame("old-only text"), DISPATCH + textFrame("new-only text") + TERMINAL],
       states: [
@@ -1357,7 +1363,10 @@ describe("monitor display", () => {
     const run = await client(server.url);
 
     const { snapshots, settled } = await follow(run, server);
-    await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
+    await expect(clocked(settled, "the second connection's terminal frame")).resolves.toEqual({
+      status: "completed",
+      result: DEFAULT_RESULT,
+    });
 
     expect(texts(snapshots)).toEqual(["old-only text", "new-only text"]);
     expect(snapshots.at(-1)).toEqual([
@@ -1401,6 +1410,7 @@ describe("monitor reconcile", () => {
     // One journal, delivered twice: the terminal frame arrives live on the first connection, GET
     // answers `running`, and the next connection replays the whole journal, terminal included.
     const journal = DISPATCH + textFrame("Visible progress") + TERMINAL;
+    clockedLoopback();
     const server = await remote({
       streams: [journal, journal],
       states: [readState({ status: "running" }), readState({ result: DEFAULT_RESULT })],
@@ -1409,7 +1419,10 @@ describe("monitor reconcile", () => {
 
     const { snapshots, settled } = await follow(run, server);
 
-    await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
+    await expect(clocked(settled, "the journal replayed on the second connection")).resolves.toEqual({
+      status: "completed",
+      result: DEFAULT_RESULT,
+    });
     expect(streamRequests(server)).toHaveLength(2);
     expect(readRequests(server)).toHaveLength(2);
     // A replayed frame rebuilds the lines of its own connection; none of them is a second one.
@@ -1720,6 +1733,7 @@ describe("monitor reconcile", () => {
   });
 
   it("aborts a connection it replaces, and the one it settles on", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
     const connecting: AbortSignal[] = [];
     const socket = fakeWorkflowFetch({
       // Never closed: every connection the endpoint is given stays open on its side.
@@ -1736,7 +1750,10 @@ describe("monitor reconcile", () => {
     const run = await client(FAKED_URL);
     await run.create(request());
 
-    await expect(run.monitor(REMOTE_ID, watcher().view)).resolves.toEqual({
+    const watching = run.monitor(REMOTE_ID, watcher().view);
+    // The second connection opens after the pause a running read owes.
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(watching).resolves.toEqual({
       status: "completed",
       result: DEFAULT_RESULT,
     });
