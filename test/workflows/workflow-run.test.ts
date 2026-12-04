@@ -24,6 +24,7 @@ import type {
   WorkflowView,
 } from "../../src/workflows/workflow-client.js";
 import type { WorkflowPlan } from "../../src/workflows/workflow-plan.js";
+import { poll } from "../fixtures.js";
 import { mintEndpoint } from "./fixtures.js";
 import { expectGatePending } from "./gate-assertions.js";
 import { claimsAStop } from "./note-words.js";
@@ -220,7 +221,7 @@ function showPublished(): { views: string[]; publish: (update: Result) => void }
 }
 
 async function started(client: FakeClient): Promise<WorkflowView> {
-  await vi.waitFor(() => expect(client.views.length).toBeGreaterThan(0));
+  await poll(() => expect(client.views.length).toBeGreaterThan(0));
   return client.views.at(-1)!;
 }
 
@@ -527,7 +528,7 @@ describe("a foreground run's record and result", () => {
     );
     expect(manager.listAgents()[0].lifecycle.status).toBe("running");
     // Observation carried on: the next wait belongs to the same run.
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
   });
 
   it("never creates anything for a call that was already interrupted", async () => {
@@ -572,7 +573,7 @@ describe("a foreground run's record and result", () => {
     const shown = showPublished();
 
     const pending = run(client, manager, { onUpdate: shown.publish });
-    await vi.waitFor(() => expect(client.creates).toHaveLength(1));
+    await poll(() => expect(client.creates).toHaveLength(1));
 
     await manager.dispose();
     client.releaseCreate();
@@ -621,8 +622,8 @@ describe("stopping a foreground run", () => {
     await started(client);
 
     abort.abort();
-    await vi.waitFor(() => expect(client.stops).toBe(1));
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.stops).toBe(1));
+    await poll(() => expect(client.views).toHaveLength(2));
     client.settleMonitor({ status: "failed", error: "Runner lost its lease" });
 
     const result = await pending;
@@ -660,7 +661,7 @@ describe("stopping a foreground run", () => {
     );
     expect(text(result)).not.toMatch(/unknown/i);
     expect(manager.listAgents()[0].lifecycle.status).toBe("running");
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
   });
 
   it("ends with the session, leaving the remote run alone", async () => {
@@ -713,14 +714,14 @@ describe("stopping a foreground run", () => {
     expect(client.stops).toBe(1);
 
     abort.abort();
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
 
     expect(client.stops, "a run the call handed back is no longer the caller's to stop").toBe(1);
     expect(record.lifecycle.status).toBe("running");
 
     client.answerStop({ ok: true, status: "stopped" });
     expect(manager.abort(record.id, "user"), "an explicit retry still reaches the endpoint").toBe(true);
-    await vi.waitFor(() => expect(record.lifecycle.status).toBe("stopped"));
+    await poll(() => expect(record.lifecycle.status).toBe("stopped"));
 
     expect(client.stops).toBe(2);
   });
@@ -736,7 +737,7 @@ describe("stopping a foreground run", () => {
     await pending;
 
     abort.abort();
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
 
     expect(client.stops, "a run the call handed back is no longer the caller's to stop").toBe(0);
     expect(manager.listAgents()[0]!.lifecycle.status).toBe("running");
@@ -759,13 +760,13 @@ describe("the live view", () => {
     // journal replayed from the start, with the status this node reached since.
     client.settleMonitor({ status: "degraded", observations: 5 });
     await pending;
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
     client.views[1]!.onUpdate([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "text", node: "analysis", text: "Inspecting the repository" },
     ]);
     client.settleMonitor({ status: "completed", result: DECLARED });
-    await vi.waitFor(() => expect(manager.listAgents()[0]!.lifecycle.status).toBe("completed"));
+    await poll(() => expect(manager.listAgents()[0]!.lifecycle.status).toBe("completed"));
 
     for (const view of shown.views) {
       expect(
@@ -913,7 +914,7 @@ describe("observation health on the record", () => {
     first.onUpdate([{ type: "text", node: "analysis", text: "Inspecting the repository" }]);
     client.settleMonitor({ status: "degraded", observations: 5 });
     const result = await pending;
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
     return { result, record: manager.listAgents()[0]!, next: client.views[1]! };
   }
 
@@ -948,7 +949,7 @@ describe("observation health on the record", () => {
       "its state is unknown after 5 observations; nothing was stopped, and observation was handed back.",
     );
     expect(manager.abort(record.id, "user"), "the handed-back run is still this session's to stop").toBe(true);
-    await vi.waitFor(() => expect(client.stops).toBe(1));
+    await poll(() => expect(client.stops).toBe(1));
   });
 
   it("clears the unknown-state note when an authoritative read lands running", async () => {
@@ -978,7 +979,7 @@ describe("observation health on the record", () => {
     await started(client);
     abort.abort();
     await pending;
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
     const record = manager.listAgents()[0]!;
 
     client.views[1]!.onRead?.("running");
@@ -1109,7 +1110,7 @@ describe("shutdown releases without publishing", () => {
     await started(client);
     const record = manager.listAgents()[0]!;
     manager.abort(record.id, "user");
-    await vi.waitFor(() => expect(client.stopSignals).toHaveLength(1));
+    await poll(() => expect(client.stopSignals).toHaveLength(1));
     const stopSignal = client.stopSignals[0]!;
 
     await manager.dispose();
@@ -1152,7 +1153,7 @@ describe("a background launch", () => {
     expect(text(launched)).toMatch(/running/i);
     expect(record.lifecycle.status, "the launch answers long before the run does").toBe("running");
     // The launch never waits: observation of the run carries on after the call returned.
-    await vi.waitFor(() => expect(client.views).toHaveLength(1));
+    await poll(() => expect(client.views).toHaveLength(1));
   });
 
   it("enrols the run for its notification before observation begins", async () => {
@@ -1171,7 +1172,7 @@ describe("a background launch", () => {
 
     const launched = await run(fakeClient(), manager, { runInBackground: true });
     void run(fakeClient(), manager);
-    await vi.waitFor(() => expect(manager.listAgents()).toHaveLength(2));
+    await poll(() => expect(manager.listAgents()).toHaveLength(2));
 
     const detached = manager.getRecord(String(launched.details?.agentId))!;
     expect(detached.display.invocation).toEqual({ runInBackground: true });
@@ -1244,7 +1245,7 @@ describe("repainting a record whose waiter is gone", () => {
 
     view.onUpdate([{ type: "node-status", node: "analysis", status: "completed" }]);
     client.settleMonitor({ status: "completed", result: DECLARED });
-    await vi.waitFor(() => expect(manager.listAgents()[0]!.lifecycle.status).toBe("completed"));
+    await poll(() => expect(manager.listAgents()[0]!.lifecycle.status).toBe("completed"));
 
     expect(paints, "Pi accepts no update once execute has returned").toEqual(atLaunch);
   });
@@ -1257,7 +1258,7 @@ describe("repainting a record whose waiter is gone", () => {
     expect(touched).toEqual([record.id]);
 
     client.settleMonitor({ status: "degraded", observations: 5 });
-    await vi.waitFor(() => expect(record.workflow?.note).toBeDefined());
+    await poll(() => expect(record.workflow?.note).toBeDefined());
     expect(touched).toHaveLength(2);
 
     view.onRead?.("running");
@@ -1295,8 +1296,8 @@ describe("the note a hand-back leaves", () => {
     const pending = run(client, manager);
     await started(client);
     manager.abort(manager.listAgents()[0]!.id, "user");
-    await vi.waitFor(() => expect(client.stops).toBe(1));
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.stops).toBe(1));
+    await poll(() => expect(client.views).toHaveLength(2));
     client.settleMonitor({ status: "degraded", observations: 6 });
 
     const handed = await pending;
@@ -1364,12 +1365,12 @@ describe("the note a hand-back leaves", () => {
     await started(client);
     abort.abort();
     await pending;
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
     const record = manager.listAgents()[0]!;
     const standing = record.workflow?.note;
 
     client.settleMonitor({ status: "degraded", observations: 6 });
-    await vi.waitFor(() => expect(client.views).toHaveLength(3));
+    await poll(() => expect(client.views).toHaveLength(3));
     client.views[2]!.onRead?.("running");
 
     expect(record.workflow?.note, "only settlement clears a standing note").toBe(standing);
@@ -1392,8 +1393,8 @@ describe("a parent interrupt the endpoint did not confirm", () => {
     const record = manager.listAgents()[0]!;
     if (options.byHand) manager.abort(record.id, "user");
     else abort.abort();
-    await vi.waitFor(() => expect(client.stops).toBe(1));
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.stops).toBe(1));
+    await poll(() => expect(client.views).toHaveLength(2));
     return { abort, pending, record };
   }
 
@@ -1446,7 +1447,7 @@ describe("a parent interrupt the endpoint did not confirm", () => {
 
     client.settleMonitor({ status: "degraded", observations: 6 });
 
-    await vi.waitFor(() => expect(record.workflow?.note).toBe(text(handed)));
+    await poll(() => expect(record.workflow?.note).toBe(text(handed)));
   });
 
   it("keeps waiting for a run whose stop the caller asked for by hand", async () => {
@@ -1473,13 +1474,13 @@ describe("a parent interrupt the endpoint did not confirm", () => {
     await started(client);
     const record = manager.listAgents()[0]!;
     manager.abort(record.id, "user");
-    await vi.waitFor(() => expect(client.stopSignals).toHaveLength(1));
+    await poll(() => expect(client.stopSignals).toHaveLength(1));
     // The parent interrupt lands while the stop request is still on the wire, and the acknowledgement
     // that finally arrives is not `stopped`: the deciding read says the run is live, so the wait
     // cannot be kept.
     abort.abort();
     client.releaseStop({ ok: true, status: "interrupted" });
-    await vi.waitFor(() => expect(client.views).toHaveLength(2));
+    await poll(() => expect(client.views).toHaveLength(2));
 
     client.views[1]!.onRead?.("running");
 

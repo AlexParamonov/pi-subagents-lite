@@ -634,6 +634,22 @@ export function createSkillPackage(packageDir: string, skillName: string): strin
   return skillFile;
 }
 
+/* ------------------------------------------------------------------ */
+/*  Waiting for work the application already started                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Poll `check` until it stops throwing, failing after `timeout`.
+ *
+ * `vi.waitFor`'s 50ms default interval, not the code under test, is what paced these suites: work
+ * already in flight landed within a microtask and was still waited out a whole poll at a time. The
+ * interval stays at 1ms rather than 0 because `vi.waitFor` advances a fake clock by exactly one
+ * interval per poll, and a 0 interval would spin without ever moving it.
+ */
+export function poll<T>(check: () => T, timeout = 1_000): Promise<T> {
+  return vi.waitFor(check, { interval: 1, timeout });
+}
+
 /**
  * The text trust boundary: no terminal control sequence, control character or bidi
  * control may survive into a painted frame. Assert on the frame as painted — a

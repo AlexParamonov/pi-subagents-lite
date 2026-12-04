@@ -13,7 +13,7 @@ import type { AgentRecord, AgentStatus } from "../../src/types.js";
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import type { Theme } from "../../src/ui/types.js";
 import type { ConversationViewer } from "../../src/ui/conversation-viewer.js";
-import { makeAgentRecord, shellMock } from "../fixtures.js";
+import { makeAgentRecord, poll, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
 
@@ -263,7 +263,7 @@ describe("a Workflow run's details", () => {
 
     run.settle();
 
-    await vi.waitFor(() => expect(requestRender).toHaveBeenCalled());
+    await poll(() => expect(requestRender).toHaveBeenCalled());
     expect(contentRows()).toEqual(["(this run delivered no entries)"]);
     await opened;
   });
@@ -277,7 +277,7 @@ describe("a Workflow run's details", () => {
 
     run.publish(items);
 
-    await vi.waitFor(() => expect(requestRender).toHaveBeenCalled());
+    await poll(() => expect(requestRender).toHaveBeenCalled());
     expect(contentRows()).toEqual([" ▶ analysis dispatched"]);
     await opened;
   });
@@ -290,7 +290,7 @@ describe("a Workflow run's details", () => {
 
     run.publish([{ type: "node-status", node: "analysis", status: "completed" }]);
 
-    await vi.waitFor(() => expect(requestRender).toHaveBeenCalled());
+    await poll(() => expect(requestRender).toHaveBeenCalled());
     expect(contentRows()).toEqual([" ✓ analysis completed"]);
     await opened;
   });

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { defaultTheme } from "../mock-utils.js";
+import { poll } from "../fixtures.js";
 import {
   beforeEnd,
   DISPATCH,
@@ -101,7 +102,7 @@ function launch(of: WorkflowSession, signal?: AbortSignal, update?: Update): Pro
 
 /** Wait on the real clock: these runs settle on their own, with no clock under the test. */
 async function settled(of: WorkflowSession): Promise<Nudge[]> {
-  await vi.waitFor(() => expect(of.nudges()).toHaveLength(1), { timeout: 8_000, interval: 20 });
+  await poll(() => expect(of.nudges()).toHaveLength(1), 8_000);
   return of.nudges();
 }
 
@@ -200,7 +201,7 @@ describe("launching a workflow run in the background", () => {
 
     await launch(session, turn.signal);
     turn.abort();
-    await vi.waitFor(() => expect(streamRequests(remote)).toHaveLength(1));
+    await poll(() => expect(streamRequests(remote)).toHaveLength(1));
 
     expect(stopRequests(remote), "a background run is never bound to the turn that launched it").toHaveLength(0);
     expect(await session.status()).toMatch(/audit workflow\) running/);
@@ -257,7 +258,7 @@ describe("the settlement notification", () => {
     expect(JSON.stringify(first.message)).not.toContain("input_tokens");
     expect(JSON.stringify(first.message)).not.toContain("final_answer");
     expect(text(launched), "the launch call was never the result").not.toContain(ANSWER);
-    await vi.waitFor(() => expect(streamRequests(remote)).toHaveLength(1));
+    await poll(() => expect(streamRequests(remote)).toHaveLength(1));
     expect(session.nudges(), "one settlement, one notification").toHaveLength(1);
     expect(paints, "a call that already returned receives no further updates").toEqual(atLaunchReturn);
   });
@@ -297,7 +298,7 @@ describe("the settlement notification", () => {
     const { session } = await start({ parentIdle: false });
 
     await launch(session);
-    await vi.waitFor(() => expect(session.capture.listeners.some(({ event }) => event === "turn_end")).toBe(true));
+    await poll(() => expect(session.capture.listeners.some(({ event }) => event === "turn_end")).toBe(true));
     await session.endTurn();
     const [first] = await settled(session);
 
@@ -377,10 +378,10 @@ describe("a workflow-only session watches its own runs", () => {
     const { session, repaints } = await start();
 
     await launch(session);
-    await vi.waitFor(() => expect(session.widgetText()).toContain("audit workflow"));
+    await poll(() => expect(session.widgetText()).toContain("audit workflow"));
 
     const atRegistration = repaints.length;
-    await vi.waitFor(() => expect(repaints.length).toBeGreaterThan(atRegistration + 1), { timeout: 4_000 });
+    await poll(() => expect(repaints.length).toBeGreaterThan(atRegistration + 1), 4_000);
 
     expect(session.widgetText()).toMatch(/audit workflow/);
     remote.releaseStream();
