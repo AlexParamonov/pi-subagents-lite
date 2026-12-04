@@ -9,17 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Compacting the main session no longer removes a background agent that completed moments earlier before the main agent has heard of it. The main agent can then still resume it with `MessageAgent` to ask for changes, and it stays in `AgentStatus` and `/agents`. Such an agent is kept until its report is delivered, and cleared by the next compaction or Clear done.
-- The conversation viewer and a record's result/error text viewer now use the **whole terminal height**. The old 70% cap held rows back for the surface an overlay covers anyway, so a short terminal keeps its footer on screen.
+- Compacting the main session no longer drops a completed background agent whose report has not been delivered yet, so `MessageAgent` can still resume it.
+- The conversation viewer and a record's result/error text viewer now use the **whole terminal height**, so a short terminal keeps its footer on screen.
 
 ### Fixed
 
-- A conversation viewer's thinking toggle (`C-t` by default) now works in terminals such as foot that report keys through the Kitty keyboard protocol, and follows `app.thinking.toggle` when rebound; its footer names the bound key.
-- A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it.
-- An agent that preloads a skill still sees its other skills listed. With `loadSkillsImplicitly` off, or an explicit `skills` list, a Subagent sees only what it names.
+- The conversation viewer's thinking toggle works in Kitty-keyboard-protocol terminals such as foot, follows `app.thinking.toggle` when rebound, and names the bound key in its footer.
+- A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it. See [frontmatter reference](README.md#frontmatter-reference).
+- An agent using `preload_skills` still sees its other skills listed.
 - A Subagent no longer receives skills from an **untrusted** project, matching how its [other project resources](README.md#worktree-paths-and-trust) are ignored.
-- Expanding an `Agent` card for a background launch (click or Ctrl+O) shows the agent's model and thinking level, its id and the prompt it was given; before, it had nothing more to show.
-- The "Subagent Result" card now expands and collapses on a left click, like tool rows, instead of only with Ctrl+O. Ctrl+O still overrides a clicked card.
+- Expanding a background `Agent` card, by click or Ctrl+O, shows its model, thinking level, agent id and the prompt it was given.
+- The "Subagent Result" card expands and collapses on a left click, like tool rows; Ctrl+O still overrides a clicked card.
 
 ## [1.20.0] - 2026-11-24
 
