@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Expanding a background `Agent` card, by click or Ctrl+O, shows its model, thinking level, agent id and the prompt it was given.
+- The "Subagent Result" card expands and collapses on a left click, like tool rows; Ctrl+O still overrides a clicked card.
+
 ### Fixed
 
 - Compacting the main session no longer drops a completed background agent whose report has not been delivered yet, so `MessageAgent` can still resume it.
@@ -15,8 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it. See [frontmatter reference](README.md#frontmatter-reference).
 - An agent using `preload_skills` still sees its other skills listed.
 - A Subagent no longer receives skills from an **untrusted** project, matching how its [other project resources](README.md#worktree-paths-and-trust) are ignored.
-- Expanding a background `Agent` card, by click or Ctrl+O, shows its model, thinking level, agent id and the prompt it was given.
-- The "Subagent Result" card expands and collapses on a left click, like tool rows; Ctrl+O still overrides a clicked card.
 
 ## [1.20.0] - 2026-11-24
 
