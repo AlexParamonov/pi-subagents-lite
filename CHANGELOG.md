@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Subagent's `skills` and `preload_skills` can name a skill contributed by a configured **Pi package**, resolved wherever Pi finds it.
 - An agent that preloads a skill still sees its other skills listed. With `loadSkillsImplicitly` off, or an explicit `skills` list, a Subagent sees only what it names.
 - A Subagent no longer receives skills from an **untrusted** project, matching how its [other project resources](README.md#worktree-paths-and-trust) are ignored.
+- Expanding an `Agent` card for a background launch (click or Ctrl+O) shows the agent's model and thinking level, its id and the prompt it was given; before, it had nothing more to show.
+- The "Subagent Result" card now expands and collapses on a left click, like tool rows, instead of only with Ctrl+O. Ctrl+O still overrides a clicked card.
 
 ## [1.20.0] - 2026-11-24
 
