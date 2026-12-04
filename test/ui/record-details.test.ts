@@ -13,7 +13,7 @@ import type { AgentRecord, AgentStatus } from "../../src/types.js";
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import type { Theme } from "../../src/ui/types.js";
 import type { ConversationViewer } from "../../src/ui/conversation-viewer.js";
-import { makeAgentRecord, poll, shellMock } from "../fixtures.js";
+import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
 
@@ -203,6 +203,20 @@ function press(...keys: string[]): void {
   for (const key of keys.join("")) shown!.handleInput(key);
 }
 
+/**
+ * Make a change and let the viewer's coalesced repaint reach the TUI: the repaint is scheduled behind
+ * the viewer's own debounce, so the window is stepped rather than raced.
+ */
+async function repainted(change: () => void): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    change();
+    await vi.advanceTimersByTimeAsync(200);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("a Workflow run's details", () => {
   it("shows one row per node the client observed, coloured by its state, with its entries under it", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
@@ -261,9 +275,8 @@ describe("a Workflow run's details", () => {
     expect(contentRows()).toEqual(["(waiting for first message...)"]);
     requestRender.mockClear();
 
-    run.settle();
-
-    await poll(() => expect(requestRender).toHaveBeenCalled());
+    await repainted(() => run.settle());
+    expect(requestRender).toHaveBeenCalled();
     expect(contentRows()).toEqual(["(this run delivered no entries)"]);
     await opened;
   });
@@ -275,9 +288,8 @@ describe("a Workflow run's details", () => {
     items.push({ type: "node-status", node: "analysis", status: "dispatched" });
     requestRender.mockClear();
 
-    run.publish(items);
-
-    await poll(() => expect(requestRender).toHaveBeenCalled());
+    await repainted(() => run.publish(items));
+    expect(requestRender).toHaveBeenCalled();
     expect(contentRows()).toEqual([" ▶ analysis dispatched"]);
     await opened;
   });
@@ -288,9 +300,8 @@ describe("a Workflow run's details", () => {
     contentRows();
     requestRender.mockClear();
 
-    run.publish([{ type: "node-status", node: "analysis", status: "completed" }]);
-
-    await poll(() => expect(requestRender).toHaveBeenCalled());
+    await repainted(() => run.publish([{ type: "node-status", node: "analysis", status: "completed" }]));
+    expect(requestRender).toHaveBeenCalled();
     expect(contentRows()).toEqual([" ✓ analysis completed"]);
     await opened;
   });

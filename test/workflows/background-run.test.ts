@@ -15,6 +15,8 @@ import { defaultTheme } from "../mock-utils.js";
 import { poll } from "../fixtures.js";
 import {
   beforeEnd,
+  clocked,
+  clockedLoopback,
   DISPATCH,
   endpoint,
   installWorkflow,
@@ -100,9 +102,16 @@ function launch(of: WorkflowSession, signal?: AbortSignal, update?: Update): Pro
   return run(of, { workflow: "audit", prompt: "Review changes", run_in_background: true }, signal, update);
 }
 
-/** Wait on the real clock: these runs settle on their own, with no clock under the test. */
+/**
+ * Wait for the settlement to be delivered, on the test's clock: the coordinator batches deliveries
+ * behind `NUDGE_DELAY_MS`, and waiting that window out for real is a race with a production timeout
+ * rather than a sync point. Every caller therefore runs the session under `clockedLoopback`.
+ */
 async function settled(of: WorkflowSession): Promise<Nudge[]> {
-  await poll(() => expect(of.nudges()).toHaveLength(1), 8_000);
+  await clocked(
+    poll(() => expect(of.nudges()).toHaveLength(1), 8_000),
+    "the settlement the batch window was holding",
+  );
   return of.nudges();
 }
 
@@ -245,6 +254,7 @@ describe("the settlement notification", () => {
     const remote = await server({ streams: [DISPATCH] });
     installWorkflow(ws, remote);
     const { session } = await start();
+    clockedLoopback();
     const paints: Result[] = [];
 
     const launched = await launch(session, undefined, (update) => paints.push(update));
@@ -258,7 +268,10 @@ describe("the settlement notification", () => {
     expect(JSON.stringify(first.message)).not.toContain("input_tokens");
     expect(JSON.stringify(first.message)).not.toContain("final_answer");
     expect(text(launched), "the launch call was never the result").not.toContain(ANSWER);
-    await poll(() => expect(streamRequests(remote)).toHaveLength(1));
+    await clocked(
+      poll(() => expect(streamRequests(remote)).toHaveLength(1)),
+      "the run's one stream",
+    );
     expect(session.nudges(), "one settlement, one notification").toHaveLength(1);
     expect(paints, "a call that already returned receives no further updates").toEqual(atLaunchReturn);
   });
@@ -267,6 +280,7 @@ describe("the settlement notification", () => {
     const remote = await server({ streams: [DISPATCH] });
     installWorkflow(ws, remote);
     const { session } = await start();
+    clockedLoopback();
 
     await launch(session);
     const [first] = await settled(session);
@@ -282,6 +296,7 @@ describe("the settlement notification", () => {
     const remote = await server({ reads: [stateReply({ status: "failed", error: "analysis timed out" })] });
     installWorkflow(ws, remote);
     const { session } = await start();
+    clockedLoopback();
     const args = { workflow: "audit", prompt: "Review changes", run_in_background: true };
 
     const receipt = await run(session, args);
@@ -296,9 +311,13 @@ describe("the settlement notification", () => {
     const remote = await server({ streams: [DISPATCH] });
     installWorkflow(ws, remote);
     const { session } = await start({ parentIdle: false });
+    clockedLoopback();
 
     await launch(session);
-    await poll(() => expect(session.capture.listeners.some(({ event }) => event === "turn_end")).toBe(true));
+    await clocked(
+      poll(() => expect(session.capture.listeners.some(({ event }) => event === "turn_end")).toBe(true)),
+      "the turn listener the busy parent's settlement needs",
+    );
     await session.endTurn();
     const [first] = await settled(session);
 
@@ -310,6 +329,7 @@ describe("the settlement notification", () => {
     const remote = await server({ holdStream: true, streams: [DISPATCH] });
     installWorkflow(ws, remote);
     const { session } = await start();
+    clockedLoopback();
 
     await launch(session);
     // A launch never ends, so this wait has no run to fail it: the milestone is awaited whole.
@@ -353,6 +373,7 @@ describe("the settled background run's card", () => {
     const remote = await server();
     installWorkflow(ws, remote);
     const { session } = await start();
+    clockedLoopback();
     const row = resultRow(session, { workflow: "audit", prompt: "Review changes", run_in_background: true });
 
     row.paint(await launch(session));
