@@ -67,29 +67,7 @@ describe("AgentManager", () => {
       }
     });
 
-    it("stops an agent whose tool call runs longer than the tool timeout, recording the reason", () => {
-      vi.useFakeTimers();
-      try {
-        mockStoreState.toolTimeoutMinutes = 45;
-        manager = new AgentManager(onComplete);
-        const id = spawnRunningAgent();
-
-        getOnToolActivity()({ type: "start", toolName: "bash", toolCallId: "call_1" });
-        // Jump the clock so the next watchdog tick lands 46 minutes after the call started.
-        vi.setSystemTime(Date.now() + 46 * 60_000 - WATCHDOG_TICK_MS);
-        vi.advanceTimersByTime(WATCHDOG_TICK_MS);
-
-        const record = manager.getRecord(id)!;
-        expect(record.lifecycle.status).toBe("stopped");
-        expect(record.lifecycle.stoppedBy).toBe("watchdog");
-        expect(record.lifecycle.stopDetail).toEqual({ kind: "tool", toolName: "bash", elapsedMs: 46 * 60_000 });
-        expect(record.execution.abortController?.signal.aborted).toBe(true);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("checks watchdogs automatically on its own interval", async () => {
+    it("stops an over-time tool call on an automatic watchdog tick, recording the reason", async () => {
       vi.useFakeTimers();
       try {
         mockStoreState.toolTimeoutMinutes = 45;
@@ -101,7 +79,11 @@ describe("AgentManager", () => {
         vi.setSystemTime(Date.now() + 46 * 60_000 - WATCHDOG_TICK_MS);
         await vi.advanceTimersByTimeAsync(WATCHDOG_TICK_MS);
 
-        expect(manager.getRecord(id)?.lifecycle.status).toBe("stopped");
+        const record = manager.getRecord(id)!;
+        expect(record.lifecycle.status).toBe("stopped");
+        expect(record.lifecycle.stoppedBy).toBe("watchdog");
+        expect(record.lifecycle.stopDetail).toEqual({ kind: "tool", toolName: "bash", elapsedMs: 46 * 60_000 });
+        expect(record.execution.abortController?.signal.aborted).toBe(true);
         void manager.dispose().catch(() => {});
       } finally {
         vi.useRealTimers();

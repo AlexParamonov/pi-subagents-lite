@@ -14,6 +14,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - A test must distinguish the relevant cases: include boundary and near-miss values, multiple items for plural claims, and inputs that make competing sources disagree.
 - Prove a guard is effective by mutating or removing it and checking the expected test fails. Green tests alone do not prove coverage.
 - Proving a test redundant needs the same proof as a guard: delete the test, mutate the production rule it covered, and check a surviving test fails. Deleting the last test for a rule can also orphan the only fixture that called it.
+- When several tests replay the same event-producing input, assert the exact complete event sequence once, with every channel and payload present; keep separate tests only when they exercise distinct inputs or transitions.
 - To prove a trigger, keep competing triggers inactive; to prove a transition, exercise both sides and the actual event order.
 - Assert effects at their destination (drained queue, persisted transcript, painted frame), not an intermediate queue or returned value.
 - Derive fixtures from production builders and platform behaviour. Handcraft only intentional edge shapes; keep mocks faithful to dependency edge cases.

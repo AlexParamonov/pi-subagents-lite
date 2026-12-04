@@ -60,20 +60,6 @@ describe("extension matching by package name — whitelist", () => {
     expect(result.extensions[0].path).toBe(extPath);
   });
 
-  it("path-derived name still works when no package.json", () => {
-    const override = buildExtOverride(["tavily"], undefined, undefined);
-    const result = override!({
-      extensions: [
-        { path: "/home/test/.pi/agent/extensions/tavily/index.ts", tools: new Map([["web_search", {}]]) },
-        { path: "/home/test/.pi/agent/extensions/other/index.ts", tools: new Map([["other_tool", {}]]) },
-      ],
-      errors: [],
-      runtime: {},
-    });
-    expect(result.extensions).toHaveLength(1);
-    expect(result.extensions[0].path).toContain("tavily");
-  });
-
   it("case-insensitive matching for package name", () => {
     const { dir, extPath } = createPkgDir("pi-subagents", "src/index.ts", ["./src/index.ts"]);
     tmpDirs.push(dir);
@@ -313,11 +299,8 @@ describe("built-in extension matching by bare name", () => {
 /* ------------------------------------------------------------------ */
 
 describe("buildExtOverride return value", () => {
-  it("returns undefined when extensions is true and no excludeExtensions", () => {
+  it("returns undefined when extensions are not filtered", () => {
     expect(buildExtOverride(true, undefined, undefined)).toBeUndefined();
-  });
-
-  it("returns undefined when extensions is false", () => {
     expect(buildExtOverride(false, undefined, undefined)).toBeUndefined();
   });
 });

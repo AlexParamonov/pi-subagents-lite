@@ -30,38 +30,17 @@ function liveSubscriber(): { events: EventBus; heard: Array<{ channel: string; d
 }
 
 describe("child-session lifecycle channels", () => {
-  it("created carries the child session id next to a parent session id that differs from it", () => {
-    const { events, heard } = liveSubscriber();
-
-    announceChildSessionCreated(asAgentSession({ sessionId: CHILD_ID }), events, PARENT_ID);
-
-    expect(heard).toEqual([
-      { channel: "subagents:child:session-created", data: { sessionId: CHILD_ID, parentSessionId: PARENT_ID } },
-    ]);
-  });
-
-  it("bound carries the identifiers created carried, on its own channel", () => {
+  it("publishes each lifecycle payload on the parent's live bus", () => {
     const { events, heard } = liveSubscriber();
     const session = asAgentSession({ sessionId: CHILD_ID });
-    announceChildSessionCreated(session, events, PARENT_ID);
 
+    announceChildSessionCreated(session, events, PARENT_ID);
     announceChildSessionBound(session);
-
-    expect(heard).toEqual([
-      { channel: "subagents:child:session-created", data: { sessionId: CHILD_ID, parentSessionId: PARENT_ID } },
-      { channel: "subagents:child:bound", data: { sessionId: CHILD_ID, parentSessionId: PARENT_ID } },
-    ]);
-  });
-
-  it("disposed carries the child session id alone", () => {
-    const { events, heard } = liveSubscriber();
-    const session = asAgentSession({ sessionId: CHILD_ID });
-    announceChildSessionCreated(session, events, PARENT_ID);
-
     announceChildSessionDisposed(session);
 
     expect(heard).toEqual([
       { channel: "subagents:child:session-created", data: { sessionId: CHILD_ID, parentSessionId: PARENT_ID } },
+      { channel: "subagents:child:bound", data: { sessionId: CHILD_ID, parentSessionId: PARENT_ID } },
       { channel: "subagents:child:disposed", data: { sessionId: CHILD_ID } },
     ]);
   });

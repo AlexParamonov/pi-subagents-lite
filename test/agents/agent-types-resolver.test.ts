@@ -641,53 +641,21 @@ describe("ext/none — warning suppression", () => {
     ["exa", ["exa_search"]],
   ]);
 
-  it("ext/none suppresses the warning for that extension", () => {
+  it("treats ext/none as a no-tool marker and suppresses only that extension's warning", () => {
     const notify = vi.fn();
     const result = resolveVisibleTools({
-      activeTools: ["read", "bash"],
+      activeTools: ["read", "bash", "web_search", "none"],
       tools: ["read", "tavily/none"],
       extToolMap,
       notify,
     });
-    expect(result).toContain("read");
-    expect(result).not.toContain("web_search");
+    expect(result).toEqual(["read"]);
     expect(notify).not.toHaveBeenCalledWith(
       expect.stringContaining('extension "tavily" is loaded but none of its tools are in tools'),
     );
-  });
-
-  it("ext/none adds no tools to the result", () => {
-    const result = resolveVisibleTools({
-      activeTools: ["read", "bash", "web_search"],
-      tools: ["read", "tavily/none"],
-      extToolMap,
-    });
-    expect(result).toContain("read");
-    expect(result).not.toContain("web_search");
-    expect(result).not.toContain("none");
-  });
-
-  it("warning still fires for extensions not in the tools list", () => {
-    const notify = vi.fn();
-    const result = resolveVisibleTools({
-      activeTools: ["read", "bash"],
-      tools: ["read", "tavily/none"],
-      extToolMap,
-      notify,
-    });
-    expect(result).toContain("read");
     expect(notify).toHaveBeenCalledWith(
       expect.stringContaining('extension "exa" is loaded but none of its tools are in tools'),
     );
-  });
-
-  it("ext/none does not leak 'none' as a tool name", () => {
-    const result = resolveVisibleTools({
-      activeTools: ["read", "bash"],
-      tools: ["tavily/none"],
-      extToolMap,
-    });
-    expect(result).not.toContain("none");
   });
 
   it("multiple ext/none entries suppress warnings for each extension", () => {
