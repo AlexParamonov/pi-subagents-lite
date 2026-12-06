@@ -177,6 +177,18 @@ describe("detailRows", () => {
     expect(detailRows([{ type: "activity", node: "anal\u001b[31msis", activity: "read\u001b[?25l_file" }])).toEqual([
       { kind: "entry", line: "  analsis tool read_file" },
     ]);
+    // Under a node's own row the same strings reach the surface as a reply and as a named call.
+    expect(
+      detailRows([
+        { type: "node-status", node: "analysis", status: "completed" },
+        { type: "text", node: "analysis", text: "ok \u001b[?25lhere" },
+        { type: "activity", node: "analysis", activity: "read\u001b[?25l_file" },
+      ]),
+    ).toEqual([
+      { kind: "node", state: "completed", title: "\u2713 analysis completed" },
+      { kind: "text", text: "ok here" },
+      { kind: "tool", tool: "read_file" },
+    ]);
   });
 
   it("shows a transition the graph made as a line of its own, naming neither node as its source", () => {
