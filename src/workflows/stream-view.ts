@@ -314,12 +314,20 @@ export function displayRows(items: readonly WorkflowDisplayItem[], theme: Theme)
   );
 }
 
+/** One line a node's details row holds: what the node said, or what it did. */
+export interface WorkflowDetailLine {
+  /** `text` is a model reply, which the surface renders as the Markdown it was written in; `output` is shown as it stands. */
+  kind: "text" | "output";
+  /** The line's own text, control sequences removed: no label and no indent. */
+  text: string;
+}
+
 /** A node's own row of the details view, with the lines it produced folded under it. */
 interface WorkflowNodeRow {
   kind: "node";
   state: WorkflowNodeStatus;
   title: string;
-  body: string[];
+  body: WorkflowDetailLine[];
 }
 
 /** One row of a run's details view: a node's own row and the lines it produced, or one entry. */
@@ -328,7 +336,9 @@ export type WorkflowDetailRow = WorkflowNodeRow | { kind: "entry"; line: string 
 /**
  * The rows a run's details view shows: one per node that reported a state, holding the activity and
  * text it produced as its body (the node is named once, by its own row), plus a row of its own for
- * every entry nothing groups. Text is sanitised here, so the surface painting these rows owns colour.
+ * every entry nothing groups. A body line keeps whether the node produced it as a model reply or as
+ * tool activity, so the surface that paints it can tell the two apart. Text is sanitised here, so the
+ * surface painting these rows owns colour.
  */
 export function detailRows(items: readonly WorkflowDisplayItem[]): WorkflowDetailRow[] {
   const rows: WorkflowDetailRow[] = [];
@@ -347,7 +357,7 @@ export function detailRows(items: readonly WorkflowDisplayItem[]): WorkflowDetai
     }
     const group = item.node === null ? undefined : groups.get(item.node);
     if (group === undefined) rows.push({ kind: "entry", line: plainText(displayLineFor(item)) });
-    else group.body.push(plainText(producedFor(item)));
+    else group.body.push({ kind: item.type === "text" ? "text" : "output", text: plainText(producedFor(item)) });
   }
   return rows;
 }

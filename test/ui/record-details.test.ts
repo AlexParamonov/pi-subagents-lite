@@ -15,6 +15,7 @@ import type { Theme } from "../../src/ui/types.js";
 import type { ConversationViewer } from "../../src/ui/conversation-viewer.js";
 import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
+import { plainText } from "../../src/ui/sanitize.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
 
 const { mockSteer, mockAbort } = vi.hoisted(() => ({ mockSteer: vi.fn(), mockAbort: vi.fn() }));
@@ -28,16 +29,18 @@ vi.mock("../../src/pi-settings.js", () => ({
 /**
  * Colour as these surfaces apply it: a theme that answers with the text alone and records the role it
  * was asked for, so a row's text and its colour are pinned apart (and no role is an escape sequence).
+ * pi's Markdown probes a colour function with a control-character sentinel to learn its escape prefix,
+ * so a call that paints no character of the record is no fact about it and goes unrecorded.
  */
 const paint: { roles: string[]; theme: Theme } = {
   roles: [],
   theme: {
     fg: (role, text) => {
-      paint.roles.push(`fg ${role} ${text.trimEnd()}`);
+      if (plainText(text).trim() !== "") paint.roles.push(`fg ${role} ${text.trimEnd()}`);
       return text;
     },
     bg: (role, text) => {
-      paint.roles.push(`bg ${role} ${text.trimEnd()}`);
+      if (plainText(text).trim() !== "") paint.roles.push(`bg ${role} ${text.trimEnd()}`);
       return text;
     },
     bold: (text) => text,
@@ -405,6 +408,54 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("reads a node's model reply as Markdown, not as the markup it arrived in", async () => {
+    const reply: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "report", status: "completed" },
+      { type: "text", node: "report", text: "**Summary**\n\n- one finding" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(reply).record);
+
+    expect(contentRows()).toEqual([" ✓ report completed", " Summary", " - one finding"]);
+    await opened;
+  });
+
+  it("keeps a node's tool activity plain, and out of the Markdown of the replies around it", async () => {
+    const parts: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "report", status: "completed" },
+      { type: "text", node: "report", text: "1. first finding" },
+      { type: "activity", node: "report", activity: "read_file" },
+      { type: "text", node: "report", text: "**no** stray markup" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+
+    expect(contentRows()).toEqual([" ✓ report completed", " 1. first finding", " tool read_file", " no stray markup"]);
+    await opened;
+  });
+
+  it("keeps a reply's fenced block whole, and its own lines separate from the next reply", async () => {
+    const parts: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "report", status: "completed" },
+      { type: "text", node: "report", text: "```sh\nnpm test\n```" },
+      { type: "activity", node: "report", activity: "read_file" },
+      { type: "text", node: "report", text: "```sh\nnpm test --fix" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+
+    press("\u000f");
+
+    expect(contentRows()).toEqual([
+      " ✓ report completed",
+      " ```sh",
+      "   npm test",
+      " ```",
+      " tool read_file",
+      " ```sh",
+      "   npm test --fix",
+      " ```",
+    ]);
+    await opened;
+  });
+
   it("wraps a long line at the width it is rendered at, on every row kind it paints", async () => {
     const long: WorkflowDisplayItem[] = [
       { type: "node-status", node: "report", status: "completed" },
@@ -447,8 +498,8 @@ describe("a Workflow run's details", () => {
     shown!.render(60);
 
     expect(paint.roles.filter((role) => role.startsWith("fg toolOutput"))).toEqual([
-      `fg toolOutput ${WRAP_HEAD}`,
-      `fg toolOutput ${WRAP_TAIL}`,
+      // A Markdown body is coloured as the run of text it is, and every wrapped row is coloured with it.
+      `fg toolOutput ${LONG_LINE}`,
     ]);
     expect(paint.roles.filter((role) => role.startsWith("fg toolTitle"))).toEqual([
       "fg toolTitle  ✓ report completed",
@@ -459,12 +510,21 @@ describe("a Workflow run's details", () => {
   });
 
   it("keeps the colour on the continuation lines of a coloured row that wrapped", async () => {
-    const long: WorkflowDisplayItem[] = [{ type: "text", node: null, text: LONG_LINE }];
+    const long: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "report", status: "completed" },
+      { type: "text", node: "report", text: LONG_LINE },
+      { type: "text", node: null, text: LONG_LINE },
+    ];
     const opened = openRecordDetails(uiWith(colouring.theme), liveRun(long).record);
 
-    const continuation = shown!.render(60).find((line) => line.includes(WRAP_TAIL));
+    const continuations = shown!.render(60).filter((line) => line.includes(WRAP_TAIL));
 
-    expect(continuation, "the wrapped continuation line carries the row's colour").toContain(`\u001b[32m${WRAP_TAIL}`);
+    expect(continuations, "one continuation for the node's reply and one for the row nothing groups").toHaveLength(2);
+    for (const continuation of continuations) {
+      expect(continuation, "the wrapped continuation line carries the row's colour").toContain(
+        `\u001b[32m${WRAP_TAIL}`,
+      );
+    }
     await opened;
   });
 

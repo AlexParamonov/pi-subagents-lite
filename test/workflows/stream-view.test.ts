@@ -151,9 +151,17 @@ describe("detailRows", () => {
         kind: "node",
         state: "dispatched",
         title: "\u25b6 analysis dispatched",
-        body: ["tool read_file", "Inspecting the diff."],
+        body: [
+          { kind: "output", text: "tool read_file" },
+          { kind: "text", text: "Inspecting the diff." },
+        ],
       },
-      { kind: "node", state: "completed", title: "\u2713 report completed", body: ["Two findings."] },
+      {
+        kind: "node",
+        state: "completed",
+        title: "\u2713 report completed",
+        body: [{ kind: "text", text: "Two findings." }],
+      },
     ]);
   });
 

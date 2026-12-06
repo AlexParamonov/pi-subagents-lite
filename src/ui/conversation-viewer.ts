@@ -123,6 +123,15 @@ export type TranscriptEntry = AgentSession["messages"][number] | TranscriptRow |
 export type TranscriptNodeState = "running" | "done" | "failed";
 
 /**
+ * One line a node produced: `text` is a model reply, which the viewer renders as Markdown, and
+ * `output` is something the node did rather than said, which it shows as it stands.
+ */
+export interface TranscriptNodeLine {
+  kind: "text" | "output";
+  text: string;
+}
+
+/**
  * One node of a source with no session behind it, shown as a tool call's row is shown: its own line
  * on the state's background, then its body under it, folded by the same collapse a result is.
  */
@@ -132,7 +141,7 @@ export interface TranscriptNode {
   title: string;
   state: TranscriptNodeState;
   /** The node's lines, in order, already safe to show. */
-  body: string[];
+  body: TranscriptNodeLine[];
 }
 
 /**
@@ -258,6 +267,12 @@ function callsOfMessage(msg: any): ToolCall[] {
 /** The status background of one call. */
 function callBg(result: ToolResultStatus | undefined): ToolBg {
   return result ? (result.isError ? "toolErrorBg" : "toolSuccessBg") : "toolPendingBg";
+}
+
+/** The blank rows a body's trailing newlines wrap into are no lines to show. */
+function dropTrailingBlankRows(rows: string[]): string[] {
+  while (rows.length > 0 && plainText(rows[rows.length - 1]!).trim() === "") rows.pop();
+  return rows;
 }
 
 export class ConversationViewer implements Component {
@@ -609,10 +624,36 @@ export class ConversationViewer implements Component {
     const bg = NODE_STATE_BG[node.state];
     // compactToolCalls deliberately does not fold a node's body: a run's view holds no call to summarise,
     // so the only fold it offers is the tool-output one its own hint names.
-    return [
-      ...this.callRows(` ${node.title} `, bg, width),
-      ...this.bodyRows(this.bodyLines(node.body.join("\n"), width - 2, this.toolsExpanded), bg, width),
-    ];
+    return [...this.callRows(` ${node.title} `, bg, width), ...this.nodeBodyRows(node.body, bg, width)];
+  }
+
+  /**
+   * A node's body as painted rows, in the order the run produced them. Each model reply is a Markdown
+   * document of its own, so a reply's block can neither swallow the line after it nor merge with the
+   * reply beside it; tool activity is plain. The body as a whole folds as a tool result's body does.
+   */
+  private nodeBodyRows(body: readonly TranscriptNodeLine[], bg: ToolBg, width: number): string[] {
+    const rows = body.flatMap((line) =>
+      line.kind === "text" ? this.markdownRows(line.text, bg, width) : this.plainBodyRows(line.text, bg, width),
+    );
+    const shown = dropTrailingBlankRows(rows);
+    if (this.toolsExpanded || shown.length <= COLLAPSED_RESULT_LINES) return shown;
+    const hidden = shown.length - COLLAPSED_RESULT_LINES;
+    const hint = this.plainBodyRows(this.expandHintLine(`${hidden} more lines`), bg, width);
+    return [...shown.slice(0, COLLAPSED_RESULT_LINES), ...hint];
+  }
+
+  /** One model reply as Markdown rows on the block's background, coloured as tool output. */
+  private markdownRows(text: string, bg: ToolBg, width: number): string[] {
+    const markdown = new Markdown(text, 1, 0, makeMarkdownTheme(this.theme), {
+      color: (run: string) => this.theme.fg("toolOutput", run),
+    });
+    return [...markdown.render(width)].map((line) => this.theme.bg(bg, line));
+  }
+
+  /** Body text as plain wrapped rows on the block's background: tool activity, and the fold's hint. */
+  private plainBodyRows(text: string, bg: ToolBg, width: number): string[] {
+    return this.bodyRows(wrapTextWithAnsi(text, width - 2), bg, width);
   }
 
   /** Render one message's lines, recording the tool blocks it paints; shared by the rebuild paths. */
@@ -1284,9 +1325,7 @@ export class ConversationViewer implements Component {
    * the end), the rest keep the head.
    */
   private bodyLines(text: string, width: number, expanded: boolean, keepTail = false): string[] {
-    // Trailing newlines in a body are no lines to show: wrapping them leaves blank rows after it.
-    const all = wrapTextWithAnsi(text, width);
-    while (all.length > 0 && all[all.length - 1].trim() === "") all.pop();
+    const all = dropTrailingBlankRows(wrapTextWithAnsi(text, width));
     if (expanded || all.length <= COLLAPSED_RESULT_LINES) return all;
     const hidden = all.length - COLLAPSED_RESULT_LINES;
     if (keepTail) return [this.expandHintLine(`${hidden} earlier lines`), ...all.slice(-COLLAPSED_RESULT_LINES)];
