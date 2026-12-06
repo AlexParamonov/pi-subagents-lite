@@ -508,7 +508,8 @@ describe("ConversationViewer", () => {
   function callsOf(...calls: Array<{ id: string; name?: string; args?: Record<string, unknown> }>): TestMessage {
     return {
       role: "assistant",
-      content: calls.map((c) => ({ type: "toolCall", id: c.id, name: c.name ?? "uniqtool", arguments: c.args })),
+      // pi's own ToolCall always carries an argument object; an unnamed one is the empty object.
+      content: calls.map((c) => ({ type: "toolCall", id: c.id, name: c.name ?? "uniqtool", arguments: c.args ?? {} })),
     };
   }
   function resultOf(
@@ -1186,7 +1187,7 @@ describe("ConversationViewer", () => {
   describe("caching", () => {
     it("shows a result added after its tool call was cached", () => {
       const session = makeMockSession([
-        { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "uniqtool" }] },
+        { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "uniqtool", arguments: {} }] },
       ]);
       const viewer = openViewer(
         session,

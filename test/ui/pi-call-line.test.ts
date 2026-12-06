@@ -137,10 +137,18 @@ describe("pi call line", () => {
     }
   });
 
-  it("shows pi's markers for a path that is not a string, is empty or is absent", () => {
+  it("shows pi's markers for a path that is not a string or is empty", () => {
     expect(line("read", { path: 7 })).toBe("[toolTitle:*read*] [error:[invalid arg]]");
     expect(line("read", { path: "" })).toBe("[toolTitle:*read*] [toolOutput:...]");
-    expect(line("read")).toBe("[toolTitle:*read*] [toolOutput:...]");
+    expect(line("read", {})).toBe("[toolTitle:*read*] [toolOutput:...]");
+  });
+
+  it("shows only the name for a call whose caller declared no arguments at all", () => {
+    // A Workflow run names a call and nothing beside it, so nothing stands where an argument would.
+    expect(line("read")).toBe("[toolTitle:*read*]");
+    expect(line("bash")).toBe("[toolTitle:*bash*]");
+    expect(line("grep")).toBe("[toolTitle:*grep*]");
+    expect(line("read", undefined, "Took 1.0s")).toBe("[toolTitle:*read*]  [muted:Took 1.0s]");
   });
 
   it("shows pi's marker for a command or pattern that is not a string", () => {

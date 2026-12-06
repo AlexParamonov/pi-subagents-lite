@@ -137,7 +137,7 @@ describe("displayRows", () => {
 });
 
 describe("detailRows", () => {
-  it("groups a node's entries under its own row, naming the node once", () => {
+  it("shows a node's own row, then the call and the reply it made, in that order", () => {
     const items: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "activity", node: "analysis", activity: "read_file" },
@@ -147,21 +147,11 @@ describe("detailRows", () => {
     ];
 
     expect(detailRows(items)).toEqual([
-      {
-        kind: "node",
-        state: "dispatched",
-        title: "\u25b6 analysis dispatched",
-        body: [
-          { kind: "output", text: "tool read_file" },
-          { kind: "text", text: "Inspecting the diff." },
-        ],
-      },
-      {
-        kind: "node",
-        state: "completed",
-        title: "\u2713 report completed",
-        body: [{ kind: "text", text: "Two findings." }],
-      },
+      { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+      { kind: "tool", tool: "read_file" },
+      { kind: "text", text: "Inspecting the diff." },
+      { kind: "node", state: "completed", title: "\u2713 report completed" },
+      { kind: "text", text: "Two findings." },
     ]);
   });
 
@@ -179,10 +169,31 @@ describe("detailRows", () => {
 
   it("hands the renderer text with every control sequence already removed", () => {
     expect(detailRows([{ type: "node-status", node: "anal\u001b[31msis", status: "failed" }])).toEqual([
-      { kind: "node", state: "failed", title: "\u2717 analsis failed", body: [] },
+      { kind: "node", state: "failed", title: "\u2717 analsis failed" },
     ]);
     expect(detailRows([{ type: "text", node: "anal\u001b[31msis", text: "ok \u001b[?25lhere" }])).toEqual([
       { kind: "entry", line: "  analsis  ok here" },
+    ]);
+    expect(detailRows([{ type: "activity", node: "anal\u001b[31msis", activity: "read\u001b[?25l_file" }])).toEqual([
+      { kind: "entry", line: "  analsis tool read_file" },
+    ]);
+  });
+
+  it("shows a transition the graph made as a line of its own, naming neither node as its source", () => {
+    expect(
+      detailRows([
+        { type: "node-status", node: "analysis", status: "completed" },
+        {
+          type: "edge",
+          node: null,
+          from: "analysis",
+          to: "report",
+          condition: { name: "has_findings", result: false },
+        },
+      ]),
+    ).toEqual([
+      { kind: "node", state: "completed", title: "\u2713 analysis completed" },
+      { kind: "entry", line: "  analysis \u2192 report (has_findings = false)" },
     ]);
   });
 });

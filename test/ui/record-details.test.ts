@@ -3,8 +3,9 @@
  *
  * The seam is `openRecordDetails` driven through a `ui.custom` that keeps the component pi was given,
  * with a theme that records the colour role each row was painted with. A Workflow run has no session,
- * so what it gets is the viewer's own scroll, keys and footer over one coloured row per node of its
- * snapshot: the same viewer an agent record opens in.
+ * so what it gets is the viewer's own scroll, keys and footer over its snapshot: its replies and calls
+ * shown as the conversation they are, with a marker row for each node and transition — the same viewer
+ * an agent record opens in.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
@@ -17,6 +18,7 @@ import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { plainText } from "../../src/ui/sanitize.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
+import { RECORDED } from "../workflows/fixtures.js";
 
 const { mockSteer, mockAbort } = vi.hoisted(() => ({ mockSteer: vi.fn(), mockAbort: vi.fn() }));
 
@@ -145,7 +147,7 @@ const SNAPSHOT: WorkflowDisplayItem[] = [
 
 const SNAPSHOT_ROWS = [
   " ▶ analysis dispatched",
-  " tool read_file",
+  " read_file",
   " Inspecting the diff.",
   " ▶ report retrying",
   "  a chunk naming no node",
@@ -337,7 +339,7 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("paints each node's row on the background its state is shown with, and its text as tool output", async () => {
+  it("paints each node's own row on the background its state is shown with", async () => {
     const states: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "node-status", node: "fetch", status: "retry" },
@@ -362,8 +364,7 @@ describe("a Workflow run's details", () => {
       "bg toolSuccessBg  ✓ report completed",
       "fg toolTitle  ✗ writer failed",
       "bg toolErrorBg  ✗ writer failed",
-      "fg toolOutput the endpoint refused it",
-      "bg toolErrorBg  the endpoint refused it",
+      // What a node answered with is a reply of the conversation, so it carries no node colour of its own.
     ]);
     await opened;
   });
@@ -392,19 +393,112 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("folds a node's long text under its row, and unfolds it with the tool-output key", async () => {
+  it("groups a run's calls into the same summary a session's are, in the same order", async () => {
+    const calls: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+
+    expect(contentRows()).toEqual([" ✓ analysis completed", ` 3 tools (${RECORDED.toolName}, bash)`]);
+    await opened;
+  });
+
+  it("shows every call itself once the reader unfolds the tool rows", async () => {
+    const calls: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+
+    press("\u000f");
+
+    // A call the run named is all the run said about it: no argument, no result, no duration.
+    expect(contentRows()).toEqual([" ✓ analysis completed", ` ${RECORDED.toolName}`, " bash", ` ${RECORDED.toolName}`]);
+    await opened;
+  });
+
+  it("splits a call run where the node answered in words", async () => {
+    const parts: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "text", node: "analysis", text: "Two findings so far." },
+      { type: "activity", node: "analysis", activity: "grep" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+
+    expect(contentRows()).toEqual([
+      " ✓ analysis completed",
+      ` 2 tools (${RECORDED.toolName}, bash)`,
+      " Two findings so far.",
+      " grep",
+    ]);
+    await opened;
+  });
+
+  it("shows the edge the engine took between the nodes it joined", async () => {
+    const graph: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "edge", node: null, from: "analysis", to: "report", condition: { name: "has_findings", result: true } },
+      { type: "node-status", node: "report", status: "dispatched" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(graph).record);
+
+    expect(contentRows()).toEqual([
+      " ✓ analysis completed",
+      `  analysis \u2192 report (has_findings = true)`,
+      " ▶ report dispatched",
+    ]);
+    await opened;
+  });
+
+  it("gives a run's call row no click target, because the run names no call to open", async () => {
+    const calls: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+    press("\u000f");
+    const rows = shown!.render(120);
+    const y = rows.findIndex((line) => line.includes(RECORDED.toolName));
+    expect(y, "the call's own row is on screen").toBeGreaterThan(0);
+
+    const click = shown!.handleMouse({
+      type: "click",
+      button: "left",
+      x: 5,
+      y,
+      screenX: 5,
+      screenY: y,
+      width: 120,
+      height: rows.length,
+      shift: false,
+      alt: false,
+      ctrl: false,
+    });
+
+    expect(click, "a call the run named has no result to open and no timing of its own").toBeUndefined();
+    await opened;
+  });
+
+  it("shows a node's whole reply, the way a session's reply is shown, whatever the fold flag says", async () => {
     const long: WorkflowDisplayItem[] = [
       { type: "node-status", node: "report", status: "completed" },
       { type: "text", node: "report", text: "one\ntwo\nthree\nfour\nfive" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
-    const head = [" ✓ report completed", " one", " two", " three"];
+    const every = [" ✓ report completed", " one", " two", " three", " four", " five"];
 
-    expect(contentRows()).toEqual([...head, " ... (2 more lines, ctrl+o to expand)"]);
+    expect(contentRows()).toEqual(every);
 
     press("\u000f");
 
-    expect(contentRows()).toEqual([...head, " four", " five"]);
+    expect(contentRows(), "the tool-output fold hides calls, never what the model said").toEqual(every);
     await opened;
   });
 
@@ -428,7 +522,7 @@ describe("a Workflow run's details", () => {
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
 
-    expect(contentRows()).toEqual([" ✓ report completed", " 1. first finding", " tool read_file", " no stray markup"]);
+    expect(contentRows()).toEqual([" ✓ report completed", " 1. first finding", " read_file", " no stray markup"]);
     await opened;
   });
 
@@ -448,7 +542,7 @@ describe("a Workflow run's details", () => {
       " ```sh",
       "   npm test",
       " ```",
-      " tool read_file",
+      " read_file",
       " ```sh",
       "   npm test --fix",
       " ```",
@@ -486,7 +580,7 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("paints every wrapped row in the colour that row is painted with", async () => {
+  it("paints every wrapped row of a node's own row in that row's colour", async () => {
     const long: WorkflowDisplayItem[] = [
       { type: "node-status", node: "report", status: "completed" },
       { type: "text", node: "report", text: LONG_LINE },
@@ -497,10 +591,8 @@ describe("a Workflow run's details", () => {
 
     shown!.render(60);
 
-    expect(paint.roles.filter((role) => role.startsWith("fg toolOutput"))).toEqual([
-      // A Markdown body is coloured as the run of text it is, and every wrapped row is coloured with it.
-      `fg toolOutput ${LONG_LINE}`,
-    ]);
+    // A reply is coloured by the viewer's own Markdown of the conversation, which the session's view
+    // pins; what this surface colours is a node's row and every row its wrap makes.
     expect(paint.roles.filter((role) => role.startsWith("fg toolTitle"))).toEqual([
       "fg toolTitle  ✓ report completed",
       `fg toolTitle  ✓ ${LONG_NODE}`,
@@ -509,22 +601,26 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("keeps the colour on the continuation lines of a coloured row that wrapped", async () => {
-    const long: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "report", status: "completed" },
-      { type: "text", node: "report", text: LONG_LINE },
-      { type: "text", node: null, text: LONG_LINE },
-    ];
+  it("keeps the colour on the continuation line of the flat row it colours itself", async () => {
+    const long: WorkflowDisplayItem[] = [{ type: "text", node: null, text: LONG_LINE }];
     const opened = openRecordDetails(uiWith(colouring.theme), liveRun(long).record);
 
     const continuations = shown!.render(60).filter((line) => line.includes(WRAP_TAIL));
 
-    expect(continuations, "one continuation for the node's reply and one for the row nothing groups").toHaveLength(2);
-    for (const continuation of continuations) {
-      expect(continuation, "the wrapped continuation line carries the row's colour").toContain(
-        `\u001b[32m${WRAP_TAIL}`,
-      );
-    }
+    expect(continuations, "the one wrap of the row nothing groups").toHaveLength(1);
+    // oxlint-disable-next-line no-control-regex
+    expect(continuations[0], "the wrapped continuation line carries the row's colour").toMatch(/\u001b\[32m\s*kappa/);
+    await opened;
+  });
+
+  it("keeps the colour on the continuation line of the row a wrapped node title makes", async () => {
+    const long: WorkflowDisplayItem[] = [{ type: "node-status", node: LONG_NODE, status: "completed" }];
+    const opened = openRecordDetails(uiWith(colouring.theme), liveRun(long).record);
+
+    const wrapped = shown!.render(60).filter((line) => line.includes("completed"));
+
+    expect(wrapped, "the node's row broke at the word where the width ran out").toHaveLength(1);
+    expect(wrapped[0], "and the row its own colour paints carried the break over").toContain("\u001b[32mcompleted");
     await opened;
   });
 
@@ -555,10 +651,10 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("names the key that unfolds a node's text, and ignores the thinking key it cannot answer", async () => {
+  it("names the key that unfolds a run's tool rows, and ignores the thinking key it cannot answer", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
     shown!.render(120);
-    expect(frame()).toContain("C-o text");
+    expect(frame()).toContain("C-o tools");
     expect(frame()).not.toContain("thinking");
     requestRender.mockClear();
 

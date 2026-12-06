@@ -2,15 +2,15 @@
  * record-details.ts — The one "open this record's details" entry point every surface calls.
  *
  * Both surfaces reach the same viewer, shown the same way: a wide overlay over whatever opened it. A
- * session's own transcript, or a Workflow run's display snapshot as rows. A run is read-only — nothing
- * here steers it or aborts it — and it never gets a session, so no session-keyed capability switches on
- * for it.
+ * session's own transcript, or a Workflow run's replies and calls as the conversation they are, with a
+ * marker row for each node and each transition its graph made. A run is read-only — nothing here steers
+ * it or aborts it — and it never gets a session, so no session-keyed capability switches on for it.
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { getManager, getStore } from "../shell.ts";
 import { isActiveRecord, SHORT_ID_LENGTH, type AgentRecord } from "../types.ts";
-import { detailRows, type WorkflowNodeStatus } from "../workflows/stream-view.ts";
+import { detailRows, type WorkflowDetailRow, type WorkflowNodeStatus } from "../workflows/stream-view.ts";
 import {
   ConversationViewer,
   type ConversationViewerOptions,
@@ -98,13 +98,9 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
   failed: "failed",
 };
 
-/** What the record has to show: one row per node, one for every entry nothing groups, and its reason. */
+/** What the record has to show: the run's rows as the conversation they are, and its failure reason last. */
 function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row): TranscriptEntry =>
-    row.kind === "entry"
-      ? { role: "row", text: theme.fg("toolOutput", row.line) }
-      : { role: "node", title: row.title, state: NODE_STATE[row.state], body: row.body },
-  );
+  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {
@@ -114,4 +110,23 @@ function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
   if (rows.length > 0 || isActiveRecord(record)) return rows;
   // A settled run is waiting for nothing, so its empty view says so in the record's own words.
   return [{ role: "row", text: theme.fg("dim", "(this run delivered no entries)") }];
+}
+
+/**
+ * One row as the viewer shows its kind: the node as the marker of the state it reported, its reply and
+ * its call as the turn that delivered them, and everything else as the plain line it is. A run reports
+ * no model, no call id, no arguments and no result, so a turn carries the text or the tool name and
+ * nothing invented beside it, and the viewer renders it by the reader's own conversation settings.
+ */
+function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
+  switch (row.kind) {
+    case "node":
+      return { role: "node", title: row.title, state: NODE_STATE[row.state] };
+    case "text":
+      return { role: "turn", content: [{ type: "text", text: row.text }] };
+    case "tool":
+      return { role: "turn", content: [{ type: "toolCall", name: row.tool }] };
+    default:
+      return { role: "row", text: theme.fg("toolOutput", row.line) };
+  }
 }

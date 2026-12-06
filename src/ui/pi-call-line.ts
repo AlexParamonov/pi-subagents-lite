@@ -38,6 +38,9 @@ const CURATED_LINES: Map<string, (args: CallArgs, theme: Theme, expanded: boolea
  */
 export function formatCallLine(name: string, args: CallArgs, theme: Theme, expanded: boolean, timing?: string): string {
   const timer = timing ? muted(timing, theme) : "";
+  // A caller that names a call and declares no arguments has nothing to present beside its name: pi's
+  // per-tool lines would each show the placeholder they use for an argument the model left out.
+  if (args === undefined) return toolWord(plainText(name), theme) + (timer ? `  ${timer}` : "");
   const prompt = SHELL_PROMPTS.get(name);
   if (prompt !== undefined) return shellLine(args, prompt, theme, timer);
 

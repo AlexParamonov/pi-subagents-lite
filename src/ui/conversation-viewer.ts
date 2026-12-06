@@ -117,31 +117,32 @@ export interface TranscriptRow {
 }
 
 /** What the viewer shows: a conversation message, or one entry a source contributes itself. */
-export type TranscriptEntry = AgentSession["messages"][number] | TranscriptRow | TranscriptNode;
+export type TranscriptEntry = AgentSession["messages"][number] | TranscriptRow | TranscriptNode | TranscriptTurn;
 
 /** What a node's own row reports about the node: in flight, done, or failed. */
 export type TranscriptNodeState = "running" | "done" | "failed";
 
 /**
- * One line a node produced: `text` is a model reply, which the viewer renders as Markdown, and
- * `output` is something the node did rather than said, which it shows as it stands.
+ * One turn of a source that has no session behind it, shown exactly as a session's assistant message
+ * is: its text as Markdown, its calls grouped or listed by the reader's own tool-display settings. It
+ * carries the content and nothing else — the model, usage, timings and call ids a source never
+ * reported are absent rather than invented, so a call it names has no `id` and no `arguments`.
  */
-export interface TranscriptNodeLine {
-  kind: "text" | "output";
-  text: string;
+export interface TranscriptTurn {
+  role: "turn";
+  content: ({ type: "text"; text: string } | { type: "toolCall"; name: string })[];
 }
 
 /**
- * One node of a source with no session behind it, shown as a tool call's row is shown: its own line
- * on the state's background, then its body under it, folded by the same collapse a result is.
+ * One node of a source with no session behind it: the marker of the node and of the state it reported,
+ * on the background a call in that state gets. It holds no content — what a node produced arrives as
+ * the turns of the conversation it belongs to.
  */
 export interface TranscriptNode {
   role: "node";
   /** The row's own text, naming the node and the state it reported. */
   title: string;
   state: TranscriptNodeState;
-  /** The node's lines, in order, already safe to show. */
-  body: TranscriptNodeLine[];
 }
 
 /**
@@ -254,9 +255,9 @@ interface CachedMessage {
   calls: (string[] | undefined)[];
 }
 
-/** The message's tool calls, in the order the viewer paints them. */
+/** The turn's tool calls, in the order the viewer paints them: a session's message and a bare turn alike. */
 function callsOfMessage(msg: any): ToolCall[] {
-  if (msg?.role !== "assistant" || !Array.isArray(msg.content)) return [];
+  if ((msg?.role !== "assistant" && msg?.role !== "turn") || !Array.isArray(msg.content)) return [];
   const calls: ToolCall[] = [];
   for (const c of msg.content) {
     if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments });
@@ -616,44 +617,11 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * One node as a tool call's row is painted: its own line on the state's background, then its body
-   * on that background and folded the same way. A node has no tool call, so its row has no click
-   * target, no duration and no expansion of its own: the reader's tool-output flag folds them all.
+   * One node as a call's row is painted: its own line on the background its state gets. A node is no
+   * tool call, so its row has no click target, no duration and no expansion of its own.
    */
   private renderNodeRow(node: TranscriptNode, width: number): string[] {
-    const bg = NODE_STATE_BG[node.state];
-    // compactToolCalls deliberately does not fold a node's body: a run's view holds no call to summarise,
-    // so the only fold it offers is the tool-output one its own hint names.
-    return [...this.callRows(` ${node.title} `, bg, width), ...this.nodeBodyRows(node.body, bg, width)];
-  }
-
-  /**
-   * A node's body as painted rows, in the order the run produced them. Each model reply is a Markdown
-   * document of its own, so a reply's block can neither swallow the line after it nor merge with the
-   * reply beside it; tool activity is plain. The body as a whole folds as a tool result's body does.
-   */
-  private nodeBodyRows(body: readonly TranscriptNodeLine[], bg: ToolBg, width: number): string[] {
-    const rows = body.flatMap((line) =>
-      line.kind === "text" ? this.markdownRows(line.text, bg, width) : this.plainBodyRows(line.text, bg, width),
-    );
-    const shown = dropTrailingBlankRows(rows);
-    if (this.toolsExpanded || shown.length <= COLLAPSED_RESULT_LINES) return shown;
-    const hidden = shown.length - COLLAPSED_RESULT_LINES;
-    const hint = this.plainBodyRows(this.expandHintLine(`${hidden} more lines`), bg, width);
-    return [...shown.slice(0, COLLAPSED_RESULT_LINES), ...hint];
-  }
-
-  /** One model reply as Markdown rows on the block's background, coloured as tool output. */
-  private markdownRows(text: string, bg: ToolBg, width: number): string[] {
-    const markdown = new Markdown(text, 1, 0, makeMarkdownTheme(this.theme), {
-      color: (run: string) => this.theme.fg("toolOutput", run),
-    });
-    return [...markdown.render(width)].map((line) => this.theme.bg(bg, line));
-  }
-
-  /** Body text as plain wrapped rows on the block's background: tool activity, and the fold's hint. */
-  private plainBodyRows(text: string, bg: ToolBg, width: number): string[] {
-    return this.bodyRows(wrapTextWithAnsi(text, width - 2), bg, width);
+    return this.callRows(` ${node.title} `, NODE_STATE_BG[node.state], width);
   }
 
   /** Render one message's lines, recording the tool blocks it paints; shared by the rebuild paths. */
@@ -671,6 +639,8 @@ export class ConversationViewer implements Component {
       case "node":
         return this.renderNodeRow(msg, width);
       case "assistant":
+      case "turn":
+        // A source's own turn is an assistant message's content, with no model metadata attached to it.
         return this.renderAssistantMessage(msg, width, toolResults, blocks);
       case "toolResult":
         // A standalone result message paints nothing: its text reaches the frame inside its call's
@@ -906,10 +876,11 @@ export class ConversationViewer implements Component {
       const sessionBacked = this.sessionBacked();
       const thinkingKey = sessionBacked ? this.keys.thinkingHint() : undefined;
       if (thinkingKey !== undefined) actions.push(th.fg("dim", `${keyLabel(thinkingKey)} thinking`));
-      // The expand key's verb names what it unfolds here: a session's call results, a run's node text.
+      // The fold is the reader's tool-output flag, whichever kind of record this is: a run's turns have
+      // no result bodies, but its calls group and ungroup the same way.
       const expandKey = this.keys.expandHint();
       if (expandKey !== undefined) {
-        actions.push(th.fg("dim", `${keyLabel(expandKey)} ${sessionBacked ? "tools" : "text"}`));
+        actions.push(th.fg("dim", `${keyLabel(expandKey)} tools`));
       }
       const footerRight = th.fg("dim", "↑↓ scroll · g/G top/bottom · PgUp/PgDn · Esc/q close");
 
