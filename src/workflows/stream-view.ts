@@ -17,11 +17,26 @@ import type { SseFrame } from "./sse.ts";
 /** Status a node lifecycle frame reports. */
 export type WorkflowNodeStatus = "dispatched" | "retry" | "completed" | "failed";
 
+/** What a gated edge's record says: the condition the graph authored, and the verdict on the edge it took. */
+export interface WorkflowEdgeCondition {
+  name: string;
+  result: boolean;
+}
+
+/** One graph transition: the edge the engine took, and the condition that decided it when the graph authored one. */
+export interface WorkflowEdgeStep {
+  from: string;
+  to: string;
+  condition: WorkflowEdgeCondition | null;
+}
+
 /** What one connection has to show, in the order the caller should render it. */
 export type WorkflowDisplayItem =
   | { type: "node-status"; node: string | null; status: WorkflowNodeStatus }
   | { type: "activity"; node: string | null; activity: string }
-  | { type: "text"; node: string | null; text: string };
+  | { type: "text"; node: string | null; text: string }
+  /** One edge the engine traversed: the graph's own step, so it belongs to no node. */
+  | ({ type: "edge"; node: null } & WorkflowEdgeStep);
 
 /** What a frame means to the loop: reset the lifecycle silence clock, go read GET, or both. */
 export interface FrameEffect {
@@ -40,6 +55,9 @@ const LIFECYCLE = new Map<string, WorkflowNodeStatus>([
 /** Frames that mean "this connection has nothing more to say; read GET". */
 const RECONCILE = new Set(["workflow_engine_finished", "workflow_failed", "reconnect"]);
 
+/** The frame the engine records for the one edge it traversed, named by neither end's lifecycle. */
+const EDGE = "edge_evaluated";
+
 /** The one named frame whose payload this view reads as text and tool activity. */
 const PROGRESS = "node_progress";
 
@@ -47,7 +65,7 @@ const PROGRESS = "node_progress";
  * Every event name whose meaning this view knows. A Map/Set lookup matches no `Object.prototype`
  * member, so a name like `constructor` is an unknown event here and never a known one.
  */
-const KNOWN_EVENTS = new Set([...LIFECYCLE.keys(), ...RECONCILE, PROGRESS]);
+const KNOWN_EVENTS = new Set([...LIFECYCLE.keys(), ...RECONCILE, EDGE, PROGRESS]);
 
 type Channel = "raw" | "relay" | "delta";
 
@@ -147,8 +165,11 @@ class NodeLines {
   }
 }
 
+/** One entry of a connection's display order: one node's lines, or one transition the graph recorded. */
+type Slot = { node: string | null } | { event: WorkflowDisplayItem };
+
 export class StreamView {
-  private readonly order: (string | null)[] = [];
+  private readonly order: Slot[] = [];
   private readonly lines = new Map<string | null, NodeLines>();
   /** The unnamed text channel names no node: it belongs to the node this connection last saw. */
   private source: string | null = null;
@@ -165,6 +186,14 @@ export class StreamView {
     // Only a named frame carries a payload to read fields from: a raw frame's `data:` is text to
     // show, and a chunk that happens to look like JSON must not name a node.
     const payload = event === null ? null : parseRecord(data);
+    // A graph transition names neither end's node as its own source, so it reaches the display order
+    // before a node is resolved: it moves no unnamed text channel and produces no node's line.
+    if (event === EDGE) {
+      const edge = edgeOf(payload);
+      if (edge === undefined) return effect;
+      this.order.push({ event: { type: "edge", node: null, ...edge } });
+      return { ...effect, changed: true };
+    }
     const named = field(payload, "node_id");
     if (named !== undefined) this.source = named;
     const node = named ?? this.source;
@@ -188,7 +217,12 @@ export class StreamView {
 
   snapshot(): WorkflowDisplayItem[] {
     const items: WorkflowDisplayItem[] = [];
-    for (const node of this.order) {
+    for (const slot of this.order) {
+      if ("event" in slot) {
+        items.push(slot.event);
+        continue;
+      }
+      const node = slot.node;
       const lines = this.lines.get(node)!;
       if (lines.status) items.push({ type: "node-status", node, status: lines.status });
       for (const produced of lines.items()) {
@@ -207,7 +241,7 @@ export class StreamView {
     if (known) return known;
     const lines = new NodeLines();
     this.lines.set(node, lines);
-    this.order.push(node);
+    this.order.push({ node });
     return lines;
   }
 }
@@ -227,6 +261,24 @@ const FULL_TURN_STEPS = new Set(["assistant_turn", "llm_response"]);
  */
 function completedText(payload: Record<string, unknown> | null): string {
   return field(record(record(payload?.result)?.value), "text") ?? "";
+}
+
+/**
+ * The transition an `edge_evaluated` frame records. The engine writes only the edge it took, never the
+ * ones it passed over, so a frame names a traversal or declares nothing. A condition belongs to the
+ * edge as the graph authored it, and a verdict that names no condition says nothing a reader can trace.
+ */
+function edgeOf(payload: Record<string, unknown> | null): WorkflowEdgeStep | undefined {
+  const from = field(payload, "from_node");
+  const to = field(payload, "to_node");
+  if (from === undefined || to === undefined) return undefined;
+  const gate = field(record(record(payload?.edge)?.condition), "gate");
+  const result = payload?.condition_result;
+  return {
+    from,
+    to,
+    condition: gate !== undefined && typeof result === "boolean" ? { name: gate, result } : null,
+  };
 }
 
 function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null): boolean {
@@ -264,7 +316,18 @@ function lineFor(item: WorkflowDisplayItem): string {
     const status = NODE_STATUS[item.status];
     return `${status.mark} ${node}${status.word}`;
   }
+  if (item.type === "edge") return `  ${edgeLine(item)}`;
   return item.type === "activity" ? `  ${node}tool ${item.activity}` : `  ${item.text}`;
+}
+
+/**
+ * The edge as its reader sees it: the traversal, then the condition that decided it and the verdict the
+ * engine reached, when the graph authored one. No edge that was passed over is ever recorded, so this
+ * line never names a condition the run did not take.
+ */
+function edgeLine(step: WorkflowEdgeStep): string {
+  const condition = step.condition === null ? "" : ` (${step.condition.name} = ${step.condition.result})`;
+  return `${step.from} \u2192 ${step.to}${condition}`;
 }
 
 /** The lines of one connection's display state as the run stores and publishes them (its record's
@@ -311,6 +374,7 @@ function partsFor(item: WorkflowDisplayItem, state?: WorkflowNodeStatus): RowPar
  * node's own row names the node above the lines it holds and insets every one of them.
  */
 function producedFor(item: Exclude<WorkflowDisplayItem, { type: "node-status" }>): string {
+  if (item.type === "edge") return edgeLine(item);
   return item.type === "activity" ? `tool ${item.activity}` : item.text;
 }
 

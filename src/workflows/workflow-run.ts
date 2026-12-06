@@ -305,6 +305,14 @@ export async function runWorkflow(
       const node = item.node === null ? null : published.shown(item.node);
       if (item.type === "node-status") return { ...item, node };
       if (item.type === "activity") return { ...item, node, activity: published.shown(item.activity) };
+      if (item.type === "edge") {
+        const { from, to } = item;
+        const condition =
+          item.condition === null
+            ? null
+            : { name: published.shown(item.condition.name), result: item.condition.result };
+        return { ...item, from: published.shown(from), to: published.shown(to), condition };
+      }
       return { ...item, node, text: published.shown(item.text) };
     });
   }

@@ -206,13 +206,34 @@ export const REPLAY_DECLARED_STREAM = REPLAY_DECLARED;
 export const REPLAY_FAILED_STREAM = REPLAY_FAILED;
 
 /**
- * A captured journal frame for one lifecycle event, with only the node it names changed. Journal
+ * A captured journal frame for one lifecycle event, with the node it names changed. Journal
  * frames carry the producer's own payload fields (`result`, `error` and `reason`, `attempts`,
  * `duration_ms`) and the run id they were captured under — which the client never reads.
  */
 export function lifecycle(event: string, node = "analysis"): string {
   const source = event === "node_failed" ? REPLAY_FAILED : REPLAY_COMPLETED;
   return renameNode(frameOf(source, event), node);
+}
+
+/** The captured `edge_evaluated` frame: the one graph transition of the captured run. */
+export const EDGE_FRAME = frameOf(REPLAY_COMPLETED, "edge_evaluated");
+
+/** The edge object of that frame, which is where a graph authors a condition. */
+const EDGE_OBJECT = '"edge":{"to":"report","from":"analysis"}';
+
+/**
+ * The captured `edge_evaluated` frame with the condition a graph authors on a gated edge: the
+ * `edge.condition` object and its `gate` name, beside the captured `condition_result` the engine
+ * recorded for the edge it took. No captured run authored one (every captured graph is `edges: []`
+ * around two hand-seeded nodes), so only this key is contract-confirmed rather than captured.
+ */
+export function edgeFrame(gate?: string): string {
+  if (!EDGE_FRAME.includes(EDGE_OBJECT)) throw new Error("the captured edge frame lost its condition slot");
+  if (gate === undefined) return EDGE_FRAME;
+  return EDGE_FRAME.replace(
+    EDGE_OBJECT,
+    `"edge":{"to":"report","from":"analysis","condition":{"gate":"${gate}","type":"gate"}}`,
+  );
 }
 
 /**

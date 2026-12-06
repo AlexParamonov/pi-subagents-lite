@@ -9,7 +9,7 @@ import { detailRows, displayRows, progressLines, StreamView } from "../../src/wo
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import { SseParser, type SseFrame } from "../../src/workflows/sse.js";
 import type { Theme } from "../../src/ui/types.js";
-import { DISPATCH, progressFrame, recorded, RECORDED } from "./fixtures.js";
+import { DISPATCH, edgeFrame, frameOf, progressFrame, recorded, RECORDED, textFrame } from "./fixtures.js";
 
 /** A theme that names the role it was asked for, so a row shows the colour it was painted with. */
 const markingTheme: Theme = {
@@ -187,6 +187,65 @@ describe("detailRows", () => {
   });
 });
 
+describe("a graph transition the engine recorded", () => {
+  it("shows the traversal the captured journal recorded, where it happened", () => {
+    const view = new StreamView();
+
+    const completed = frames(frameOf(recorded("replay-completed.sse"), "node_complete"));
+    for (const each of completed) view.apply(each);
+    const effects = frames(edgeFrame()).map((each) => view.apply(each));
+
+    expect(effects, "a transition is a change to show, and no node's lifecycle").toEqual([
+      { lifecycle: false, reconcile: false, changed: true },
+    ]);
+    expect(view.snapshot()).toEqual([
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "text", node: "analysis", text: RECORDED.nodeResult },
+      { type: "edge", node: null, from: "analysis", to: "report", condition: null },
+    ]);
+  });
+
+  it("names the condition a gated edge authored, with the verdict the engine recorded", () => {
+    const view = new StreamView();
+
+    for (const each of frames(edgeFrame("has_findings"))) view.apply(each);
+
+    expect(view.snapshot()).toEqual([
+      {
+        type: "edge",
+        node: null,
+        from: "analysis",
+        to: "report",
+        condition: { name: "has_findings", result: true },
+      },
+    ]);
+  });
+
+  it("names no traversal, and shows nothing, for an edge frame that names no pair of nodes", () => {
+    const view = new StreamView();
+
+    const effect = view.apply(frame("edge_evaluated", JSON.stringify({ condition_result: true })));
+
+    expect(effect).toEqual({ lifecycle: false, reconcile: false, changed: false });
+    expect(view.snapshot()).toEqual([]);
+  });
+
+  it("names no node of the run, so a later unnamed chunk stays on the node that had it", () => {
+    const view = new StreamView();
+    view.apply(named("node_dispatched", "analysis"));
+
+    for (const each of frames(edgeFrame() + textFrame(RECORDED.chunkText))) view.apply(each);
+
+    // The transition is the graph's own step, so it sits where it arrived, and the node's later text
+    // stays under that node's row.
+    expect(view.snapshot()).toEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: RECORDED.chunkText },
+      { type: "edge", node: null, from: "analysis", to: "report", condition: null },
+    ]);
+  });
+});
+
 describe("a node's traffic, in the order it arrived", () => {
   /** Captured progress frames as the parser hands them over, in the order a run delivered them. */
   const run = (view: StreamView, ...texts: string[]): void => {
@@ -286,6 +345,7 @@ describe("a node's completion", () => {
     expect(progressLines(view.snapshot())).toEqual([
       "\u2713 analysis completed",
       "  Inspected 12 files",
+      "  analysis \u2192 report",
       "\u2713 report completed",
       "  Report written",
     ]);
