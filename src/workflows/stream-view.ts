@@ -71,18 +71,19 @@ class TurnText {
   }
 }
 
-/** One node's lines: its status, the tools it used, and one text line per turn of this attempt. */
+/** One thing a node produced in this attempt, in the order it arrived: one model reply, or one tool call. */
+type Produced = { type: "text"; text: string } | { type: "activity"; activity: string };
+
+/** One node's lines: its status and what this attempt produced, one entry per frame that produced it. */
 class NodeLines {
   status: WorkflowNodeStatus | undefined;
-  readonly activity: string[] = [];
-  private readonly closed: string[] = [];
+  private readonly produced: Produced[] = [];
   private turn = new TurnText();
 
-  /** Every turn with text to show, oldest first: the closed ones, then the one still arriving. */
-  get texts(): string[] {
-    const shown = [...this.closed];
-    if (this.turn.text !== "") shown.push(this.turn.text);
-    return shown;
+  /** What this attempt has to show: what it sealed, in arrival order, then the turn still arriving. */
+  items(): Produced[] {
+    const open = this.turn.text;
+    return open === "" ? [...this.produced] : [...this.produced, { type: "text", text: open }];
   }
 
   append(channel: Channel, text: string): boolean {
@@ -100,9 +101,15 @@ class NodeLines {
     });
   }
 
+  /** One `tool_call` frame is one entry: a node that calls a tool twice called it twice. */
+  showCall(tool: string): void {
+    this.sealTurn();
+    this.produced.push({ type: "activity", activity: tool });
+  }
+
   /** A node dispatched again is a new attempt: what the last one streamed is not this one's prefix. */
   beginAttempt(): void {
-    this.closed.length = 0;
+    this.produced.length = 0;
     this.turn = new TurnText();
   }
 
@@ -111,25 +118,32 @@ class NodeLines {
    * this content once already, so the value is shown only when the node has shown none.
    */
   showResult(text: string): void {
-    if (text === "" || this.closed.length > 0 || this.turn.text !== "") return;
+    if (text === "" || this.produced.some((item) => item.type === "text") || this.turn.text !== "") return;
     this.fullTurn(text);
   }
 
-  showActivity(activity: string): boolean {
-    if (this.activity.includes(activity)) return false;
-    this.activity.push(activity);
-    return true;
-  }
-
   private contribute(update: (turn: TurnText) => void): boolean {
-    // Moving a full turn into the closed prefix doesn't change what's shown; only the open turn can change it.
-    if (this.turn.full !== null) {
-      if (this.turn.full !== "") this.closed.push(this.turn.full);
-      this.turn = new TurnText();
-    }
+    // Moving a full turn into the sealed traffic doesn't change what's shown; only the open turn can change it.
+    this.releaseTurn();
     const before = this.turn.text;
     update(this.turn);
     return before !== this.turn.text;
+  }
+
+  /** A tool call is a boundary in a node's own traffic: text that arrived before it is not this turn's prefix. */
+  private sealTurn(): void {
+    this.releaseTurn();
+    const text = this.turn.text;
+    if (text === "") return;
+    this.turn = new TurnText();
+    this.produced.push({ type: "text", text });
+  }
+
+  /** Move a turn a boundary frame closed out of the open slot, so the next frame starts a new one. */
+  private releaseTurn(): void {
+    if (this.turn.full === null) return;
+    if (this.turn.full !== "") this.produced.push({ type: "text", text: this.turn.full });
+    this.turn = new TurnText();
   }
 }
 
@@ -177,8 +191,13 @@ export class StreamView {
     for (const node of this.order) {
       const lines = this.lines.get(node)!;
       if (lines.status) items.push({ type: "node-status", node, status: lines.status });
-      for (const activity of lines.activity) items.push({ type: "activity", node, activity });
-      for (const text of lines.texts) items.push({ type: "text", node, text });
+      for (const produced of lines.items()) {
+        items.push(
+          produced.type === "text"
+            ? { type: "text", node, text: produced.text }
+            : { type: "activity", node, activity: produced.activity },
+        );
+      }
     }
     return items;
   }
@@ -213,8 +232,13 @@ function completedText(payload: Record<string, unknown> | null): string {
 function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null): boolean {
   const step = field(payload, "step");
   const detail = record(payload?.detail);
-  const tool = field(detail, "tool");
-  if (tool !== undefined) return lines.showActivity(tool);
+  // Only a `tool_call` frame is a call: its `tool_result` names the same tool, and counts once.
+  if (step === "tool_call") {
+    const tool = field(detail, "tool");
+    if (tool === undefined) return false;
+    lines.showCall(tool);
+    return true;
+  }
   const text = field(detail, "text");
   if (step === "llm_delta") {
     const fragment = field(detail, "fragment");

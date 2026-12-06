@@ -899,9 +899,9 @@ describe("workflow stream event admission", () => {
     const rows = later.split("\n");
     // The run's own row closes the view: the row reads the record, so it names the run and its state.
     expect(rows.slice(0, -1)).toEqual([
-      "▶ analysis dispatched",
-      "analysis tool read_file",
+      "\u25b6 analysis dispatched",
       "analysis  Inspecting the diff.",
+      "analysis tool read_file",
     ]);
     expect(rows.at(-1)).toMatch(/^[0-9a-f]{8} \(audit workflow\) running$/);
     expect(views.every((view) => !view.includes("foreign-node"))).toBe(true);

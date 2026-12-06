@@ -965,8 +965,8 @@ describe("monitor display", () => {
 
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: "Visible progress" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ]);
   });
 
@@ -1074,8 +1074,8 @@ describe("monitor display", () => {
 
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: RECORDED.internalText },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: secondTurn },
     ]);
   });
@@ -1154,8 +1154,8 @@ describe("monitor display", () => {
 
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: turn },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: turn },
     ]);
   });
@@ -1289,8 +1289,8 @@ describe("monitor display", () => {
     await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
 
     expect(snapshots.at(-1)).toEqual([
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: RECORDED.internalText },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: RECORDED.fullTurnText },
     ]);
   });
@@ -1312,12 +1312,12 @@ describe("monitor display", () => {
     expect(outcome).toEqual({ status: "completed", result: DEFAULT_RESULT });
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: "read" },
       {
         type: "text",
         node: "analysis",
         text: "Inspecting the repository\n\nReporting three findings after a blank line",
       },
+      { type: "activity", node: "analysis", activity: "read" },
     ]);
   });
 

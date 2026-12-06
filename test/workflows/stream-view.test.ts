@@ -9,7 +9,7 @@ import { detailRows, displayRows, progressLines, StreamView } from "../../src/wo
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import { SseParser, type SseFrame } from "../../src/workflows/sse.js";
 import type { Theme } from "../../src/ui/types.js";
-import { recorded } from "./fixtures.js";
+import { DISPATCH, progressFrame, recorded, RECORDED } from "./fixtures.js";
 
 /** A theme that names the role it was asked for, so a row shows the colour it was painted with. */
 const markingTheme: Theme = {
@@ -187,6 +187,67 @@ describe("detailRows", () => {
   });
 });
 
+describe("a node's traffic, in the order it arrived", () => {
+  /** Captured progress frames as the parser hands them over, in the order a run delivered them. */
+  const run = (view: StreamView, ...texts: string[]): void => {
+    for (const each of frames(texts.join(""))) view.apply(each);
+  };
+  const call = (tool: string): string => progressFrame("tool-call", tool);
+  const result = (): string => progressFrame("tool-result");
+  const chunked = (text: string): string => progressFrame("text-delta", text);
+
+  it("shows one entry for every call the node made, a repeated tool included", () => {
+    const view = new StreamView();
+
+    run(view, DISPATCH, call(RECORDED.toolName), call("bash"), call(RECORDED.toolName));
+
+    expect(view.snapshot()).toEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    ]);
+  });
+
+  it("adds no entry for a call's result, which names the same tool", () => {
+    const view = new StreamView();
+    run(view, DISPATCH, call(RECORDED.toolName));
+
+    const effects = frames(result()).map((each) => view.apply(each));
+
+    expect(effects, "a result is not a second call").toEqual([{ lifecycle: false, reconcile: false, changed: false }]);
+    expect(view.snapshot()).toEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    ]);
+  });
+
+  it("sits a call between the text turns around it, and stitches no text across it", () => {
+    const view = new StreamView();
+
+    run(view, DISPATCH, chunked("Reading the diff "), call(RECORDED.toolName), chunked("Writing the report."));
+
+    expect(view.snapshot()).toEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "Reading the diff " },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "text", node: "analysis", text: "Writing the report." },
+    ]);
+  });
+
+  it("keeps the calls of a captured progress stream between the turns they sit in", () => {
+    const view = new StreamView();
+
+    run(view, recorded("node-progress-frames.sse"));
+
+    expect(progressLines(view.snapshot())).toEqual([
+      `  ${RECORDED.internalText}`,
+      `  analysis tool ${RECORDED.toolName}`,
+      `  ${RECORDED.fullTurnText}`,
+    ]);
+  });
+});
+
 it("leaves an open turn unchanged by empty or shadowed frames and keeps repeated text from a later turn", () => {
   const view = new StreamView();
   const fullTurn = (text: string) => named("node_progress", "analysis", { step: "assistant_turn", detail: { text } });
@@ -292,11 +353,12 @@ describe("a frame whose name this view does not know", () => {
   });
 
   it("shows the lines of a known-frame stream when unknown frames arrive among them", () => {
+    // The turn's boundary frame precedes the call it made, the order the producer emits them in.
     const known = [
       named("node_dispatched", "analysis"),
       chunk("Inspecting the "),
-      named("node_progress", "analysis", { step: "tool_call", detail: { tool: "read_file" } }),
       named("node_progress", "analysis", { step: "llm_response", detail: { text: "Inspecting the diff." } }),
+      named("node_progress", "analysis", { step: "tool_call", detail: { tool: "read_file" } }),
       named("node_complete", "analysis"),
       named("workflow_engine_finished", "analysis"),
     ];
@@ -320,8 +382,8 @@ describe("a frame whose name this view does not know", () => {
       return progressLines(view.snapshot());
     };
 
-    expect(shown(known)).toEqual(["\u2713 analysis completed", "  analysis tool read_file", "  Inspecting the diff."]);
-    expect(shown(mixed)).toEqual(["\u2713 analysis completed", "  analysis tool read_file", "  Inspecting the diff."]);
+    expect(shown(known)).toEqual(["\u2713 analysis completed", "  Inspecting the diff.", "  analysis tool read_file"]);
+    expect(shown(mixed)).toEqual(["\u2713 analysis completed", "  Inspecting the diff.", "  analysis tool read_file"]);
   });
 });
 
