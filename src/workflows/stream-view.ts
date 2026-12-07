@@ -58,7 +58,13 @@ interface ToolActivity {
 
 /** What one connection has to show, in the order the caller should render it. */
 export type WorkflowDisplayItem =
-  | ({ type: "node-status"; node: string | null; status: WorkflowNodeStatus } & WorkflowItemPlacement)
+  | ({
+      type: "node-status";
+      node: string | null;
+      status: WorkflowNodeStatus;
+      /** The server's 1-based attempt for this visit, when the frame declared one. */
+      attempt?: number;
+    } & WorkflowItemPlacement)
   | (ToolActivity & { node: string | null } & WorkflowItemPlacement)
   | ({ type: "text"; node: string | null; text: string } & WorkflowItemPlacement)
   /** One edge the engine traversed: the graph's own step, so it belongs to no node. */
@@ -121,6 +127,7 @@ type Produced = { type: "text"; text: string } | ToolActivity;
 /** One visit to one node: its status and what it produced, one entry per frame that produced it. */
 class NodeLines {
   status: WorkflowNodeStatus | undefined;
+  attempt: number | undefined;
   private readonly produced: Produced[] = [];
   private turn = new TurnText();
 
@@ -254,6 +261,7 @@ export class StreamView {
         slot = this.beginVisit(slot.node, scope);
       }
       slot.lines.status = lifecycle;
+      slot.lines.attempt = attemptOf(payload);
       // The status change is the change; the completion value is taken for the entry it adds, if any.
       if (lifecycle === "completed") slot.lines.showResult(completedText(payload));
       effect.changed = true;
@@ -283,7 +291,14 @@ export class StreamView {
         ...(slot.section === null ? {} : { section: slot.section }),
         ...(opened.has(slot.visit) ? { sectionId: slot.visit } : {}),
       };
-      if (lines.status) items.push({ type: "node-status", node, status: lines.status, ...place });
+      if (lines.status)
+        items.push({
+          type: "node-status",
+          node,
+          status: lines.status,
+          ...(lines.attempt === undefined ? {} : { attempt: lines.attempt }),
+          ...place,
+        });
       for (const produced of lines.items()) items.push({ ...produced, node, ...place });
     }
     return items;
@@ -339,6 +354,12 @@ function completedText(payload: Record<string, unknown> | null): string {
   return field(record(record(payload?.result)?.value), "text") ?? "";
 }
 
+/** The server's 1-based attempt, read only when it is a positive whole number it can own. */
+function attemptOf(payload: Record<string, unknown> | null): number | undefined {
+  const value = payload?.attempt;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
 /**
  * The transition an `edge_evaluated` frame records. The engine writes only the edge it took, never the
  * ones it passed over, so a frame names a traversal or declares nothing. A condition belongs to the
@@ -388,7 +409,8 @@ function lineFor(item: WorkflowDisplayItem): string {
   const node = item.node === null ? "" : `${item.node} `;
   if (item.type === "node-status") {
     const status = NODE_STATUS[item.status];
-    return `${status.mark} ${node}${status.word}`;
+    const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
+    return `${status.mark} ${node}${status.word}${attempt}`;
   }
   if (item.type === "edge") return `  ${edgeLine(item)}`;
   return item.type === "activity" ? `  ${node}tool ${item.activity}` : `  ${item.text}`;
@@ -613,7 +635,12 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>): WorkflowDe
     if (item.node !== null) headed.add(item.node);
     if (item.sectionId !== undefined && item.node !== null) {
       const status = NODE_STATUS[item.status];
-      return { kind: "call", state: item.status, title: `${status.mark} call ${plainText(item.node)} ${status.word}` };
+      const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
+      return {
+        kind: "call",
+        state: item.status,
+        title: `${status.mark} call ${plainText(item.node)} ${status.word}${attempt}`,
+      };
     }
     return { kind: "node", state: item.status, title: plainText(displayLineFor(item)) };
   }

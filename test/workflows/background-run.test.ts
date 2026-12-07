@@ -302,7 +302,7 @@ describe("the settlement notification", () => {
     const receipt = await run(session, args);
     const [nudge] = await settled(session);
 
-    const reason = "Workflow run failed: analysis timed out";
+    const reason = `Workflow run failed: analysis timed out (workflow_id ${remote.run})`;
     expect(resultRow(session, args).paint(receipt)).toContain(reason);
     expect(nudge.message.content).toBe(`[Workflow "audit" ${runId(await session.status())} error]\n\n${reason}`);
   });

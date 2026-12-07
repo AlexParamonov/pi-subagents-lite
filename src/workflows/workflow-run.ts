@@ -237,7 +237,7 @@ export async function runWorkflow(
         handBack(readBudget(outcome.observations), "unknown");
         continue;
       }
-      const [status, text] = settlementOf(outcome);
+      const [status, text] = settlementOf(outcome, workflow.remoteId);
       settle(status, text);
       return;
     }
@@ -446,14 +446,17 @@ function unwatched(): AgentToolResult<Record<string, unknown>> {
 }
 
 /** What a followed outcome leaves the record: the status it settles in and the one text it answers with. */
-function settlementOf(outcome: Exclude<WorkflowOutcome, { status: "degraded" }>): [WorkflowSettlementStatus, string] {
+function settlementOf(
+  outcome: Exclude<WorkflowOutcome, { status: "degraded" }>,
+  remoteId: string,
+): [WorkflowSettlementStatus, string] {
   switch (outcome.status) {
     case "completed":
       return ["completed", formatTerminalResult(outcome.result)];
     case "failed":
-      return ["error", `Workflow run failed: ${reasonOf(outcome.error)}`];
+      return ["error", `Workflow run failed: ${reasonOf(outcome.error)} (workflow_id ${remoteId})`];
     case "interrupted":
-      return ["error", `Workflow run was interrupted: ${reasonOf(outcome.error)}`];
+      return ["error", `Workflow run was interrupted: ${reasonOf(outcome.error)} (workflow_id ${remoteId})`];
     case "error":
       // Already named: the endpoint, the URL and the behaviour it failed to deliver.
       return ["error", outcome.error];

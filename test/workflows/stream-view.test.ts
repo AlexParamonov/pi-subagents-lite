@@ -426,6 +426,34 @@ describe("the same node observed twice", () => {
     },
   );
 
+  it("labels each visit with the attempt the server reported", () => {
+    const view = new StreamView();
+
+    deliver(
+      view,
+      named("node_dispatched", "build", { attempt: 1 }),
+      named("node_retry", "build", { attempt: 1 }),
+      named("node_dispatched", "build", { attempt: 2 }),
+      named("node_retry", "build", { attempt: 2 }),
+      named("node_dispatched", "build", { attempt: 3 }),
+    );
+
+    expect(progressLines(view.snapshot())).toEqual([
+      "\u25b6 build dispatched (attempt 1)",
+      "\u25b6 build retrying (attempt 1)",
+      "\u25b6 build dispatched (attempt 2)",
+      "\u25b6 build retrying (attempt 2)",
+      "\u25b6 build dispatched (attempt 3)",
+    ]);
+    expect(detailRows(view.snapshot())).toEqual([
+      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 1)" },
+      { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 1)" },
+      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 2)" },
+      { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 2)" },
+      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 3)" },
+    ]);
+  });
+
   it("keeps traffic that arrived before the node's first dispatch in that dispatch's section", () => {
     const view = new StreamView();
 
@@ -679,6 +707,25 @@ describe("a run whose graph calls a definition", () => {
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
       { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
+    ]);
+  });
+
+  it("names a composed call's retry attempt on its section header", () => {
+    const view = new StreamView();
+
+    deliver(
+      view,
+      named("node_dispatched", "build", { attempt: 1 }),
+      named("node_retry", "build", { attempt: 1 }),
+      named("node_dispatched", "build", { attempt: 2 }),
+      named("node_dispatched", "build.review", { attempt: 2 }),
+    );
+
+    expect(detailRows(view.snapshot(), { expanded: true })).toEqual([
+      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 1)" },
+      { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 1)" },
+      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (attempt 2)" },
+      { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched (attempt 2)" },
     ]);
   });
 

@@ -397,7 +397,7 @@ describe("a foreground run's record and result", () => {
     expect(text(result)).toContain("validator rejected the diff");
     const record = manager.listAgents()[0];
     expect(record.lifecycle.status).toBe("error");
-    expect(record.error).toBe("Workflow run failed: validator rejected the diff");
+    expect(record.error).toBe(`Workflow run failed: validator rejected the diff (workflow_id ${REMOTE_ID})`);
     expect(record.result).toBeUndefined();
   });
 
@@ -434,8 +434,8 @@ describe("a foreground run's record and result", () => {
 
       const result = await pending;
 
-      expect(text(result)).toBe(`Workflow run failed: ${published}`);
-      expect(manager.listAgents()[0].error).toBe(`Workflow run failed: ${published}`);
+      expect(text(result)).toBe(`Workflow run failed: ${published} (workflow_id ${REMOTE_ID})`);
+      expect(manager.listAgents()[0].error).toBe(`Workflow run failed: ${published} (workflow_id ${REMOTE_ID})`);
     });
   }
 
@@ -509,7 +509,7 @@ describe("a foreground run's record and result", () => {
     expect(text(result)).toContain("the journal was never written");
     const record = manager.listAgents()[0];
     expect(record.lifecycle.status).toBe("error");
-    expect(record.error).toBe("Workflow run was interrupted: the journal was never written");
+    expect(record.error).toBe(`Workflow run was interrupted: the journal was never written (workflow_id ${REMOTE_ID})`);
     expect(record.result).toBeUndefined();
   });
 

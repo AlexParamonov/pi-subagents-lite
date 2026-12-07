@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Workflow node visits now show the server's attempt number, so retries of one node no longer read as repeated initial dispatches.
+- Failed and interrupted Workflow runs now name the endpoint's `workflow_id`, the handle a caller can query.
+
 ## [1.21.0] - 2026-12-04
 
 ### Added
