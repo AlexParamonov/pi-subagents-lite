@@ -27,13 +27,13 @@ copy of what the streaming node also delivers by name — coalesced `llm_delta` 
 `llm_response` closing the turn — so an unattributed row is the same reply twice, in the details view, on
 the tool's card and in the rows the tool publishes. What a reader loses is the unnamed live copy: a composed
 run's text arrives at the batch's cadence rather than the chunk's. A node that streams nothing at all still
-answers with the value its completion frame carries, and the strategies a graph dispatches lose nothing
-besides that cadence: `WorkflowRunner.invoke_opts/2` passes no `:stream` and no `:stream_to`, so `Pipeline`
-runs them non-streaming, they write no raw chunk, and their text is only ever the named frames. The claim
-ends there. A strategy that relays its text *only* on the raw channel — the retired `docker_pi`, which the
-host keeps out of its production strategy registry, and any runner wired like it — is shown only when its
-completion frame carries the value, so a node of that kind that fails or is stopped mid-stream shows none of
-the text it streamed.
+answers with the value its completion frame carries, and the strategies the production registry admits lose
+nothing besides that cadence: `WorkflowRunner.invoke_opts/2` passes no `:stream` and no `:stream_to`, so
+`Pipeline` runs them non-streaming, they write no raw chunk, and their text is only ever the named frames.
+The claim ends there. A strategy that relays its text *only* on the raw channel — the retired `docker_pi`,
+which the host keeps out of its production strategy registry, and any runner wired like it — is shown only
+when its completion frame carries the value, so a node of that kind that fails or is stopped mid-stream
+shows none of the text it streamed.
 
 ## Trade-off
 

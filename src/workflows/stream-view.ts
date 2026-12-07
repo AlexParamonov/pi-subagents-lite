@@ -198,7 +198,7 @@ export class StreamView {
   private readonly visits = new Map<string | null, VisitSlot>();
   /** The node the run named last at root: a flat run's nameless traffic belongs to it. */
   private source: string | null = null;
-  /** Whether any frame named a call. Once one has, this view shows no traffic it cannot name. */
+  /** Whether a frame naming a node named a call. Once one has, this view shows no traffic it cannot name. */
   private composed = false;
   /** The key the next opened visit gets. */
   private nextVisit = 0;
@@ -317,8 +317,7 @@ export class StreamView {
  * The call a node's address sits inside: everything before its last `.`. A newly authored node id holds
  * no `.`, so a bare address is a root node sitting inside no call.
  */
-function enclosingScopeOf(address: string | undefined): string {
-  if (address === undefined) return "";
+function enclosingScopeOf(address: string): string {
   const separator = address.lastIndexOf(".");
   return separator === -1 ? "" : address.slice(0, separator);
 }
