@@ -576,9 +576,10 @@ describe("a run whose graph calls a definition", () => {
     const items = view.snapshot();
 
     // The answer a call came back with is the call's own row, not a row of the child run: the fold hides
-    // the visits inside the call and keeps that answer.
+    // the visits inside the call and keeps that answer. Since the fold is pi's default, the header is what
+    // tells the reader what is behind it.
     expect(detailRows(items, { expanded: false })).toEqual([
-      { kind: "call", state: "completed", title: "\u2713 call build completed" },
+      { kind: "call", state: "completed", title: "\u2713 call build completed (2 hidden)" },
       { kind: "text", text: RECORDED.nodeResult },
     ]);
     expect(detailRows(items, { expanded: true })).toEqual([
@@ -615,7 +616,7 @@ describe("a run whose graph calls a definition", () => {
       { kind: "text", text: RECORDED.fullTurnText },
     ]);
     expect(detailRows(view.snapshot(), { expanded: false })).toEqual([
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
+      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (4 hidden)" },
       { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
       { kind: "text", text: RECORDED.fullTurnText },
     ]);
@@ -706,7 +707,7 @@ describe("a run whose graph calls a definition", () => {
     );
 
     // `build.review` is a call too, so it opens its own section inside `build`'s, and folding the outer
-    // call hides the whole tree below it.
+    // call hides the whole tree below it: the count says how many rows are behind that one header.
     const nested = [
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
       { kind: "call", state: "dispatched", title: "\u25b6 call build.review dispatched" },
@@ -715,7 +716,9 @@ describe("a run whose graph calls a definition", () => {
     ];
 
     expect(detailRows(view.snapshot())).toEqual(nested);
-    expect(detailRows(view.snapshot(), { expanded: false })).toEqual([nested[0]]);
+    expect(detailRows(view.snapshot(), { expanded: false })).toEqual([
+      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (3 hidden)" },
+    ]);
   });
 
   it("leaves a flat run's rows exactly as they were, with the fold open or shut", () => {

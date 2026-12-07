@@ -510,7 +510,7 @@ type Entry = WorkflowDetailRow | Section;
 /** One call visit: its own header and answer, and everything the visits inside it produced. */
 interface Section {
   /** The call's own state row, spelled as the header of its section. */
-  header?: WorkflowDetailRow;
+  header?: Extract<WorkflowDetailRow, { kind: "call" }>;
   /** What the call itself produced: the answer it came back with, which is no part of the child run. */
   readonly own: WorkflowDetailRow[];
   /** The rows of the visits made inside this call, in the order they arrived. */
@@ -577,13 +577,29 @@ export function detailRows(
         rows.push(entry);
         continue;
       }
-      if (entry.header !== undefined) rows.push(entry.header);
+      // A folded section is pi's default, so its header is the only thing saying what is behind it.
+      if (entry.header !== undefined) {
+        const hidden = expanded ? 0 : rowCount(entry.inner);
+        const note = hidden === 0 ? "" : ` (${hidden} hidden)`;
+        rows.push({ ...entry.header, title: `${entry.header.title}${note}` });
+      }
       if (expanded) emit(entry.inner);
       rows.push(...entry.own);
     }
   };
   emit(root);
   return rows;
+}
+
+/** How many rows folding a section takes away: every row expanding it would have emitted. */
+function rowCount(entries: readonly Entry[]): number {
+  return entries.reduce(
+    (total, entry) =>
+      isSection(entry)
+        ? total + (entry.header === undefined ? 0 : 1) + rowCount(entry.inner) + entry.own.length
+        : total + 1,
+    0,
+  );
 }
 
 /**

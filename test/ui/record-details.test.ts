@@ -538,11 +538,12 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
+    const folded = " \u2713 call build completed (3 hidden)";
     const header = " \u2713 call build completed";
     // The child run's rows are the conversation it was: a reply rendered, a call named.
     const inside = [" \u2713 build.review completed", " Finding", " - one", ` ${RECORDED.toolName}`];
 
-    expect(contentRows(), "folded, the section is its own row and nothing else").toEqual([header]);
+    expect(contentRows(), "folded, the section is its own row, and it says what is behind it").toEqual([folded]);
 
     press("\u000f");
 
