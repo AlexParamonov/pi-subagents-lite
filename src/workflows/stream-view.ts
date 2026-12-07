@@ -3,10 +3,11 @@
  *
  * Each connection rebuilds this from the frames that connection delivers (ADR-0013: the server
  * replays its whole log per connection and this client never resumes by id), so nothing carries
- * over. Text is tracked per node, attempt and turn: one channel of a turn is shown, never
- * concatenated, and a full-turn frame closes the turn it arrives on. `progressLines` spells the
- * state as the run's stored and published snapshot, `displayRows` as the flat rows its tool-result
- * card paints, `detailRows` as the rows its details view paints.
+ * over. Text is tracked per node, visit and turn: one channel of a turn is shown, never concatenated,
+ * a full-turn frame closes the turn it arrives on, and a node the run came back to opens a visit of its
+ * own rather than rewriting the one it left. `progressLines` spells the state as the run's stored and
+ * published snapshot, `displayRows` as the flat rows its tool-result card paints, `detailRows` as the
+ * rows its details view paints.
  */
 
 import { plainText } from "../ui/sanitize.ts";
@@ -17,10 +18,16 @@ import type { SseFrame } from "./sse.ts";
 /** Status a node lifecycle frame reports. */
 export type WorkflowNodeStatus = "dispatched" | "retry" | "completed" | "failed";
 
-/** What a gated edge's record says: the condition the graph authored, and the verdict on the edge it took. */
+/** What a gated edge's record says: the condition the graph authored, and the verdict the engine reached
+ * on that condition. What it decided about the gate node is a further step this record never states. */
 export interface WorkflowEdgeCondition {
-  name: string;
-  result: boolean;
+  /** The predicate as the graph authored it (`gate_passed`, `gate_failed`), whatever its name; null when
+   * the frame names a gate but no predicate to attribute the verdict to. */
+  predicate: string | null;
+  /** The node whose recorded verdict the predicate reads. */
+  gate: string;
+  /** Whether the authored predicate matched, so the engine took this edge. */
+  matched: boolean;
 }
 
 /** One graph transition: the edge the engine took, and the condition that decided it when the graph authored one. */
@@ -89,16 +96,16 @@ class TurnText {
   }
 }
 
-/** One thing a node produced in this attempt, in the order it arrived: one model reply, or one tool call. */
+/** One thing a node produced in this visit, in the order it arrived: one model reply, or one tool call. */
 type Produced = { type: "text"; text: string } | { type: "activity"; activity: string };
 
-/** One node's lines: its status and what this attempt produced, one entry per frame that produced it. */
+/** One visit to one node: its status and what it produced, one entry per frame that produced it. */
 class NodeLines {
   status: WorkflowNodeStatus | undefined;
   private readonly produced: Produced[] = [];
   private turn = new TurnText();
 
-  /** What this attempt has to show: what it sealed, in arrival order, then the turn still arriving. */
+  /** What this visit has to show: what it sealed, in arrival order, then the turn still arriving. */
   items(): Produced[] {
     const open = this.turn.text;
     return open === "" ? [...this.produced] : [...this.produced, { type: "text", text: open }];
@@ -123,12 +130,6 @@ class NodeLines {
   showCall(tool: string): void {
     this.sealTurn();
     this.produced.push({ type: "activity", activity: tool });
-  }
-
-  /** A node dispatched again is a new attempt: what the last one streamed is not this one's prefix. */
-  beginAttempt(): void {
-    this.produced.length = 0;
-    this.turn = new TurnText();
   }
 
   /**
@@ -165,12 +166,13 @@ class NodeLines {
   }
 }
 
-/** One entry of a connection's display order: one node's lines, or one transition the graph recorded. */
-type Slot = { node: string | null } | { event: WorkflowDisplayItem };
+/** One entry of a connection's display order: one visit to one node, or one transition the graph recorded. */
+type Slot = { node: string | null; lines: NodeLines } | { event: WorkflowDisplayItem };
 
 export class StreamView {
   private readonly order: Slot[] = [];
-  private readonly lines = new Map<string | null, NodeLines>();
+  /** The visit each node's frames route to now. A dispatch replaces it; nothing writes to a past one. */
+  private readonly visits = new Map<string | null, NodeLines>();
   /** The unnamed text channel names no node: it belongs to the node this connection last saw. */
   private source: string | null = null;
 
@@ -197,12 +199,18 @@ export class StreamView {
     const named = field(payload, "node_id");
     if (named !== undefined) this.source = named;
     const node = named ?? this.source;
-    const lines = this.linesFor(node);
+    let lines = this.visitFor(node);
     const lifecycle = event === null ? undefined : LIFECYCLE.get(event);
     effect.lifecycle = lifecycle !== undefined;
 
     if (lifecycle !== undefined) {
-      if (lifecycle === "dispatched" || lifecycle === "retry") lines.beginAttempt();
+      // A dispatch or a retry means the run is at this node again, once the node has reported a state:
+      // what the last visit streamed is not this one's prefix, and what it produced is its own section of
+      // the run's history. Traffic that outran a node's first lifecycle frame is the out-of-order case,
+      // not a visit, so that first frame reports its state on the section the traffic arrived in.
+      if ((lifecycle === "dispatched" || lifecycle === "retry") && lines.status !== undefined) {
+        lines = this.beginVisit(node);
+      }
       lines.status = lifecycle;
       // The status change is the change; the completion value is taken for the entry it adds, if any.
       if (lifecycle === "completed") lines.showResult(completedText(payload));
@@ -222,8 +230,7 @@ export class StreamView {
         items.push(slot.event);
         continue;
       }
-      const node = slot.node;
-      const lines = this.lines.get(node)!;
+      const { node, lines } = slot;
       if (lines.status) items.push({ type: "node-status", node, status: lines.status });
       for (const produced of lines.items()) {
         items.push(
@@ -236,12 +243,16 @@ export class StreamView {
     return items;
   }
 
-  private linesFor(node: string | null): NodeLines {
-    const known = this.lines.get(node);
-    if (known) return known;
+  /** The visit a node's frames go to now: the one already open for it, or a first one. */
+  private visitFor(node: string | null): NodeLines {
+    return this.visits.get(node) ?? this.beginVisit(node);
+  }
+
+  /** A new visit to a node: its own section of the display order, where the frames that follow it land. */
+  private beginVisit(node: string | null): NodeLines {
     const lines = new NodeLines();
-    this.lines.set(node, lines);
-    this.order.push({ node });
+    this.visits.set(node, lines);
+    this.order.push({ node, lines });
     return lines;
   }
 }
@@ -266,19 +277,17 @@ function completedText(payload: Record<string, unknown> | null): string {
 /**
  * The transition an `edge_evaluated` frame records. The engine writes only the edge it took, never the
  * ones it passed over, so a frame names a traversal or declares nothing. A condition belongs to the
- * edge as the graph authored it, and a verdict that names no condition says nothing a reader can trace.
+ * edge as the graph authored it, and a frame that names no gate node says nothing a reader can trace.
  */
 function edgeOf(payload: Record<string, unknown> | null): WorkflowEdgeStep | undefined {
   const from = field(payload, "from_node");
   const to = field(payload, "to_node");
   if (from === undefined || to === undefined) return undefined;
-  const gate = field(record(record(payload?.edge)?.condition), "gate");
-  const result = payload?.condition_result;
-  return {
-    from,
-    to,
-    condition: gate !== undefined && typeof result === "boolean" ? { name: gate, result } : null,
-  };
+  const condition = record(record(payload?.edge)?.condition);
+  const gate = field(condition, "gate");
+  const matched = payload?.condition_result;
+  if (gate === undefined || typeof matched !== "boolean") return { from, to, condition: null };
+  return { from, to, condition: { predicate: field(condition, "type") ?? null, gate, matched } };
 }
 
 function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null): boolean {
@@ -321,13 +330,21 @@ function lineFor(item: WorkflowDisplayItem): string {
 }
 
 /**
- * The edge as its reader sees it: the traversal, then the condition that decided it and the verdict the
- * engine reached, when the graph authored one. No edge that was passed over is ever recorded, so this
- * line never names a condition the run did not take.
+ * The edge as its reader sees it: the traversal, then the condition the graph authored on it and whether
+ * that condition matched. The boolean is the predicate's own, never the gate node's verdict, so it is
+ * spelled beside the predicate it belongs to and never as `gate = true`: on a `gate_failed` edge a `true`
+ * means the gate node's verdict was false. A frame that names no predicate gets no verdict either.
+ * No edge that was passed over is ever recorded, so this line never names a condition the run did not
+ * take.
  */
 function edgeLine(step: WorkflowEdgeStep): string {
-  const condition = step.condition === null ? "" : ` (${step.condition.name} = ${step.condition.result})`;
-  return `${step.from} \u2192 ${step.to}${condition}`;
+  const { from, to, condition } = step;
+  if (condition === null) return `${from} \u2192 ${to}`;
+  const decided =
+    condition.predicate === null
+      ? `gate ${condition.gate}`
+      : `${condition.predicate}(${condition.gate}) = ${condition.matched}`;
+  return `${from} \u2192 ${to} (${decided})`;
 }
 
 /** The lines of one connection's display state as the run stores and publishes them (its record's
@@ -391,15 +408,16 @@ function displayLineFor(item: WorkflowDisplayItem): string {
  * colour. Colour is applied here, after the text was sanitised, so the stored text is unchanged.
  */
 export function displayRows(items: readonly WorkflowDisplayItem[], theme: Theme): string[] {
+  const rows: string[] = [];
   const states = new Map<string, WorkflowNodeStatus>();
+  // A row carries the state of the visit it belongs to, so the walk carries the state each node last
+  // reported: a node that ran twice is not coloured through its first visit by its second one's end.
   for (const item of items) {
     if (item.type === "node-status" && item.node !== null) states.set(item.node, item.status);
+    const parts = partsFor(item, item.node === null ? undefined : states.get(item.node));
+    rows.push(parts.map((part) => theme.fg(part.role, plainText(part.text))).join(""));
   }
-  return items.map((item) =>
-    partsFor(item, item.node === null ? undefined : states.get(item.node))
-      .map((part) => theme.fg(part.role, plainText(part.text)))
-      .join(""),
-  );
+  return rows;
 }
 
 /**
@@ -414,9 +432,9 @@ export type WorkflowDetailRow =
   | { kind: "entry"; line: string };
 
 /**
- * The rows a run's details view shows: one per node that reported a state, then the replies and the
- * calls of that attempt under it, and a row of its own for every entry nothing groups. A reply and a
- * call keep their own kind, so the surface showing them can render a reply as the Markdown it was
+ * The rows a run's details view shows: one per visit to a node that reported a state, then the replies
+ * and the calls of that visit under it, and a row of its own for every entry nothing groups. A reply and
+ * a call keep their own kind, so the surface showing them can render a reply as the Markdown it was
  * written in and a call as the call row it is, grouped like any other call the reader watches. Text is
  * sanitised here, so the surface painting these rows owns colour.
  */

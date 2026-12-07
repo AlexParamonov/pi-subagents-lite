@@ -88,6 +88,22 @@ describe("displayRows", () => {
     ]);
   });
 
+  it("colours each visit's rows with the state that visit reported", () => {
+    const items: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: "read_file" },
+      { type: "node-status", node: "analysis", status: "failed" },
+      { type: "activity", node: "analysis", activity: "bash" },
+    ];
+
+    expect(displayRows(items, markingTheme)).toEqual([
+      "dim:\u2713 analysis completed",
+      "dim:  analysis toolOutput:tool read_file",
+      "error:\u2717 analysis failed",
+      "error:  analysis toolOutput:tool bash",
+    ]);
+  });
+
   it("shows an entry that names no node unlabelled and in no node's colour", () => {
     expect(displayRows([{ type: "text", node: null, text: "a chunk naming no node" }], markingTheme)).toEqual([
       "toolOutput:  a chunk naming no node",
@@ -200,12 +216,12 @@ describe("detailRows", () => {
           node: null,
           from: "analysis",
           to: "report",
-          condition: { name: "has_findings", result: false },
+          condition: { predicate: "gate_failed", gate: "analysis", matched: false },
         },
       ]),
     ).toEqual([
       { kind: "node", state: "completed", title: "\u2713 analysis completed" },
-      { kind: "entry", line: "  analysis \u2192 report (has_findings = false)" },
+      { kind: "entry", line: "  analysis \u2192 report (gate_failed(analysis) = false)" },
     ]);
   });
 });
@@ -228,20 +244,54 @@ describe("a graph transition the engine recorded", () => {
     ]);
   });
 
-  it("names the condition a gated edge authored, with the verdict the engine recorded", () => {
+  it.for(["gate_passed", "gate_failed"])(
+    "names the %s predicate the graph authored, and the verdict on that predicate",
+    (predicate) => {
+      const view = new StreamView();
+
+      for (const each of frames(edgeFrame({ type: predicate, gate: "analysis" }))) view.apply(each);
+
+      // The captured frame's `condition_result` is the authored predicate's own boolean, never the gate
+      // node's verdict: for `gate_failed` it is true precisely when that verdict was false.
+      expect(view.snapshot()).toEqual([
+        {
+          type: "edge",
+          node: null,
+          from: "analysis",
+          to: "report",
+          condition: { predicate, gate: "analysis", matched: true },
+        },
+      ]);
+      expect(progressLines(view.snapshot())).toEqual([`  analysis \u2192 report (${predicate}(analysis) = true)`]);
+    },
+  );
+
+  it("names the gate, and no verdict, for a condition that authored no predicate", () => {
     const view = new StreamView();
 
-    for (const each of frames(edgeFrame("has_findings"))) view.apply(each);
+    for (const each of frames(edgeFrame({ gate: "analysis" }))) view.apply(each);
 
+    // With no predicate to attribute it to, nothing here can say what was decided or about whom.
     expect(view.snapshot()).toEqual([
       {
         type: "edge",
         node: null,
         from: "analysis",
         to: "report",
-        condition: { name: "has_findings", result: true },
+        condition: { predicate: null, gate: "analysis", matched: true },
       },
     ]);
+    expect(progressLines(view.snapshot())).toEqual(["  analysis \u2192 report (gate analysis)"]);
+  });
+
+  it("states no condition for a predicate that names no gate node", () => {
+    const view = new StreamView();
+
+    const gated = edgeFrame({ type: "expression", expr: 'node_results["analysis"].status == "ready"' });
+    for (const each of frames(gated)) view.apply(each);
+
+    expect(view.snapshot()).toEqual([{ type: "edge", node: null, from: "analysis", to: "report", condition: null }]);
+    expect(progressLines(view.snapshot())).toEqual(["  analysis \u2192 report"]);
   });
 
   it("names no traversal, and shows nothing, for an edge frame that names no pair of nodes", () => {
@@ -326,6 +376,66 @@ describe("a node's traffic, in the order it arrived", () => {
       `  ${RECORDED.internalText}`,
       `  analysis tool ${RECORDED.toolName}`,
       `  ${RECORDED.fullTurnText}`,
+    ]);
+  });
+});
+
+describe("the same node observed twice", () => {
+  const call = (tool: string): string => progressFrame("tool-call", tool);
+
+  /** Captured bytes and built frames, in the order a run delivered them. */
+  const deliver = (view: StreamView, ...wire: (string | SseFrame)[]): void => {
+    for (const each of wire) {
+      if (typeof each === "string") for (const one of frames(each)) view.apply(one);
+      else view.apply(each);
+    }
+  };
+
+  it.for([
+    { again: "node_dispatched", state: "dispatched", word: "dispatched" },
+    { again: "node_retry", state: "retry", word: "retrying" },
+  ] as const)(
+    "gives a node dispatched or retried again its own section, after the traffic it came back from",
+    ({ again, state, word }) => {
+      const view = new StreamView();
+
+      deliver(
+        view,
+        named("node_dispatched", "analysis"),
+        call("read_file"),
+        named(again, "analysis"),
+        call("bash"),
+        edgeFrame(),
+      );
+
+      expect(view.snapshot()).toEqual([
+        { type: "node-status", node: "analysis", status: "dispatched" },
+        { type: "activity", node: "analysis", activity: "read_file" },
+        { type: "node-status", node: "analysis", status: state },
+        { type: "activity", node: "analysis", activity: "bash" },
+        { type: "edge", node: null, from: "analysis", to: "report", condition: null },
+      ]);
+      expect(detailRows(view.snapshot())).toEqual([
+        { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+        { kind: "tool", tool: "read_file" },
+        { kind: "node", state, title: `\u25b6 analysis ${word}` },
+        { kind: "tool", tool: "bash" },
+        { kind: "entry", line: "  analysis \u2192 report" },
+      ]);
+    },
+  );
+
+  it("keeps traffic that arrived before the node's first dispatch in that dispatch's section", () => {
+    const view = new StreamView();
+
+    deliver(view, call("read_file"), named("node_dispatched", "analysis"), call("bash"));
+
+    // Traffic outrunning the lifecycle frame is the out-of-order case, not a second visit: the node has
+    // reported no state yet, so the dispatch reports its state on the section that traffic arrived in.
+    expect(detailRows(view.snapshot())).toEqual([
+      { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+      { kind: "tool", tool: "read_file" },
+      { kind: "tool", tool: "bash" },
     ]);
   });
 });

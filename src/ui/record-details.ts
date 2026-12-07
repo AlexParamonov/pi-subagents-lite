@@ -3,8 +3,9 @@
  *
  * Both surfaces reach the same viewer, shown the same way: a wide overlay over whatever opened it. A
  * session's own transcript, or a Workflow run's replies and calls as the conversation they are, with a
- * marker row for each node and each transition its graph made. A run is read-only — nothing here steers
- * it or aborts it — and it never gets a session, so no session-keyed capability switches on for it.
+ * marker row for each visit to a node and each transition its graph made. A run is read-only — nothing
+ * here steers it or aborts it — and it never gets a session, so no session-keyed capability switches on
+ * for it.
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -70,8 +71,8 @@ function sessionWiring(ui: ExtensionUIContext, record: AgentRecord): Conversatio
 }
 
 /**
- * The record's own rows as a transcript: one row per node, its entries folded under it, and its
- * failure reason last. A new snapshot replaces the rows whole, so a reconnect replaces what is shown
+ * The record's own rows as a transcript: one row per visit to a node, its entries folded under it, and
+ * its failure reason last. A new snapshot replaces the rows whole, so a reconnect replaces what is shown
  * rather than appending to it; the run's publish path is what says a snapshot arrived, and what the
  * record holds now is what is rebuilt then.
  */

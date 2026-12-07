@@ -1230,19 +1230,21 @@ describe("monitor display", () => {
     expect(textLines(watch.snapshots.at(-1)!)).toEqual([turn]);
   });
 
-  it("starts a node's text over when the endpoint dispatches it again", async () => {
-    // A second dispatch is a new attempt: what the previous one streamed is not this attempt's
-    // prefix, and the two attempts' chunks must not fuse into one turn.
+  it("keeps a re-dispatched node's text in the visit that streamed it", async () => {
+    // A second dispatch is a new visit: what the previous one streamed is not this visit's prefix, so
+    // the two visits' chunks never fuse into one turn, and neither one's text is dropped for the other.
     const frames = DISPATCH + textFrame("Reading the ") + DISPATCH + textFrame("Reading the release notes ");
     const server = await remote({ streams: [frames], holdStream: true });
     const run = await client(server.url);
 
     const { snapshots, settled, until } = await follow(run, server);
-    await until((s) => textLines(s).includes("Reading the release notes "), settled, "the new attempt streams");
+    await until((s) => textLines(s).includes("Reading the release notes "), settled, "the new visit streams");
     server.releaseStream();
     await settled;
 
     expect(snapshots.at(-1)).toEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "Reading the " },
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Reading the release notes " },
     ]);

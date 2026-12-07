@@ -310,7 +310,11 @@ export async function runWorkflow(
         const condition =
           item.condition === null
             ? null
-            : { name: published.shown(item.condition.name), result: item.condition.result };
+            : {
+                predicate: item.condition.predicate === null ? null : published.shown(item.condition.predicate),
+                gate: published.shown(item.condition.gate),
+                matched: item.condition.matched,
+              };
         return { ...item, from: published.shown(from), to: published.shown(to), condition };
       }
       return { ...item, node, text: published.shown(item.text) };

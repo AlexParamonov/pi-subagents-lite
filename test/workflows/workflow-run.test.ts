@@ -814,14 +814,26 @@ describe("the live view", () => {
       { type: "node-status", node: `node-${KEY}`, status: "dispatched" },
       { type: "activity", node: "analysis", activity: `read\u001b[?25l_file` },
       { type: "text", node: "analysis", text: `echo of ${KEY}` },
-      { type: "edge", node: null, from: `analysis-${KEY}`, to: "report", condition: null },
+      {
+        type: "edge",
+        node: null,
+        from: `analysis-${KEY}`,
+        to: "report",
+        condition: { predicate: `gate\u001b[?25l_failed`, gate: `analysis-${KEY}`, matched: true },
+      },
     ]);
 
     expect(manager.listAgents()[0]!.workflow?.items).toEqual([
       { type: "node-status", node: "node-[redacted]", status: "dispatched" },
       { type: "activity", node: "analysis", activity: "read_file" },
       { type: "text", node: "analysis", text: "echo of [redacted]" },
-      { type: "edge", node: null, from: "analysis-[redacted]", to: "report", condition: null },
+      {
+        type: "edge",
+        node: null,
+        from: "analysis-[redacted]",
+        to: "report",
+        condition: { predicate: "gate_failed", gate: "analysis-[redacted]", matched: true },
+      },
     ]);
     client.settleMonitor({ status: "completed", result: DECLARED });
     await pending;

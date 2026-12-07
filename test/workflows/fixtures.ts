@@ -222,17 +222,30 @@ export const EDGE_FRAME = frameOf(REPLAY_COMPLETED, "edge_evaluated");
 const EDGE_OBJECT = '"edge":{"to":"report","from":"analysis"}';
 
 /**
- * The captured `edge_evaluated` frame with the condition a graph authors on a gated edge: the
- * `edge.condition` object and its `gate` name, beside the captured `condition_result` the engine
- * recorded for the edge it took. No captured run authored one (every captured graph is `edges: []`
- * around two hand-seeded nodes), so only this key is contract-confirmed rather than captured.
+ * The `edge.condition` object as `Graph.Condition` carries it: `type` is the predicate the graph
+ * authored (`gate_passed`, `gate_failed`, the legacy `expression`), `gate` the node whose recorded
+ * verdict that predicate reads, `expr` the text of an `expression` predicate. A key left out here is a
+ * key the frame does not carry, which is how a frame predating `type` arrives.
  */
-export function edgeFrame(gate?: string): string {
+export interface EdgeCondition {
+  type?: string;
+  gate?: string;
+  expr?: string;
+}
+
+/**
+ * The captured `edge_evaluated` frame, with the condition a graph authors on a gated edge when the
+ * caller names one. No captured run authored a condition (every captured graph is `edges: []` around
+ * two hand-seeded nodes), so only the `edge.condition` key is contract-confirmed rather than captured;
+ * `condition_result` and every other byte stay the captured ones.
+ */
+export function edgeFrame(condition?: EdgeCondition): string {
   if (!EDGE_FRAME.includes(EDGE_OBJECT)) throw new Error("the captured edge frame lost its condition slot");
-  if (gate === undefined) return EDGE_FRAME;
+  if (condition === undefined) return EDGE_FRAME;
+  const authored = Object.fromEntries(Object.entries(condition).filter(([, value]) => value !== undefined));
   return EDGE_FRAME.replace(
     EDGE_OBJECT,
-    `"edge":{"to":"report","from":"analysis","condition":{"gate":"${gate}","type":"gate"}}`,
+    `"edge":{"to":"report","from":"analysis","condition":${JSON.stringify(authored)}}`,
   );
 }
 

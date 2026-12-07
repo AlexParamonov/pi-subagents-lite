@@ -444,15 +444,43 @@ describe("a Workflow run's details", () => {
   it("shows the edge the engine took between the nodes it joined", async () => {
     const graph: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "completed" },
-      { type: "edge", node: null, from: "analysis", to: "report", condition: { name: "has_findings", result: true } },
+      {
+        type: "edge",
+        node: null,
+        from: "analysis",
+        to: "report",
+        condition: { predicate: "gate_passed", gate: "analysis", matched: true },
+      },
       { type: "node-status", node: "report", status: "dispatched" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(graph).record);
 
     expect(contentRows()).toEqual([
       " ✓ analysis completed",
-      `  analysis \u2192 report (has_findings = true)`,
+      `  analysis \u2192 report (gate_passed(analysis) = true)`,
       " ▶ report dispatched",
+    ]);
+    await opened;
+  });
+
+  it("gives each visit to the same node its own section, in the order the run made them", async () => {
+    const visits: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: "read_file" },
+      { type: "edge", node: null, from: "analysis", to: "report", condition: null },
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "activity", node: "analysis", activity: "bash" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(visits).record);
+
+    // The loop came back to the same node, and the first visit's call stays where it happened: above
+    // the transition that moved the run on, and above the section the second visit opened.
+    expect(contentRows()).toEqual([
+      " ✓ analysis completed",
+      " read_file",
+      "  analysis \u2192 report",
+      " ▶ analysis dispatched",
+      " bash",
     ]);
     await opened;
   });
