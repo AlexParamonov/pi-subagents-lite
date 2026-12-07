@@ -28,9 +28,10 @@ export interface WorkflowRunRequest {
   /** Parsed Workflow file. Its top-level `endpoint` key selects the endpoint and is never sent. */
   definition: Record<string, unknown>;
   /**
-   * The definitions reached from `definition` through its `workflow:` calls, keyed by reference name
-   * and unchanged, resolved in the same launch as the root. Sent as `workflow_definitions`; an
-   * absent or empty map - a graph that calls nothing - sends no field.
+   * The definitions reached from `definition` through its `workflow:` calls in the same launch as the
+   * root, keyed by reference name. Each travels as authored except for its own `endpoint` key, dropped
+   * as the root's is: only the root's selection routes the run, and the host reads no such graph key.
+   * Sent as `workflow_definitions`; an absent or empty map - a graph that calls nothing - sends no field.
    */
   definitions?: Record<string, Record<string, unknown>>;
   /**
@@ -673,16 +674,24 @@ function requestProblem(request: WorkflowRunRequest): string | null {
   return promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
 }
 
+/** The authored definition minus its `endpoint` key: it selects the endpoint here and nothing on the
+ * host reads it, so it stays local at every depth the request carries a definition. */
+function withoutEndpoint(definition: Record<string, unknown>): Record<string, unknown> {
+  const { endpoint: _endpoint, ...config } = definition;
+  return config;
+}
+
 /** The create body: the graph as authored, plus what its calls reached, plus the caller's choices. */
 function runBody(request: WorkflowRunRequest, dryRun: boolean): Record<string, unknown> {
-  const { endpoint: _endpoint, ...config } = request.definition;
-  const definitions = request.definitions ?? {};
+  const definitions = Object.fromEntries(
+    Object.entries(request.definitions ?? {}).map(([name, called]) => [name, withoutEndpoint(called)]),
+  );
   const workspace = workspaceField(request.workspace);
   return {
     prompt: request.prompt,
     ...(dryRun ? { dry_run: true } : {}),
     ...(workspace === null ? {} : { workspace }),
-    workflow_config: config,
+    workflow_config: withoutEndpoint(request.definition),
     // A composed graph travels with what its calls reached; a leaf graph sends nothing extra.
     ...(Object.keys(definitions).length === 0 ? {} : { workflow_definitions: definitions }),
   };

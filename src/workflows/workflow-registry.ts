@@ -133,7 +133,8 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
   // The rescan that found or lost a name is the same signal the tool schema refresh reads, whoever
   // the resolution answers.
   if ("failure" in walked) return { ...walked.failure, listingChanged };
-  // The root travels unchanged as `workflow_config`; the bundle holds only what calls reached.
+  // The root is what `workflow_config` carries; the bundle holds only what calls reached, each still
+  // as parsed here: what the wire drops belongs to the client.
   const dependencies = Object.fromEntries([...resolved].filter(([called]) => called !== name));
   return { kind: "resolved", definition: walked.definition, dependencies, listingChanged };
 }

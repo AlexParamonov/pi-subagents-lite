@@ -1706,15 +1706,19 @@ describe("composed workflow submission", () => {
     entry_node: "implement",
   };
 
-  /** The root calls `simple_builder` from two nodes: repeated use of one definition is legal. */
+  /**
+   * The root calls `simple_builder` from two nodes: repeated use of one definition is legal. Each
+   * file selects its own endpoint so it stays independently runnable, and the exact bodies asserted
+   * below pin that this client-only key never reaches the wire at any depth.
+   */
   function compose(): void {
     write(
       join(ws.agentDir, "workflows", "build-issue.yaml"),
-      caller("build_issue", ["simple_builder", "simple_builder"]),
+      `${caller("build_issue", ["simple_builder", "simple_builder"])}endpoint: local\n`,
     );
     write(
       join(ws.agentDir, "workflows", "simple-builder.yaml"),
-      workflow("simple_builder", "Build with TDD", "implement"),
+      `${workflow("simple_builder", "Build with TDD", "implement")}endpoint: local\n`,
     );
   }
 
@@ -1756,6 +1760,36 @@ describe("composed workflow submission", () => {
     expect(wire(remote), "a preview is the same one create-route question, answered with a plan").toEqual([
       "POST /api/workflows",
     ]);
+  });
+
+  it("sends no endpoint selector and stays on the endpoint the root chose", async () => {
+    const chosen = await server();
+    const namedByDependency = await server();
+    write(
+      join(ws.agentDir, "workflows", "build-issue.yaml"),
+      `${caller("build_issue", ["simple_builder"])}endpoint: local\n`,
+    );
+    write(
+      join(ws.agentDir, "workflows", "simple-builder.yaml"),
+      `${workflow("simple_builder", "Build with TDD", "implement")}endpoint: elsewhere\n`,
+    );
+    write(
+      join(ws.agentDir, "subagents-lite.json"),
+      JSON.stringify({
+        workflows: {
+          endpoints: { local: { url: chosen.url }, elsewhere: { url: namedByDependency.url } },
+          defaultEndpoint: "local",
+        },
+      }),
+    );
+    const tool = executable(await start());
+
+    const result = await run(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(text(result)).toContain("The declared output");
+    const request = createRequest(chosen);
+    expect(request.body, "a called definition's endpoint selector travels at no depth").not.toContain('"endpoint"');
+    expect(namedByDependency.requests, "only the root's endpoint selector routes the run").toEqual([]);
   });
 
   it("refuses a missing called definition before anything is sent", async () => {
