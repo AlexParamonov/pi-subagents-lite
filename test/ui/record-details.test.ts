@@ -530,6 +530,26 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("shows a call as one named section, and opens it when the reader unfolds the run's rows", async () => {
+    const composed: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "**Finding**\n\n- one", section: 0 },
+      { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
+    const header = " \u2713 call build completed";
+    // The child run's rows are the conversation it was: a reply rendered, a call named.
+    const inside = [" \u2713 build.review completed", " Finding", " - one", ` ${RECORDED.toolName}`];
+
+    expect(contentRows(), "folded, the section is its own row and nothing else").toEqual([header]);
+
+    press("\u000f");
+
+    expect(contentRows(), "unfolded, the visits inside the call are shown under it").toEqual([header, ...inside]);
+    await opened;
+  });
+
   it("reads a node's model reply as Markdown, not as the markup it arrived in", async () => {
     const reply: WorkflowDisplayItem[] = [
       { type: "node-status", node: "report", status: "completed" },

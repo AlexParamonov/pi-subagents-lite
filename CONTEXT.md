@@ -86,6 +86,14 @@ _Avoid_: Workflow registration, deployment
 The client discipline for Workflow runs: `GET /api/workflows/:id` is the authority for run state; SSE is a display-only push channel, reconciled after a silence window or any reconnect, and SSE event ids are never trusted.
 _Avoid_: SSE-driven state, stream trust
 
+**Workflow call**:
+One graph node that runs another Workflow definition inside the same run: same workspace, journal and terminal, no second run and no second identity. Its inner nodes are named on the wire by their `.`-joined address (`build.review`), and a progress frame made inside a call names its enclosing call in `scope`.
+_Avoid_: Child run, sub-workflow, nested workflow
+
+**Call section**:
+One **Workflow call**'s section of a run's details view: a header row written `▶ call build dispatched`, holding every visit made inside that call visit, gathered by address rather than by where the rows happened to land, and folded by pi's tool-output flag. Two calls of one definition, and each round of a loop over one call, get one section each. A run's nameless text is never routed to a node while more than one scope is in play: it is shown unattributed. A flat run has no call and shows no section.
+_Avoid_: Scope box, child panel, call group
+
 ### Worktrees
 
 **Worktree**:

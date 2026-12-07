@@ -805,6 +805,29 @@ describe("the live view", () => {
     await pending;
   });
 
+  it("keeps a call's section keys on the record, so the details view can still gather the visits inside it", async () => {
+    const manager = new AgentManager();
+    const client = fakeClient();
+
+    const pending = run(client, manager);
+    const view = await started(client);
+    view.onUpdate([
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "Inspecting the repository", section: 0 },
+    ]);
+
+    // The view the sanitizer hands the record is what its details view reads: keys dropped here would
+    // silently flatten a composed run back into one flat list of nodes.
+    expect(manager.listAgents()[0]!.workflow?.items).toEqual([
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "Inspecting the repository", section: 0 },
+    ]);
+    client.settleMonitor({ status: "completed", result: DECLARED });
+    await pending;
+  });
+
   it("keeps the endpoint's key and its control sequences out of the items it keeps", async () => {
     const manager = new AgentManager();
     const client = fakeClient();

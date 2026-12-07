@@ -3,9 +3,9 @@
  *
  * Both surfaces reach the same viewer, shown the same way: a wide overlay over whatever opened it. A
  * session's own transcript, or a Workflow run's replies and calls as the conversation they are, with a
- * marker row for each visit to a node and each transition its graph made. A run is read-only — nothing
- * here steers it or aborts it — and it never gets a session, so no session-keyed capability switches on
- * for it.
+ * marker row for each visit to a node, each call's own visits gathered under the call, and a row for each
+ * transition its graph made. A run is read-only — nothing here steers it or aborts it — and it never gets
+ * a session, so no session-keyed capability switches on for it.
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -28,9 +28,10 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
   const session = record.execution.session;
   if (record.workflow || (!session && !!record.error)) {
     // A run has no session; neither does a record that failed before one was created. Both are shown
-    // from the record's own rows, and only a run is folded by the reader's tool-output flag.
-    const wiring: ConversationViewerOptions = record.workflow ? { toolDisplay: viewerExpandFlag({ ui }) } : {};
-    return showTranscript(ui, record, (theme) => recordTranscript(record, theme), wiring);
+    // from the record's own rows, and only a run is folded by the reader's own tool-output flag.
+    const expand = viewerExpandFlag({ ui });
+    const wiring: ConversationViewerOptions = record.workflow ? { toolDisplay: expand } : {};
+    return showTranscript(ui, record, (theme) => recordTranscript(record, theme, expand.isExpanded), wiring);
   }
   if (!session) {
     throw new Error(`agent ${record.id.slice(0, SHORT_ID_LENGTH)} has nothing to show`);
@@ -74,18 +75,23 @@ function sessionWiring(ui: ExtensionUIContext, record: AgentRecord): Conversatio
  * The record's own rows as a transcript: one row per visit to a node, its entries folded under it, and
  * its failure reason last. A new snapshot replaces the rows whole, so a reconnect replaces what is shown
  * rather than appending to it; the run's publish path is what says a snapshot arrived, and what the
- * record holds now is what is rebuilt then.
+ * record holds now is what is rebuilt then. A call's section is folded by pi's tool-output flag, which is
+ * pi's to hold, so the rows follow it every time a render asks for them.
  */
-function recordTranscript(record: AgentRecord, theme: Theme): TranscriptSource {
-  let rows = rowsOf(record, theme);
+function recordTranscript(record: AgentRecord, theme: Theme, unfolded: () => boolean): TranscriptSource {
+  let expand = unfolded();
+  let rows = rowsOf(record, theme, expand);
   return {
     get messages() {
+      if (expand === unfolded()) return rows;
+      expand = unfolded();
+      rows = rowsOf(record, theme, expand);
       return rows;
     },
     // A record left by a session that ended has no run left to watch it.
     subscribe: (listener) =>
       record.execution.watchSnapshot?.(() => {
-        rows = rowsOf(record, theme);
+        rows = rowsOf(record, theme, expand);
         listener();
       }) ?? (() => {}),
   };
@@ -100,8 +106,10 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
 };
 
 /** What the record has to show: the run's rows as the conversation they are, and its failure reason last. */
-function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
+function rowsOf(record: AgentRecord, theme: Theme, unfolded: boolean): TranscriptEntry[] {
+  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? [], { expanded: unfolded }).map((row) =>
+    entryOf(row, theme),
+  );
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {
@@ -114,14 +122,16 @@ function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
 }
 
 /**
- * One row as the viewer shows its kind: the node as the marker of the state it reported, its reply and
- * its call as the turn that delivered them, and everything else as the plain line it is. A run reports
- * no model, no call id, no arguments and no result, so a turn carries the text or the tool name and
- * nothing invented beside it, and the viewer renders it by the reader's own conversation settings.
+ * One row as the viewer shows its kind: the node as the marker of the state it reported, the call whose
+ * section follows it as the same marker of the same state, and its reply and its call as the turn that
+ * delivered them. A run reports no model, no call id, no arguments and no result, so a turn carries the
+ * text or the tool name and nothing invented beside it, and the viewer renders it by the reader's own
+ * conversation settings.
  */
 function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
   switch (row.kind) {
     case "node":
+    case "call":
       return { role: "node", title: row.title, state: NODE_STATE[row.state] };
     case "text":
       return { role: "turn", content: [{ type: "text", text: row.text }] };

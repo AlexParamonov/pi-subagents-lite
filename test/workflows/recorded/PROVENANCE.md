@@ -55,6 +55,12 @@ the structured 422 refusals - are a separate corpus in `repository-workflow/`, w
   already scoped to one workflow. Which JSON keys sit in `detail` is the producer's per-step choice,
   and the server canonicalizes that value for encoding only, never reshaping it.
 - JSON object key order is the encoder's, so a re-recording is field-stable, not byte-stable.
+- No captured run called a definition, so no captured frame carries a composed run's identity. The
+  fixtures' `addressed()` helper restamps a captured frame with it: the node's `.`-joined address in
+  `node_id`, plus `scope` (the enclosing call's address) and `dispatch` (the visit's number) where the
+  caller names them. All three are contract-confirmed from
+  `tasks/composable-workflows/engine-resolution.md` (Identity, Interface), the same standing as
+  `edgeFrame`'s `edge.condition`; every other byte of the frame stays the captured one.
 - The `steering_intervention` frame here is the turn-steering step, whose `detail` is the rule that
   fired (`reason: repeated_tool_call`). The cap state `cap_reached` is only ever *suppressed*: it
   goes to telemetry and never reaches a progress frame, so it is not a value this surface produces.

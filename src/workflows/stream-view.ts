@@ -37,11 +37,24 @@ export interface WorkflowEdgeStep {
   condition: WorkflowEdgeCondition | null;
 }
 
+/**
+ * Where one entry sits in a composed run's tree of calls. Both keys are absent for a flat run and for
+ * anything the run placed outside a call: a frame that names no call is root traffic, and this view
+ * never guesses a scope the run did not name.
+ */
+interface WorkflowItemPlacement {
+  /** This entry's visit opens a call section, and this is its key. Carried by every entry of that
+   * visit, and by no entry that opens nothing. */
+  sectionId?: number;
+  /** The key of the call section this entry's visit was made inside. */
+  section?: number;
+}
+
 /** What one connection has to show, in the order the caller should render it. */
 export type WorkflowDisplayItem =
-  | { type: "node-status"; node: string | null; status: WorkflowNodeStatus }
-  | { type: "activity"; node: string | null; activity: string }
-  | { type: "text"; node: string | null; text: string }
+  | ({ type: "node-status"; node: string | null; status: WorkflowNodeStatus } & WorkflowItemPlacement)
+  | ({ type: "activity"; node: string | null; activity: string } & WorkflowItemPlacement)
+  | ({ type: "text"; node: string | null; text: string } & WorkflowItemPlacement)
   /** One edge the engine traversed: the graph's own step, so it belongs to no node. */
   | ({ type: "edge"; node: null } & WorkflowEdgeStep);
 
@@ -166,15 +179,29 @@ class NodeLines {
   }
 }
 
+/** One visit to one node: where its frames land, and where the visit sits among the run's calls. */
+interface VisitSlot {
+  node: string | null;
+  lines: NodeLines;
+  /** This visit's own key, handed out in the order the visits opened. */
+  visit: number;
+  /** The key of the call visit this one was made inside; null for a visit at root. */
+  section: number | null;
+}
+
 /** One entry of a connection's display order: one visit to one node, or one transition the graph recorded. */
-type Slot = { node: string | null; lines: NodeLines } | { event: WorkflowDisplayItem };
+type Slot = VisitSlot | { event: WorkflowDisplayItem };
 
 export class StreamView {
   private readonly order: Slot[] = [];
   /** The visit each node's frames route to now. A dispatch replaces it; nothing writes to a past one. */
-  private readonly visits = new Map<string | null, NodeLines>();
-  /** The unnamed text channel names no node: it belongs to the node this connection last saw. */
-  private source: string | null = null;
+  private readonly visits = new Map<string | null, VisitSlot>();
+  /** The node each scope's frames named last: a scope's unnamed traffic belongs to that node. */
+  private readonly sources = new Map<string, string>();
+  /** Whether any frame named a call. Unnamed traffic of a composed run belongs to no node. */
+  private composed = false;
+  /** The key the next opened visit gets. */
+  private nextVisit = 0;
 
   apply(frame: SseFrame): FrameEffect {
     const { event, data } = frame;
@@ -197,9 +224,12 @@ export class StreamView {
       return { ...effect, changed: true };
     }
     const named = field(payload, "node_id");
-    if (named !== undefined) this.source = named;
-    const node = named ?? this.source;
-    let lines = this.visitFor(node);
+    // A composed run names the call its frame was made inside, and the node's address says the same
+    // thing, so a frame that names no scope explicitly is still read as root or as a call's own traffic.
+    const scope = field(payload, "scope") ?? enclosingScopeOf(named);
+    if (scope !== "") this.composed = true;
+    if (named !== undefined) this.sources.set(scope, named);
+    let slot = this.visitFor(named ?? this.sourceIn(scope), scope);
     const lifecycle = event === null ? undefined : LIFECYCLE.get(event);
     effect.lifecycle = lifecycle !== undefined;
 
@@ -208,22 +238,28 @@ export class StreamView {
       // what the last visit streamed is not this one's prefix, and what it produced is its own section of
       // the run's history. Traffic that outran a node's first lifecycle frame is the out-of-order case,
       // not a visit, so that first frame reports its state on the section the traffic arrived in.
-      if ((lifecycle === "dispatched" || lifecycle === "retry") && lines.status !== undefined) {
-        lines = this.beginVisit(node);
+      if ((lifecycle === "dispatched" || lifecycle === "retry") && slot.lines.status !== undefined) {
+        slot = this.beginVisit(slot.node, scope);
       }
-      lines.status = lifecycle;
+      slot.lines.status = lifecycle;
       // The status change is the change; the completion value is taken for the entry it adds, if any.
-      if (lifecycle === "completed") lines.showResult(completedText(payload));
+      if (lifecycle === "completed") slot.lines.showResult(completedText(payload));
       effect.changed = true;
     } else if (event === null) {
-      effect.changed = lines.append("raw", data);
+      effect.changed = slot.lines.append("raw", data);
     } else if (event === PROGRESS) {
-      effect.changed = applyProgress(lines, payload);
+      effect.changed = applyProgress(slot.lines, payload);
     }
     return effect;
   }
 
   snapshot(): WorkflowDisplayItem[] {
+    // A visit opens a call section once a visit has been made inside it, and only the entries of the
+    // call's own visit carry its key. A flat run opens no section, so its entries carry no placement key.
+    const opened = new Set<number>();
+    for (const slot of this.order) {
+      if (!("event" in slot) && slot.section !== null) opened.add(slot.section);
+    }
     const items: WorkflowDisplayItem[] = [];
     for (const slot of this.order) {
       if ("event" in slot) {
@@ -231,12 +267,16 @@ export class StreamView {
         continue;
       }
       const { node, lines } = slot;
-      if (lines.status) items.push({ type: "node-status", node, status: lines.status });
+      const place = {
+        ...(slot.section === null ? {} : { section: slot.section }),
+        ...(opened.has(slot.visit) ? { sectionId: slot.visit } : {}),
+      };
+      if (lines.status) items.push({ type: "node-status", node, status: lines.status, ...place });
       for (const produced of lines.items()) {
         items.push(
           produced.type === "text"
-            ? { type: "text", node, text: produced.text }
-            : { type: "activity", node, activity: produced.activity },
+            ? { type: "text", node, text: produced.text, ...place }
+            : { type: "activity", node, activity: produced.activity, ...place },
         );
       }
     }
@@ -244,17 +284,47 @@ export class StreamView {
   }
 
   /** The visit a node's frames go to now: the one already open for it, or a first one. */
-  private visitFor(node: string | null): NodeLines {
-    return this.visits.get(node) ?? this.beginVisit(node);
+  private visitFor(node: string | null, scope: string): VisitSlot {
+    return this.visits.get(node) ?? this.beginVisit(node, scope);
   }
 
-  /** A new visit to a node: its own section of the display order, where the frames that follow it land. */
-  private beginVisit(node: string | null): NodeLines {
-    const lines = new NodeLines();
-    this.visits.set(node, lines);
-    this.order.push({ node, lines });
-    return lines;
+  /**
+   * A new visit to a node: its own section of the display order, where the frames that follow it land.
+   * A visit made inside a call belongs to the visit that call is on now; a call no frame has named yet
+   * opens no section, so this visit stays at root rather than under a header nothing dispatched.
+   */
+  private beginVisit(node: string | null, scope: string): VisitSlot {
+    const call = scope === "" ? undefined : this.visits.get(scope);
+    const slot: VisitSlot = {
+      node,
+      lines: new NodeLines(),
+      visit: this.nextVisit++,
+      section: call?.visit ?? null,
+    };
+    this.visits.set(node, slot);
+    this.order.push(slot);
+    return slot;
   }
+
+  /**
+   * The node a scope's unnamed traffic belongs to: the node that scope named last. A frame carrying no
+   * scope at all - a raw chunk - is root traffic, and in a composed run that is every scope at once,
+   * so it is shown unattributed rather than guessed onto the last node the run happened to name.
+   */
+  private sourceIn(scope: string): string | null {
+    if (scope === "" && this.composed) return null;
+    return this.sources.get(scope) ?? null;
+  }
+}
+
+/**
+ * The call a node's address sits inside: everything before its last `.`. A newly authored node id holds
+ * no `.`, so a bare address is a root node sitting inside no call.
+ */
+function enclosingScopeOf(address: string | undefined): string {
+  if (address === undefined) return "";
+  const separator = address.lastIndexOf(".");
+  return separator === -1 ? "" : address.slice(0, separator);
 }
 
 /**
@@ -427,30 +497,117 @@ export function displayRows(items: readonly WorkflowDisplayItem[], theme: Theme)
  */
 export type WorkflowDetailRow =
   | { kind: "node"; state: WorkflowNodeStatus; title: string }
+  /** The header of one call's section: the call's own state, named as the call whose visits follow it. */
+  | { kind: "call"; state: WorkflowNodeStatus; title: string }
   | { kind: "text"; text: string }
   | { kind: "tool"; tool: string }
   | { kind: "entry"; line: string };
+
+/** How the surface that paints a run's rows shows its call sections. */
+export interface WorkflowDetailOptions {
+  /** Show the visits made inside each call. Defaults to shown, so a surface with no way to unfold a
+   * section never hides what the run delivered. */
+  expanded?: boolean;
+}
+
+/** The rows of one entry of the display order, and the sections nested among them. */
+type Entry = WorkflowDetailRow | Section;
+
+/** One call visit: its own header and answer, and everything the visits inside it produced. */
+interface Section {
+  /** The call's own state row, spelled as the header of its section. */
+  header?: WorkflowDetailRow;
+  /** What the call itself produced: the answer it came back with, which is no part of the child run. */
+  readonly own: WorkflowDetailRow[];
+  /** The rows of the visits made inside this call, in the order they arrived. */
+  readonly inner: Entry[];
+}
+
+const isSection = (entry: Entry): entry is Section => "inner" in entry;
 
 /**
  * The rows a run's details view shows: one per visit to a node that reported a state, then the replies
  * and the calls of that visit under it, and a row of its own for every entry nothing groups. A reply and
  * a call keep their own kind, so the surface showing them can render a reply as the Markdown it was
- * written in and a call as the call row it is, grouped like any other call the reader watches. Text is
- * sanitised here, so the surface painting these rows owns colour.
+ * written in and a call as the call row it is, grouped like any other call the reader watches. A visit
+ * made inside a call is shown inside that call's section, gathered by the address the frames named
+ * rather than by where the rows landed, because a composed run may deliver them interleaved; folding the
+ * section leaves the call's own two rows and hides the visits inside it. Text is sanitised here, so the
+ * surface painting these rows owns colour.
  */
-export function detailRows(items: readonly WorkflowDisplayItem[]): WorkflowDetailRow[] {
-  const rows: WorkflowDetailRow[] = [];
+export function detailRows(
+  items: readonly WorkflowDisplayItem[],
+  options: WorkflowDetailOptions = {},
+): WorkflowDetailRow[] {
+  const expanded = options.expanded ?? true;
   const headed = new Set<string>();
+  const sections = new Map<number, Section>();
+  const root: Entry[] = [];
+
+  /** The section a visit opens, placed among the rows of the section that encloses it. */
+  const sectionFor = (key: number, among: Entry[]): Section => {
+    const known = sections.get(key);
+    if (known !== undefined) return known;
+    const opened: Section = { own: [], inner: [] };
+    sections.set(key, opened);
+    among.push(opened);
+    return opened;
+  };
+
+  /** Where a visit's rows belong: inside its call's section, or at the root of the run. */
+  const groupFor = (key: number | undefined): Entry[] => (key === undefined ? root : sectionFor(key, root).inner);
+
   for (const item of items) {
-    if (item.type === "node-status") {
-      if (item.node !== null) headed.add(item.node);
-      rows.push({ kind: "node", state: item.status, title: plainText(displayLineFor(item)) });
+    const row = detailRowOf(item, headed);
+    // A transition the graph made names no node, so it sits in no visit and in no call's section: it shows
+    // among the rows it reached this connection between, as it always did.
+    if (item.type === "edge") {
+      root.push(row);
       continue;
     }
-    const grouped = item.node !== null && headed.has(item.node);
-    if (grouped && item.type === "text") rows.push({ kind: "text", text: plainText(item.text) });
-    else if (grouped && item.type === "activity") rows.push({ kind: "tool", tool: plainText(item.activity) });
-    else rows.push({ kind: "entry", line: plainText(displayLineFor(item)) });
+    if (item.sectionId === undefined) {
+      groupFor(item.section).push(row);
+      continue;
+    }
+    const section = sectionFor(item.sectionId, groupFor(item.section));
+    // A call's own state row is the section's header, wherever its frame reached this connection; a call
+    // that reported no state still shows what ran inside it and what it answered with, under no header.
+    if (row.kind === "call" && section.header === undefined) section.header = row;
+    else section.own.push(row);
   }
+
+  const rows: WorkflowDetailRow[] = [];
+  const emit = (entries: readonly Entry[]): void => {
+    for (const entry of entries) {
+      if (!isSection(entry)) {
+        rows.push(entry);
+        continue;
+      }
+      if (entry.header !== undefined) rows.push(entry.header);
+      if (expanded) emit(entry.inner);
+      rows.push(...entry.own);
+    }
+  };
+  emit(root);
   return rows;
+}
+
+/**
+ * One entry as the details view spells it. A visit that opens a call section spells its own state row as
+ * that section's header: the reader is looking at a call, and a row saying only `build dispatched` would
+ * not say so.
+ */
+function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>): WorkflowDetailRow {
+  if (item.type === "node-status") {
+    if (item.node !== null) headed.add(item.node);
+    if (item.sectionId !== undefined && item.node !== null) {
+      const status = NODE_STATUS[item.status];
+      return { kind: "call", state: item.status, title: `${status.mark} call ${plainText(item.node)} ${status.word}` };
+    }
+    return { kind: "node", state: item.status, title: plainText(displayLineFor(item)) };
+  }
+  const grouped = item.node !== null && headed.has(item.node);
+  if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };
+  if (grouped && item.type === "activity") return { kind: "tool", tool: plainText(item.activity) };
+  return { kind: "entry", line: plainText(displayLineFor(item)) };
 }

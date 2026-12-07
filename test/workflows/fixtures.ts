@@ -296,6 +296,41 @@ function renameNode(frame: string, node: string): string {
 }
 
 /**
+ * The identity a composed run stamps beside the node a frame names. `scope` is the address of the call
+ * whose visit the frame was made inside, and `dispatch` the visit's own dispatch number.
+ */
+export interface FrameVisit {
+  /** The enclosing call's address. Absent at root, exactly as the engine omits it there. */
+  scope?: string;
+  /** The visit's dispatch number, run-monotone. */
+  dispatch?: number;
+}
+
+/**
+ * A captured frame as a composed run sends it: `node_id` carries the node's `.`-joined address, and
+ * `visit` adds the identity keys a scoped run stamps. No captured run called a definition, so the
+ * address separator and both keys are contract-confirmed from
+ * `tasks/composable-workflows/engine-resolution.md` (§Identity, §Interface) the way `edgeFrame`'s
+ * condition is; every other byte of the frame stays the captured one.
+ */
+export function addressed(frame: string, address: string, visit: FrameVisit = {}): string {
+  const lines = frame.split("\n").filter((line) => line.startsWith("data:"));
+  if (lines.length !== 1) throw new Error(`a frame to address needs one data line, this has ${lines.length}`);
+  const line = lines[0]!;
+  const payload = JSON.parse(line.replace(/^data: ?/, "")) as unknown;
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("the captured frame's payload is no object to address");
+  }
+  const stamped = {
+    ...payload,
+    node_id: address,
+    ...(visit.scope === undefined ? {} : { scope: visit.scope }),
+    ...(visit.dispatch === undefined ? {} : { dispatch: visit.dispatch }),
+  };
+  return frame.replace(line, () => `data: ${JSON.stringify(stamped)}`);
+}
+
+/**
  * A raw text chunk on the unnamed channel: no event name, no id, never persisted. This is the
  * captured single-line shape; a multi-line payload arrives as `CHUNK_MULTILINE`.
  */
