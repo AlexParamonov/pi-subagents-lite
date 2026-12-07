@@ -62,8 +62,9 @@ the structured 422 refusals - are a separate corpus in `repository-workflow/`, w
   `tasks/composable-workflows/engine-resolution.md` (Identity, Interface), the same standing as
   `edgeFrame`'s `edge.condition`; every other byte of the frame stays the captured one. The server's own
   writer agrees: `node_progress_payload/1` matches on `node_id` and `step` and writes `scope` as the
-  address's prefix, so no progress frame names a scope without naming a node, and a fixture that hands the
-  view one is testing a frame no run can send.
+  address's prefix, so no progress frame names a scope without naming a node. No fixture hands the view one as
+  producer output; the one test that does hands it as the inadmissible frame it is, to pin that a frame naming
+  no node decides nothing about the run's shape.
 - The `steering_intervention` frame here is the turn-steering step, whose `detail` is the rule that
   fired (`reason: repeated_tool_call`). The cap state `cap_reached` is only ever *suppressed*: it
   goes to telemetry and never reaches a progress frame, so it is not a value this surface produces.

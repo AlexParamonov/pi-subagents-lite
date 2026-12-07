@@ -492,6 +492,27 @@ describe("a run whose graph calls a definition", () => {
     ]);
   });
 
+  it("leaves a run's shape to the frames that name a node, not to one naming only a scope", () => {
+    const view = new StreamView();
+
+    deliver(
+      view,
+      named("node_dispatched", "analysis"),
+      // A payload naming a scope and no node is no frame this contract produces: `node_progress_payload/1`
+      // matches on `node_id` and `step` and derives `scope` from that address. It is here for the view's
+      // own rule, that a frame naming no node decides nothing about the run it arrives in.
+      frame("node_progress", JSON.stringify({ scope: "analysis" })),
+      chunk("Inspecting the repository"),
+    );
+
+    // The run named no call, so it is a flat run: the nameless chunk after that frame still belongs to the
+    // node that named itself, and no entry carries a section key.
+    expect(view.snapshot()).toStrictEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "Inspecting the repository" },
+    ]);
+  });
+
   it("shows one row for a composed turn the stream delivered unnamed as well as named", () => {
     const view = new StreamView();
 

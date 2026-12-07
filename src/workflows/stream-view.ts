@@ -226,7 +226,9 @@ export class StreamView {
     const named = field(payload, "node_id");
     // A composed run names the call its frame was made inside, and the node's address says the same
     // thing, so a frame that names no scope explicitly is still read as root or as a call's own traffic.
-    const scope = field(payload, "scope") ?? enclosingScopeOf(named);
+    // Only a frame naming a node names a scope, which the producer derives from that address, so one
+    // naming a scope and no node decides nothing here — including whether this run is composed.
+    const scope = named === undefined ? "" : (field(payload, "scope") ?? enclosingScopeOf(named));
     if (scope !== "") this.composed = true;
     // Traffic naming no node is the raw chunk channel, which carries no address and no scope, and every
     // text-bearing scoped frame names its node: a composed run's nameless copy of a turn its nodes also
