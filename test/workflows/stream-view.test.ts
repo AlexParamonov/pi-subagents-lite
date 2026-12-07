@@ -485,7 +485,8 @@ describe("a run whose graph calls a definition", () => {
 
     // A root frame stamps its own visit number and no scope, and a visit number says nothing this view
     // renders: a run that never named a call shows exactly the entries it showed before the key existed.
-    expect(view.snapshot()).toEqual([
+    // Strictly, so a key the run leaves unset cannot ride along as `undefined` and still pass.
+    expect(view.snapshot()).toStrictEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ]);
@@ -729,9 +730,10 @@ describe("a run whose graph calls a definition", () => {
     );
     const items = view.snapshot();
 
-    // Nothing opened a section, so there is no section to name and nothing for the fold to hide.
+    // Nothing opened a section, so there is no section to name and nothing for the fold to hide, and no
+    // row carries a key a section would be gathered by.
     expect(detailRows(items, { expanded: false })).toEqual(detailRows(items));
-    expect(detailRows(items)).toEqual([
+    expect(detailRows(items)).toStrictEqual([
       { kind: "node", state: "completed", title: "\u2713 analysis completed" },
       { kind: "tool", tool: RECORDED.toolName },
       { kind: "text", text: RECORDED.fullTurnText },
