@@ -91,7 +91,7 @@ One graph node that runs another Workflow definition inside the same run: same w
 _Avoid_: Child run, sub-workflow, nested workflow
 
 **Call section**:
-One **Workflow call**'s section of a run's details view: a header row written `▶ call build dispatched`, holding every visit made inside that call visit, gathered by address rather than by where the rows happened to land, and folded by pi's tool-output flag. Two calls of one definition, and each round of a loop over one call, get one section each. A run's nameless text is never routed to a node while more than one scope is in play: it is shown unattributed. A flat run has no call and shows no section.
+One **Workflow call**'s section of a run's details view: a header row written `▶ call build dispatched`, holding every visit made inside that call visit, gathered by address rather than by where the rows happened to land, and folded by pi's tool-output flag. Two calls of one definition, and each round of a loop over one call, get one section each. A composed run shows no text it cannot name: the nameless chunk channel is neither routed to a node nor shown beside one. A flat run has no call and shows no section.
 _Avoid_: Scope box, child panel, call group
 
 ### Worktrees

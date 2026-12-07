@@ -491,54 +491,53 @@ describe("a run whose graph calls a definition", () => {
     ]);
   });
 
-  it("shows an unnamed chunk of a composed run unattributed, never on the last node the run named", () => {
+  it("shows one row for a composed turn the stream delivered unnamed as well as named", () => {
     const view = new StreamView();
 
     deliver(
       view,
       named("node_dispatched", "build"),
       named("node_dispatched", "build.review"),
-      step("tool-call", "build.review", { scope: "build", dispatch: 7 }),
+      // The three surfaces one streaming turn reaches this connection on, in the order the producer
+      // writes them (`SessionExecutor.deliver_content_delta` then the turn's completion): the unnamed
+      // chunk, the coalesced delta batch, the turn's whole text.
       chunk(RECORDED.chunkText),
+      step("text-delta", "build.review", { scope: "build", dispatch: 7 }),
+      step("full-turn", "build.review", { scope: "build", dispatch: 7 }),
     );
 
-    // The chunk names no node and no scope, and a composed run has two scopes in play: the call's and
-    // its caller's. Whichever node it came from, this connection cannot tell, so no node is claimed.
+    // The two scoped frames name the node the turn belongs to and carry its text at two granularities,
+    // which is one turn shown once. The unnamed chunk carries no node and no scope, and says nothing the
+    // named frames do not, so it adds no second row of the same reply.
     expect(view.snapshot()).toEqual([
       { type: "node-status", node: "build", status: "dispatched", sectionId: 0 },
       { type: "node-status", node: "build.review", status: "dispatched", section: 0 },
-      { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
-      { type: "text", node: null, text: RECORDED.chunkText },
+      { type: "text", node: "build.review", text: RECORDED.fullTurnText, section: 0 },
     ]);
   });
 
-  it("keeps a scope's unnamed traffic on the node that scope named last, not on the last node seen", () => {
+  it("keeps a composed run's unnamed chunks out of its rows, however far apart they arrive", () => {
     const view = new StreamView();
 
     deliver(
       view,
       named("node_dispatched", "build"),
       named("node_dispatched", "build.review"),
+      chunk("alpha"),
       step("tool-call", "build.review", { scope: "build", dispatch: 7 }),
+      chunk("beta"),
       named("node_dispatched", "analysis"),
-      chunk("Root traffic of the run's own graph."),
-      // A progress frame naming its call but no node: no capture holds one, and the rule that a scope's
-      // unnamed traffic belongs to that scope's own node has to be answered against it.
-      frame(
-        "node_progress",
-        JSON.stringify({ step: "llm_response", scope: "build", detail: { text: "In the call." } }),
-      ),
+      chunk("gamma"),
     );
 
-    // The text belongs to `build.review`, which is the node that scope named last, and not to `analysis`,
-    // which is the node the run named last. The root chunk names no scope at all, so it names no node.
+    // Three deliveries of nameless text, spread over both scopes the run has in play: none of them is
+    // shown, and none of them is joined with another into one row sitting where the first arrived.
+    // The run's own graph keeps its own rows, named by the frames that name it.
     expect(view.snapshot()).toEqual([
       { type: "node-status", node: "build", status: "dispatched", sectionId: 0 },
       { type: "node-status", node: "build.review", status: "dispatched", section: 0 },
       { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
-      { type: "text", node: "build.review", text: "In the call.", section: 0 },
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "text", node: null, text: "Root traffic of the run's own graph." },
     ]);
   });
   it("shows a call as one section holding the visits made inside it", () => {

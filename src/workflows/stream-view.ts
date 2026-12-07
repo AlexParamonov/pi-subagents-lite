@@ -196,9 +196,9 @@ export class StreamView {
   private readonly order: Slot[] = [];
   /** The visit each node's frames route to now. A dispatch replaces it; nothing writes to a past one. */
   private readonly visits = new Map<string | null, VisitSlot>();
-  /** The node each scope's frames named last: a scope's unnamed traffic belongs to that node. */
-  private readonly sources = new Map<string, string>();
-  /** Whether any frame named a call. Unnamed traffic of a composed run belongs to no node. */
+  /** The node the run named last at root: a flat run's nameless traffic belongs to it. */
+  private source: string | null = null;
+  /** Whether any frame named a call. Once one has, this view shows no traffic it cannot name. */
   private composed = false;
   /** The key the next opened visit gets. */
   private nextVisit = 0;
@@ -228,8 +228,12 @@ export class StreamView {
     // thing, so a frame that names no scope explicitly is still read as root or as a call's own traffic.
     const scope = field(payload, "scope") ?? enclosingScopeOf(named);
     if (scope !== "") this.composed = true;
-    if (named !== undefined) this.sources.set(scope, named);
-    let slot = this.visitFor(named ?? this.sourceIn(scope), scope);
+    // Traffic naming no node is the raw chunk channel, which carries no address and no scope, and every
+    // text-bearing scoped frame names its node: a composed run's nameless copy of a turn its nodes also
+    // deliver by name is shown nowhere rather than claimed for a node or left to gather in one row.
+    if (named === undefined && this.composed) return effect;
+    if (named !== undefined) this.source = named;
+    let slot = this.visitFor(named ?? this.source, scope);
     const lifecycle = event === null ? undefined : LIFECYCLE.get(event);
     effect.lifecycle = lifecycle !== undefined;
 
@@ -304,16 +308,6 @@ export class StreamView {
     this.visits.set(node, slot);
     this.order.push(slot);
     return slot;
-  }
-
-  /**
-   * The node a scope's unnamed traffic belongs to: the node that scope named last. A frame carrying no
-   * scope at all - a raw chunk - is root traffic, and in a composed run that is every scope at once,
-   * so it is shown unattributed rather than guessed onto the last node the run happened to name.
-   */
-  private sourceIn(scope: string): string | null {
-    if (scope === "" && this.composed) return null;
-    return this.sources.get(scope) ?? null;
   }
 }
 

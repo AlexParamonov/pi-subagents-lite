@@ -14,14 +14,20 @@ A local node name is not an address: two calls of one definition both have a nod
 loop brings a call back with the same address it had. The display already keys a visit by the name its
 frames carry, so once `node_id` is an address, address-prefix grouping gives the child's rows to the right
 call for free, and the visit that a dispatch frame opened is what separates one call visit from the next.
-`scope` states the same enclosing call on the frames that carry it, so the read is one field and, for a
-frame that names a scope but no node, its traffic stays with the node *that* scope named last — never with
-the last node the run happened to name, which in a composed run may belong to another call entirely.
+`scope` states the same enclosing call on the frames that carry it, so the read is one field. Every frame
+this view reads text from names its node: the server's `node_progress_payload/1` matches on `node_id` and
+`step` and writes `scope` as that address's own prefix, so a frame naming a scope and no node is no frame a
+run can send, and there is no per-scope "node this scope named last" to keep.
 
 Traffic that names no node at all (the raw chunk channel) carries no address and no scope. In a flat run it
-still goes to the last node seen, as it always did. In a composed run, where the run's own graph and a call
-are both in play, that channel is shown unattributed: naming the nearest node would attribute a child's
-words to its caller, or the reverse, and the reader has no way to tell that the view guessed.
+still goes to the last node seen, as it always did. In a composed run it is not shown: the run's own graph
+and a call are both in play, so naming the nearest node would attribute a child's words to its caller, or
+the reverse. Nor is it shown as unattributed text of its own: the producer writes that channel as an extra
+copy of what the streaming node also delivers by name — coalesced `llm_delta` batches, then one
+`llm_response` closing the turn — so an unattributed row is the same reply twice, in the details view, on
+the tool's card and in the rows the tool publishes. What a reader loses is the unnamed live copy: a composed
+run's text arrives at the batch's cadence rather than the chunk's. A node that streams nothing at all still
+answers with the value its completion frame carries, so no content goes missing on any path.
 
 ## Trade-off
 
