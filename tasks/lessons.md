@@ -43,6 +43,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Register teardown-visible state, callback state included, before the first callback or `await` that can reach it.
 - A fire-and-forget promise still needs observable failure handling. Catch at event-listener boundaries and remove tracked work on either fulfillment or rejection.
 - Render a producer's value as the subject its own record names it about. An engine's edge `condition_result` is the authored predicate's boolean, so spelling it `gate = true` claims a verdict about the gate node the frame never carried: on a `gate_failed` edge it is true *because* that verdict was false. Carry the predicate beside the boolean and attribute it to the predicate; where a frame names no predicate, state no verdict.
+- A key one request body strips as client-owned must be stripped at every depth that body carries the same shape, because a nested copy is neither validated nor routed by the code that owns the root's copy. Extract the strip into one helper that each depth calls, and let the fixture declare the key in every file it writes so an exact-body assertion proves absence at each depth rather than at the root alone.
 
 ## UI, rendering, and caches
 
