@@ -1,6 +1,7 @@
 /**
  * workflow-registry.test.ts — Per-call Workflow resolution: the listing session start builds, the
- * one rescan on an unknown name, and the re-read of the named file from current disk (US-31/US-32).
+ * one rescan on an unknown name, and the re-read of the named file from current disk (US-31/US-32),
+ * plus the walk of the named dependencies a reached definition calls.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -150,5 +151,189 @@ describe("Workflow resolution", () => {
     // Three folders (global .agents, global .pi, project), one round: a second round would rebuild the tool schema on every call.
     await resolveWorkflow("audti", warn);
     expect(scans).toHaveBeenCalledTimes(3);
+  });
+});
+
+/** A root whose nodes only call other definitions, as the composition contract authors them. */
+function caller(name: string, calls: readonly string[]): string {
+  const nodes = calls.map((called, index) => `  - id: call-${index}\n    workflow: ${called}\n`).join("");
+  return `name: ${name}\ndescription: Composed root\nnodes:\n${nodes}edges: []\nentry_node: call-0\n`;
+}
+
+/** A leaf definition: nothing it calls, one node named after itself. */
+function leaf(name: string): string {
+  return `name: ${name}\ndescription: Leaf ${name}\nnodes:\n  - id: ${name}-leaf\nedges: []\nentry_node: ${name}-leaf\n`;
+}
+
+function bundleOf(resolution: WorkflowResolution): Record<string, Record<string, unknown>> {
+  if (resolution.kind !== "resolved") throw new Error(`expected a resolved workflow, got ${resolution.kind}`);
+  return resolution.dependencies;
+}
+
+describe("Workflow dependency composition", () => {
+  it("resolves a called workflow into the bundle beside the root definition", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["simple_builder"]));
+    write("global", "simple-builder.yaml", leaf("simple_builder"));
+    await scanWorkflows(warn);
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(resolution).toMatchObject({
+      kind: "resolved",
+      definition: { name: "build_issue" },
+      dependencies: {
+        simple_builder: {
+          name: "simple_builder",
+          description: "Leaf simple_builder",
+          nodes: [{ id: "simple_builder-leaf" }],
+          edges: [],
+          entry_node: "simple_builder-leaf",
+        },
+      },
+    });
+  });
+
+  it("reaches every named dependency and leaves unreferenced definitions off the bundle", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["simple_review"]));
+    write("global", "simple-review.yaml", caller("simple_review", ["judge"]));
+    write("global", "judge.yaml", leaf("judge"));
+    write("global", "orphan.yaml", leaf("orphan_review"));
+    await scanWorkflows(warn);
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(definitionOf(resolution).name).toBe("build_issue");
+    expect(Object.keys(bundleOf(resolution)).sort()).toEqual(["judge", "simple_review"]);
+  });
+
+  it("reaches a dependency through the folder that wins its name", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
+    write("global", "helper.yaml", leaf("helper"));
+    write("project", "helper.yml", leaf("helper").replaceAll("helper-leaf", "project-helper-leaf"));
+    await scanWorkflows(warn);
+
+    const reached = bundleOf(await resolveWorkflow("build_issue", warn));
+
+    // Whole-file replacement: the losing folder contributes no node and no entry point.
+    expect(reached.helper).toEqual({
+      name: "helper",
+      description: "Leaf helper",
+      nodes: [{ id: "project-helper-leaf" }],
+      edges: [],
+      entry_node: "project-helper-leaf",
+    });
+  });
+
+  it("reads the dependency file again for the next call", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
+    const dependency = write("global", "helper.yaml", leaf("helper"));
+    await scanWorkflows(warn);
+    const first = bundleOf(await resolveWorkflow("build_issue", warn));
+
+    writeFileSync(dependency, leaf("helper").replaceAll("helper-leaf", "helper-leaf-v2"));
+    const second = bundleOf(await resolveWorkflow("build_issue", warn));
+
+    expect(JSON.stringify(first.helper)).toContain('helper-leaf"');
+    expect(JSON.stringify(second.helper)).toContain("helper-leaf-v2");
+  });
+
+  it("rescans once when a called name is new, and says the listing changed", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
+    await scanWorkflows(warn);
+    write("global", "helper.yaml", leaf("helper"));
+    const scans = vi.spyOn(fs.promises, "readdir");
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(resolution).toMatchObject({ kind: "resolved", listingChanged: true });
+    expect(Object.keys(bundleOf(resolution))).toEqual(["helper"]);
+    // One rescan round (three folders) covers every name this launch reached.
+    expect(scans).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses a workflow that calls a definition no folder declares", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["simple_builder"]));
+    await scanWorkflows(warn);
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(resolution).toMatchObject({
+      kind: "missing-dependency",
+      workflow: "build_issue",
+      dependency: "simple_builder",
+      available: ["build_issue"],
+      listingChanged: false,
+    });
+  });
+
+  it("refuses a dependency whose file stopped declaring its name", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
+    const dependency = write("global", "helper.yaml", leaf("helper"));
+    await scanWorkflows(warn);
+    writeFileSync(dependency, leaf("renamed-helper"));
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(resolution).toMatchObject({
+      kind: "missing-dependency",
+      workflow: "build_issue",
+      dependency: "helper",
+      available: ["build_issue", "renamed-helper"],
+      listingChanged: true,
+    });
+  });
+
+  it("refuses a dependency cycle that comes back to the selected workflow", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
+    write("global", "helper.yaml", caller("helper", ["build_issue"]));
+    await scanWorkflows(warn);
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(resolution).toMatchObject({ kind: "cycle", path: ["build_issue", "helper", "build_issue"] });
+  });
+
+  it("refuses a workflow that calls itself", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["build_issue"]));
+    await scanWorkflows(warn);
+
+    const resolution = await resolveWorkflow("build_issue", warn);
+
+    expect(resolution).toMatchObject({ kind: "cycle", path: ["build_issue", "build_issue"] });
+  });
+
+  it("accepts a definition called twice and resolves it once", async () => {
+    write("global", "root.yaml", caller("root", ["left", "right"]));
+    write("global", "left.yaml", caller("left", ["shared"]));
+    write("global", "right.yaml", caller("right", ["shared"]));
+    const shared = write("global", "shared.yaml", leaf("shared"));
+    await scanWorkflows(warn);
+    const reads = vi.spyOn(fs.promises, "readFile");
+
+    const resolution = await resolveWorkflow("root", warn);
+
+    expect(Object.keys(bundleOf(resolution)).sort()).toEqual(["left", "right", "shared"]);
+    const sharedReads = reads.mock.calls.filter(([path]) => path === shared);
+    expect(sharedReads).toHaveLength(1);
+  });
+
+  it("submits declarations it cannot read as references to the endpoint's own validation", async () => {
+    // A `workflow` value that is not a name: a number, a mapping, blank text. None names a
+    // dependency, and none stops resolution - graph validity is the endpoint's schema check.
+    write(
+      "global",
+      "a-root.yaml",
+      'name: a-root\nnodes:\n  - id: a\n    workflow: 42\n  - id: b\n    workflow:\n      name: helper\n  - id: c\n    workflow: "   "\n',
+    );
+    // A document whose `nodes` is no list at all is still the root's own shape problem.
+    write("global", "b-root.yaml", "name: b-root\nnodes: 3\n");
+    await scanWorkflows(warn);
+
+    for (const name of ["a-root", "b-root"]) {
+      const resolution = await resolveWorkflow(name, warn);
+
+      expect(resolution.kind).toBe("resolved");
+      expect(bundleOf(resolution)).toEqual({});
+    }
   });
 });

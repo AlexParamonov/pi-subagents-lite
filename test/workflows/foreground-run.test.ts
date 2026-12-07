@@ -1681,6 +1681,42 @@ describe("workflow preview", () => {
   });
 });
 
+describe("composed workflow submission", () => {
+  /** A root whose nodes only call other definitions, as the composition contract authors them. */
+  function caller(name: string, calls: readonly string[]): string {
+    const nodes = calls.map((called, index) => `  - id: call-${index}\n    workflow: ${called}\n`).join("");
+    return `name: ${name}\ndescription: Composed root\nnodes:\n${nodes}edges: []\nentry_node: call-0\n`;
+  }
+
+  it("refuses a missing called definition before anything is sent", async () => {
+    const remote = await server();
+    write(join(ws.agentDir, "workflows", "build-issue.yaml"), caller("build_issue", ["simple_builder"]));
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const report = await outcome(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(report.isError).toBe(true);
+    expect(report.text).toContain("simple_builder");
+    expect(remote.requests, "a graph that cannot be complete is never submitted").toEqual([]);
+  });
+
+  it("refuses a dependency cycle before anything is sent", async () => {
+    const remote = await server();
+    write(join(ws.agentDir, "workflows", "build-issue.yaml"), caller("build_issue", ["helper"]));
+    write(join(ws.agentDir, "workflows", "helper.yaml"), caller("helper", ["build_issue"]));
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const report = await outcome(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(report.isError).toBe(true);
+    expect(report.text).toMatch(/cycle/i);
+    expect(report.text).toContain("helper");
+    expect(remote.requests, "a cyclic graph is refused, not run until it recurses").toEqual([]);
+  });
+});
+
 describe("workflow cancellation and shutdown", () => {
   it("sends no request for an already interrupted call", async () => {
     const remote = await server();

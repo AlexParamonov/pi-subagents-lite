@@ -26,6 +26,7 @@ import { resolveWorkflowEndpoint } from "./endpoints.ts";
 import { createWorkflowClient } from "./workflow-client.ts";
 import { runWorkflow } from "./workflow-run.ts";
 import { formatWorkflowListing, getWorkflowListing, resolveWorkflow } from "./workflow-registry.ts";
+import type { WorkflowResolution } from "./workflow-registry.ts";
 import { workflowWarningSink } from "./workflow-notices.ts";
 
 /** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
@@ -92,6 +93,8 @@ export async function executeWorkflowTool(
   const resolution = await resolveWorkflow(name, workflowWarningSink(ctx));
   if (resolution.listingChanged) registerWorkflowTool(getPiInstance());
   if (resolution.kind === "not-found") throw new Error(unknownWorkflowMessage(name, resolution.available));
+  if (resolution.kind === "missing-dependency") throw new Error(missingDependencyMessage(resolution));
+  if (resolution.kind === "cycle") throw new Error(cycleMessage(resolution.path));
 
   const workflows = getStore().workflows;
   const endpoint = resolveWorkflowEndpoint(workflows, resolution.definition.endpoint);
@@ -187,13 +190,32 @@ export function renderWorkflowCall(args: Record<string, unknown>, theme: Theme):
 }
 
 function unknownWorkflowMessage(name: string, available: string[]): string {
-  if (available.length === 0) {
-    return (
-      `Unknown workflow "${name}". No workflows are available: add a YAML workflow file to ` +
-      "~/.agents/workflows, the configured agent dir's workflows, <dir>/.pi/workflows in cwd, or <dir>/.agents/workflows in cwd and its ancestors up to the repository root."
-    );
-  }
-  return `Unknown workflow "${name}". Available workflows: ${available.join(", ")}.`;
+  if (available.length === 0) return `Unknown workflow "${name}". ${noWorkflowsHint()}`;
+  return `Unknown workflow "${name}". ${availableList(available)}`;
+}
+
+/** A call the listing cannot honour: name both sides, and what is actually installed now. */
+function missingDependencyMessage(resolution: Extract<WorkflowResolution, { kind: "missing-dependency" }>): string {
+  const hint = resolution.available.length === 0 ? noWorkflowsHint() : availableList(resolution.available);
+  return (
+    `Workflow "${resolution.workflow}" calls workflow "${resolution.dependency}", which is not one of ` +
+    `the available workflows. ${hint}`
+  );
+}
+
+function cycleMessage(path: string[]): string {
+  return `Workflow "${path[0]}" has a dependency cycle: ${path.join(" -> ")}.`;
+}
+
+function availableList(available: string[]): string {
+  return `Available workflows: ${available.join(", ")}.`;
+}
+
+function noWorkflowsHint(): string {
+  return (
+    "No workflows are available: add a YAML workflow file to " +
+    "~/.agents/workflows, the configured agent dir's workflows, <dir>/.pi/workflows in cwd, or <dir>/.agents/workflows in cwd and its ancestors up to the repository root."
+  );
 }
 
 /** Pi renders the call while the arguments stream, so an argument that is not there yet shows nothing. */
