@@ -31,33 +31,47 @@ answers with the value its completion frame carries, so no content goes missing 
 
 ## Trade-off
 
-`node_progress.dispatch` — the visit's own dispatch number — is read by nothing here. A call node runs no
-executor and emits no progress frame, so a call's own dispatch number never reaches this connection, and
-keying a section by it would need `dispatch` on the lifecycle frames, which the wire does not carry (see
-the captured `node_dispatched` in `test/workflows/recorded/replay-completed.sse`). The section is therefore
-keyed by the call's *address plus the visit its dispatch frame opened*, which is the same distinction the
-number would draw, drawn from the frames that do arrive. If a later revision puts the call's own dispatch
-on its lifecycle frames, that becomes the key and nothing else about the grouping changes.
+`dispatch` — the run's own dispatch counter — is read by nothing here, and not because the wire withholds
+it. Every node lifecycle frame carries it: `WorkflowRunner` stamps `dispatch:` on `node_dispatched` and
+`node_complete`, and on a failure the dispatch whose journal line it holds evidence for, and
+`WorkflowEvent.to_map/1` drops the key only when that is nil. A call's own frames are dispatched the same
+way, so the call's number does reach this connection. It keys nothing because the number a frame carries
+names *its own* node's visit — a child's progress frames stamp the child's number — and can therefore never
+name the call's visit around them, so a section keyed on it would still need the call's address to place a
+child's rows. Nothing else in the view has a use for the number. The section is keyed by the call's
+*address plus the visit its dispatch frame opened*: one identity that covers the call's lifecycle rows and
+its children's rows alike.
 
-The header names the call node only, never the definition it calls: no documented frame carries a
-definition name, and inventing a key to read would pin the client to a contract the server has not agreed
-to. A frame key naming it, or the submitted bundle's node-to-definition map, is one field read away from
-`call build → simple_builder`.
+The header names the call node only, never the definition it calls. `workflow_started` does carry the run's
+`workflow_definitions` bundle, beside the node declarations that hold each call node's `workflow`
+reference, so a replayed connection could resolve `build` to the definition it calls; a live connection
+never sees that frame, because the SSE loop forwards only node, terminal and chunk traffic. Naming the
+definition on both paths means the server stamps it on the call node's own frames, and inventing a key to
+read here would pin the client to a contract the server has not agreed to. That one field on the call's
+`node_dispatched` is all that stands between this header and `call build → simple_builder`.
+
+A transition the graph recorded (`edge_evaluated`) is never re-parented into a section. Its `from_node` and
+`to_node` are addresses, so inside a call they do say which graph was walked, but the frame names no call of
+its own and the view keeps no address-to-section lookup for a row that belongs to no visit, so it keeps
+today's row among the run's own rows. The cost is small and real: a step a child's graph took renders after
+the whole enclosing section, so it reads detached from the child that took it.
 
 Collapsing a section reuses pi's tool-output flag (`ctrl+o`), which the run's details view already wires.
 Per-section expansion would need the shared `ConversationViewer` to hold expansion state for rows that are
 no tool call, and that renderer is the Agent's own; the fold a reader already knows is the smaller machine
 for the same question. The call's own answer — the value its completion frame carries — is the call's row,
-not a row of the child run, so folding hides the visits inside and keeps that answer.
+not a row of the child run, so folding hides the visits inside and keeps that answer. That fold is pi's
+default state for tool output, so a folded header says how many rows are behind it: its mark is the call's
+node state, and nothing else distinguished a call that ran a child from one that ran nothing.
 
 ## Considered options
 
 - **Group by adjacency** (a section ends where another node's rows begin) — rejected: a composed run may
   deliver a call's inner traffic on either side of its caller's own node, and interleaving is legal in the
   journal, so adjacency would split one call into as many sections as it was interrupted.
-- **Key a section by `scope` + `dispatch`** — rejected as unsatisfiable from this side (above), and it would
-  have put progress frames of a visit in a different section than that visit's lifecycle frames, because
-  only one of the two names the number.
+- **Key a section by `scope` + `dispatch`** — rejected: the number a frame stamps names that frame's own
+  node visit, never the call's around it, so it would split a visit's progress rows from its lifecycle rows
+  and still need the address to place a child (above).
 - **Show the child's rows flat, indented only by their dotted address** — smaller still, and rejected: the
   caller's contract asks for one named section per call visit, and a loop revisiting one call reads as one
   run-on list of `build.review` rows with no hint of which round produced them.
