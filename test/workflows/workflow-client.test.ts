@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { poll } from "../fixtures.js";
 import {
+  addressed,
   beforeEnd,
   clocked,
   clockedLoopback,
@@ -54,6 +55,7 @@ import {
   textFrame,
   THINKING_MULTILINE,
   type EndpointOptions,
+  type FrameVisit,
   type RecordedResponse,
   type TestEndpoint,
 } from "./fixtures.js";
@@ -64,6 +66,7 @@ import type {
   WorkflowRunRequest,
   WorkflowView,
 } from "../../src/workflows/workflow-client.js";
+import { detailRows } from "../../src/workflows/stream-view.js";
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import {
   CAPTURED_RUN,
@@ -1379,6 +1382,74 @@ describe("monitor display", () => {
     expect(JSON.stringify(snapshots)).not.toContain("never-seen");
     expect(streamRequests(server)).toHaveLength(2);
     expect(streamRequests(server).map((entry) => entry.lastEventId)).toEqual([undefined, undefined]);
+  });
+
+  it("sends the definitions a composed run calls, and shows its child visits inside that call", async () => {
+    // The one seam the two halves of composition meet at: the graph that travels with what it calls
+    // creates the run whose frames name the call address they were made inside. Sent and answered over
+    // one socket, so a pass means the bundle the run went out with is the run whose rows get grouped.
+    const caller = {
+      name: "build_issue",
+      description: "Composed root",
+      entry_node: "call-0",
+      nodes: [{ id: "call-0", workflow: "simple_builder" }],
+      edges: [],
+      endpoint: "release",
+    };
+    const called = {
+      name: "simple_builder",
+      description: "Build with TDD",
+      entry_node: "implement",
+      nodes: [{ id: "implement", params: { task_description: "{{task_description}}" } }],
+      edges: [],
+      endpoint: "release",
+    };
+    // The child's address is the call node's own id joined to the child node's, and its frames name the
+    // call as their scope; the root's name no scope, exactly as the engine stamps them. One visit
+    // identity per node the run named, carried by every frame of that visit.
+    const callVisit: FrameVisit = { dispatch: 6 };
+    const childVisit: FrameVisit = { scope: "call-0", dispatch: 7 };
+    const stream =
+      addressed(lifecycle("node_dispatched", "call-0"), "call-0", callVisit) +
+      addressed(lifecycle("node_dispatched", "call-0.implement"), "call-0.implement", childVisit) +
+      addressed(progressFrame("tool-call", undefined, "call-0.implement"), "call-0.implement", childVisit) +
+      addressed(lifecycle("node_complete", "call-0.implement"), "call-0.implement", childVisit) +
+      addressed(lifecycle("node_complete", "call-0"), "call-0", callVisit) +
+      TERMINAL;
+    const server = await remote({ streams: [stream] });
+    const run = await client(server.url);
+    const watch = watcher();
+
+    await run.create({ prompt: "Build the issue", definition: caller, definitions: { simple_builder: called } });
+    const settled = run.monitor(server.run, watch.view);
+
+    await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
+    // Each definition travels as authored, and neither one's endpoint selector follows the run: only the
+    // root's selects an endpoint, and it was already resolved to this socket.
+    const { endpoint: _callerSelector, ...callerGraph } = caller;
+    const { endpoint: _calledSelector, ...calledGraph } = called;
+    expect(createBody(server)).toEqual({
+      prompt: "Build the issue",
+      workflow_config: callerGraph,
+      workflow_definitions: { simple_builder: calledGraph },
+    });
+
+    const items = watch.snapshots.at(-1)!;
+    // The call's own visit is the section the visits made inside it name, and each visit keeps its own
+    // answer: the captured `node_complete` payload carries its node's stored result, so the call's reply
+    // and its child's are the same words landing in two different places. Placement comes from the
+    // identity each frame carried, not from the rows sitting next to each other.
+    expect(items).toEqual([
+      { type: "node-status", node: "call-0", status: "completed", sectionId: 0 },
+      { type: "text", node: "call-0", text: RECORDED.nodeResult, sectionId: 0 },
+      { type: "node-status", node: "call-0.implement", status: "completed", section: 0 },
+      { type: "activity", node: "call-0.implement", activity: RECORDED.toolName, section: 0 },
+      { type: "text", node: "call-0.implement", text: RECORDED.nodeResult, section: 0 },
+    ]);
+    // The details view's rows for those entries: the call opens a section (a `call` row, not a node's),
+    // its child's visit is shown inside it, and the call's own answer closes the section. Wording and
+    // colour are the rows' own tests' to pin; which rows group is this one's.
+    expect(detailRows(items).map((row) => row.kind)).toEqual(["call", "node", "tool", "text", "text"]);
   });
 });
 
