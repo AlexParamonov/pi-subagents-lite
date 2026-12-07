@@ -969,7 +969,7 @@ describe("monitor display", () => {
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Visible progress" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ]);
   });
 
@@ -1078,7 +1078,7 @@ describe("monitor display", () => {
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: RECORDED.internalText },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: secondTurn },
     ]);
   });
@@ -1158,7 +1158,7 @@ describe("monitor display", () => {
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: turn },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: turn },
     ]);
   });
@@ -1295,7 +1295,7 @@ describe("monitor display", () => {
 
     expect(snapshots.at(-1)).toEqual([
       { type: "text", node: "analysis", text: RECORDED.internalText },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: RECORDED.fullTurnText },
     ]);
   });
@@ -1322,7 +1322,7 @@ describe("monitor display", () => {
         node: "analysis",
         text: "Inspecting the repository\n\nReporting three findings after a blank line",
       },
-      { type: "activity", node: "analysis", activity: "read" },
+      { type: "activity", node: "analysis", activity: "read", args: { path: RECORDED.toolPath } },
     ]);
   });
 
@@ -1443,7 +1443,13 @@ describe("monitor display", () => {
       { type: "node-status", node: "call-0", status: "completed", sectionId: 0 },
       { type: "text", node: "call-0", text: RECORDED.nodeResult, sectionId: 0 },
       { type: "node-status", node: "call-0.implement", status: "completed", section: 0 },
-      { type: "activity", node: "call-0.implement", activity: RECORDED.toolName, section: 0 },
+      {
+        type: "activity",
+        node: "call-0.implement",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+        section: 0,
+      },
       { type: "text", node: "call-0.implement", text: RECORDED.nodeResult, section: 0 },
     ]);
     // The details view's rows for those entries: the call opens a section (a `call` row, not a node's),

@@ -125,12 +125,12 @@ export type TranscriptNodeState = "running" | "done" | "failed";
 /**
  * One turn of a source that has no session behind it, shown exactly as a session's assistant message
  * is: its text as Markdown, its calls grouped or listed by the reader's own tool-display settings. It
- * carries the content and nothing else — the model, usage, timings and call ids a source never
- * reported are absent rather than invented, so a call it names has no `id` and no `arguments`.
+ * carries only the content reported by its source, including tool arguments when present. It has no
+ * model, usage, timings or call ids.
  */
 export interface TranscriptTurn {
   role: "turn";
-  content: ({ type: "text"; text: string } | { type: "toolCall"; name: string })[];
+  content: ({ type: "text"; text: string } | { type: "toolCall"; name: string; arguments?: Record<string, unknown> })[];
 }
 
 /**

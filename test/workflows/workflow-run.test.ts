@@ -836,7 +836,12 @@ describe("the live view", () => {
     const view = await started(client);
     view.onUpdate([
       { type: "node-status", node: `node-${KEY}`, status: "dispatched" },
-      { type: "activity", node: "analysis", activity: `read\u001b[?25l_file` },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: `read\u001b[?25l_file`,
+        args: { path: "src/index.ts", nested: [{ [KEY]: `echo ${KEY}\u001b[?25l`, limit: 0 }] },
+      },
       { type: "text", node: "analysis", text: `echo of ${KEY}` },
       {
         type: "edge",
@@ -849,7 +854,12 @@ describe("the live view", () => {
 
     expect(manager.listAgents()[0]!.workflow?.items).toEqual([
       { type: "node-status", node: "node-[redacted]", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: "read_file" },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: "read_file",
+        args: { path: "src/index.ts", nested: [{ "[redacted]": "echo [redacted]", limit: 0 }] },
+      },
       { type: "text", node: "analysis", text: "echo of [redacted]" },
       {
         type: "edge",
@@ -859,6 +869,9 @@ describe("the live view", () => {
         condition: { predicate: "gate_failed", gate: "analysis-[redacted]", matched: true },
       },
     ]);
+    expect(manager.listAgents()[0]!.workflow?.progress?.find((line) => line.includes("read_file"))).toBe(
+      "  analysis tool read_file",
+    );
     client.settleMonitor({ status: "completed", result: DECLARED });
     await pending;
   });

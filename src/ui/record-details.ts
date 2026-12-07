@@ -124,9 +124,8 @@ function rowsOf(record: AgentRecord, theme: Theme, unfolded: boolean): Transcrip
 /**
  * One row as the viewer shows its kind: the node as the marker of the state it reported, the call whose
  * section follows it as the same marker of the same state, and its reply and its call as the turn that
- * delivered them. A run reports no model, no call id, no arguments and no result, so a turn carries the
- * text or the tool name and nothing invented beside it, and the viewer renders it by the reader's own
- * conversation settings.
+ * delivered them. A tool call carries the name and any arguments the run reported, so the viewer can
+ * render it with the same conversation settings as a session call.
  */
 function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
   switch (row.kind) {
@@ -136,7 +135,7 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
     case "text":
       return { role: "turn", content: [{ type: "text", text: row.text }] };
     case "tool":
-      return { role: "turn", content: [{ type: "toolCall", name: row.tool }] };
+      return { role: "turn", content: [{ type: "toolCall", name: row.tool, arguments: row.args }] };
     default:
       return { role: "row", text: theme.fg("toolOutput", row.line) };
   }

@@ -50,10 +50,16 @@ interface WorkflowItemPlacement {
   section?: number;
 }
 
+interface ToolActivity {
+  type: "activity";
+  activity: string;
+  args?: Record<string, unknown>;
+}
+
 /** What one connection has to show, in the order the caller should render it. */
 export type WorkflowDisplayItem =
   | ({ type: "node-status"; node: string | null; status: WorkflowNodeStatus } & WorkflowItemPlacement)
-  | ({ type: "activity"; node: string | null; activity: string } & WorkflowItemPlacement)
+  | (ToolActivity & { node: string | null } & WorkflowItemPlacement)
   | ({ type: "text"; node: string | null; text: string } & WorkflowItemPlacement)
   /** One edge the engine traversed: the graph's own step, so it belongs to no node. */
   | ({ type: "edge"; node: null } & WorkflowEdgeStep);
@@ -110,7 +116,7 @@ class TurnText {
 }
 
 /** One thing a node produced in this visit, in the order it arrived: one model reply, or one tool call. */
-type Produced = { type: "text"; text: string } | { type: "activity"; activity: string };
+type Produced = { type: "text"; text: string } | ToolActivity;
 
 /** One visit to one node: its status and what it produced, one entry per frame that produced it. */
 class NodeLines {
@@ -140,9 +146,9 @@ class NodeLines {
   }
 
   /** One `tool_call` frame is one entry: a node that calls a tool twice called it twice. */
-  showCall(tool: string): void {
+  showCall(tool: string, args: Record<string, unknown> | null): void {
     this.sealTurn();
-    this.produced.push({ type: "activity", activity: tool });
+    this.produced.push({ type: "activity", activity: tool, ...(args === null ? {} : { args }) });
   }
 
   /**
@@ -278,13 +284,7 @@ export class StreamView {
         ...(opened.has(slot.visit) ? { sectionId: slot.visit } : {}),
       };
       if (lines.status) items.push({ type: "node-status", node, status: lines.status, ...place });
-      for (const produced of lines.items()) {
-        items.push(
-          produced.type === "text"
-            ? { type: "text", node, text: produced.text, ...place }
-            : { type: "activity", node, activity: produced.activity, ...place },
-        );
-      }
+      for (const produced of lines.items()) items.push({ ...produced, node, ...place });
     }
     return items;
   }
@@ -362,7 +362,7 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
   if (step === "tool_call") {
     const tool = field(detail, "tool");
     if (tool === undefined) return false;
-    lines.showCall(tool);
+    lines.showCall(tool, record(detail?.args));
     return true;
   }
   const text = field(detail, "text");
@@ -495,7 +495,7 @@ export type WorkflowDetailRow =
   /** The header of one call's section: the call's own state, named as the call whose visits follow it. */
   | { kind: "call"; state: WorkflowNodeStatus; title: string }
   | { kind: "text"; text: string }
-  | { kind: "tool"; tool: string }
+  | { kind: "tool"; tool: string; args?: Record<string, unknown> }
   | { kind: "entry"; line: string };
 
 /** How the surface that paints a run's rows shows its call sections. */
@@ -619,6 +619,6 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>): WorkflowDe
   }
   const grouped = item.node !== null && headed.has(item.node);
   if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };
-  if (grouped && item.type === "activity") return { kind: "tool", tool: plainText(item.activity) };
+  if (grouped && item.type === "activity") return { kind: "tool", tool: plainText(item.activity), args: item.args };
   return { kind: "entry", line: plainText(displayLineFor(item)) };
 }

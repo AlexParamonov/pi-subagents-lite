@@ -12,7 +12,8 @@
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentManager } from "../agents/agent-manager.ts";
 import { SHORT_ID_LENGTH, type WorkflowRunInfo, type WorkflowSettlementStatus } from "../types.ts";
-import { createPublicText } from "./public-text.ts";
+import { createPublicText, type PublicText } from "./public-text.ts";
+import { record as objectRecord } from "./payload.ts";
 import { formatTerminalResult } from "./terminal-result.ts";
 import { progressLines } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
@@ -74,6 +75,24 @@ const SHUTDOWN = "The session shut down, so this run is no longer watched; its r
 type NoteKind = "unknown" | "interrupted" | "stop-failed";
 
 const NOTE_RANK: Record<NoteKind, number> = { unknown: 1, interrupted: 2, "stop-failed": 3 };
+
+function shownArgs(args: Record<string, unknown>, shown: PublicText["shown"]): Record<string, unknown> {
+  const object = (fields: Record<string, unknown>, depth: number): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(fields).map(([key, value]) => [shown(key), clean(value, depth)]));
+
+  function clean(value: unknown, depth: number): unknown {
+    // Bound the nesting of untrusted values before the viewer formats them.
+    if (depth === 32) return "…";
+    if (Array.isArray(value)) return value.map((child) => clean(child, depth + 1));
+    const fields = objectRecord(value);
+    if (fields !== null) return object(fields, depth + 1);
+    const text = String(value);
+    const safe = shown(text);
+    return safe === text ? value : safe;
+  }
+
+  return object(args, 0);
+}
 
 export async function runWorkflow(
   args: WorkflowRunArgs,
@@ -314,7 +333,14 @@ export async function runWorkflow(
     return items.map((item) => {
       const node = item.node === null ? null : published.shown(item.node);
       if (item.type === "node-status") return { ...item, node };
-      if (item.type === "activity") return { ...item, node, activity: published.shown(item.activity) };
+      if (item.type === "activity") {
+        return {
+          ...item,
+          node,
+          activity: published.shown(item.activity),
+          ...(item.args === undefined ? {} : { args: shownArgs(item.args, published.shown) }),
+        };
+      }
       if (item.type === "edge") {
         const { from, to } = item;
         const condition =

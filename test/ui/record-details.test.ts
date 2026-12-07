@@ -11,14 +11,15 @@
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import type { AgentSession, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { AgentRecord, AgentStatus } from "../../src/types.js";
-import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
+import { StreamView, type WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
+import { SseParser } from "../../src/workflows/sse.js";
 import type { Theme } from "../../src/ui/types.js";
 import type { ConversationViewer } from "../../src/ui/conversation-viewer.js";
 import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { plainText } from "../../src/ui/sanitize.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
-import { RECORDED } from "../workflows/fixtures.js";
+import { DISPATCH, RECORDED, recorded } from "../workflows/fixtures.js";
 
 const { mockSteer, mockAbort } = vi.hoisted(() => ({ mockSteer: vi.fn(), mockAbort: vi.fn() }));
 
@@ -228,6 +229,16 @@ describe("a Workflow run's details", () => {
 
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
     await opened;
+  });
+
+  it("shows arguments from a workflow tool call when individual calls are shown", async () => {
+    const stream = new StreamView();
+    for (const frame of new SseParser().push(DISPATCH + recorded("node-progress-frames.sse"))) stream.apply(frame);
+    expandFlag.expanded = true;
+
+    await openRecordDetails(uiWith(paint.theme), liveRun(stream.snapshot()).record);
+
+    expect(contentRows().find((row) => row.includes("read_file"))).toContain('path="src/index.ts"');
   });
 
   it("names the record it was opened for", async () => {

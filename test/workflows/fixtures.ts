@@ -142,6 +142,7 @@ export const RECORDED = {
   fullTurnText: "Inspecting the repository and reporting three findings.",
   deltaText: "Inspecting the repository and reporting thr",
   toolName: "read_file",
+  toolPath: "src/index.ts",
   /** Text a tool-activity or spend step carries: agent-internal, never the run's answer. */
   internalText: "Let me read the file",
   spendModel: "producer-model",
