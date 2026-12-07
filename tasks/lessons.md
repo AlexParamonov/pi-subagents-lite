@@ -42,6 +42,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Route all lifecycle triggers through one settlement path. Every end-of-connection trigger must resolve pending work, and cancellation tests should verify abort reaches the transport.
 - Register teardown-visible state, callback state included, before the first callback or `await` that can reach it.
 - A fire-and-forget promise still needs observable failure handling. Catch at event-listener boundaries and remove tracked work on either fulfillment or rejection.
+- Render a producer's value as the subject its own record names it about. An engine's edge `condition_result` is the authored predicate's boolean, so spelling it `gate = true` claims a verdict about the gate node the frame never carried: on a `gate_failed` edge it is true *because* that verdict was false. Carry the predicate beside the boolean and attribute it to the predicate; where a frame names no predicate, state no verdict.
 
 ## UI, rendering, and caches
 
@@ -56,6 +57,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Keep list state tied to live item identity when rows can change. Submenus need rebuild callbacks; SettingsList supports toggles, submenus, separators, and static display, not multi-step dialogs.
 - A user-visible hint must use the resolved binding and disappear when unbound. Width fallback ladders must include a rung that renders nothing.
 - An overlay owns the whole terminal height: hold nothing back for the surface it covers, but still subtract its own chrome, because a frame taller than the terminal loses its last composited line. A shared geometry helper is not the promise, each consumer's own chrome count is, so pin the painted frame's height against the terminal at every consumer of the helper and below the height where content rows run out: a test that slices the frame by fixed offsets keeps passing when a restyle adds a chrome row and pushes the footer off screen. State a scroll fixture's terminal height in the fixture, so it does not encode a production height rule.
+- When an event legitimately recurs, the display unit is the occurrence, not the subject's identity: resetting state keyed by the subject erases the earlier occurrence's rows and re-parents the new ones above the marker that sits between them. Give every occurrence its own ordered slot, and let only what an occurrence itself reports decide "this is a new one", so traffic that outran the first still folds into it. Colour and grouping then follow the slot walked in order, never the subject's latest state.
 
 ## Pi and dependency contracts
 
