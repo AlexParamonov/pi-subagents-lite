@@ -1688,6 +1688,76 @@ describe("composed workflow submission", () => {
     return `name: ${name}\ndescription: Composed root\nnodes:\n${nodes}edges: []\nentry_node: call-0\n`;
   }
 
+  const ROOT_CONFIG = {
+    name: "build_issue",
+    description: "Composed root",
+    nodes: [
+      { id: "call-0", workflow: "simple_builder" },
+      { id: "call-1", workflow: "simple_builder" },
+    ],
+    edges: [],
+    entry_node: "call-0",
+  };
+  const CALLED_CONFIG = {
+    name: "simple_builder",
+    description: "Build with TDD",
+    nodes: [{ id: "implement", params: { task_description: "{{task_description}}" } }],
+    edges: [],
+    entry_node: "implement",
+  };
+
+  /** The root calls `simple_builder` from two nodes: repeated use of one definition is legal. */
+  function compose(): void {
+    write(
+      join(ws.agentDir, "workflows", "build-issue.yaml"),
+      caller("build_issue", ["simple_builder", "simple_builder"]),
+    );
+    write(
+      join(ws.agentDir, "workflows", "simple-builder.yaml"),
+      workflow("simple_builder", "Build with TDD", "implement"),
+    );
+  }
+
+  it("submits the reached definitions beside the root, keyed by reference name", async () => {
+    const remote = await server();
+    compose();
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const result = await run(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(text(result)).toContain("The declared output");
+    const request = createRequest(remote);
+    expect(JSON.parse(request.body)).toEqual({
+      prompt: "Build the issue",
+      workflow_config: ROOT_CONFIG,
+      workflow_definitions: { simple_builder: CALLED_CONFIG },
+    });
+    expect(request.body, "definitions travel by reference name; no file location follows the wire").not.toContain(
+      ws.root,
+    );
+  });
+
+  it("previews the same bundle the run would take", async () => {
+    const remote = await server({ createAnswer: wireResponse("preview") });
+    compose();
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const result = await run(tool, { workflow: "build_issue", prompt: "Build the issue", preview: true });
+
+    expect(result.isError ?? false).toBe(false);
+    expect(JSON.parse(createRequest(remote).body)).toEqual({
+      prompt: "Build the issue",
+      dry_run: true,
+      workflow_config: ROOT_CONFIG,
+      workflow_definitions: { simple_builder: CALLED_CONFIG },
+    });
+    expect(wire(remote), "a preview is the same one create-route question, answered with a plan").toEqual([
+      "POST /api/workflows",
+    ]);
+  });
+
   it("refuses a missing called definition before anything is sent", async () => {
     const remote = await server();
     write(join(ws.agentDir, "workflows", "build-issue.yaml"), caller("build_issue", ["simple_builder"]));

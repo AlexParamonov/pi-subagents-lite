@@ -110,6 +110,7 @@ export async function executeWorkflowTool(
       name,
       endpoint: endpoint.endpoint,
       definition: resolution.definition,
+      definitions: resolution.dependencies,
       prompt: typeof params.prompt === "string" ? params.prompt : "",
       workspace: params.path,
       preview: params.preview === true,

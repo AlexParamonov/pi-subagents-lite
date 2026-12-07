@@ -26,6 +26,11 @@ export interface WorkflowRunArgs {
   /** Resolved and frozen before the first request. */
   endpoint: WorkflowEndpoint;
   definition: Record<string, unknown>;
+  /**
+   * The definitions the root's `workflow:` calls reached in the same resolution, keyed by reference
+   * name; empty when the graph calls nothing. Preview and create of one call send it identically.
+   */
+  definitions: Record<string, Record<string, unknown>>;
   prompt: string;
   /** The workspace the caller chose: the tool's `path` supplied verbatim, absent when it was omitted. */
   workspace?: unknown;
@@ -87,7 +92,12 @@ export async function runWorkflow(
     return failure("The workflow run was cancelled before it was sent; nothing reached the endpoint.");
   }
 
-  const request = { prompt: args.prompt, definition: args.definition, workspace: args.workspace };
+  const request = {
+    prompt: args.prompt,
+    definition: args.definition,
+    definitions: args.definitions,
+    workspace: args.workspace,
+  };
 
   // A preview is the one request that must leave no trace here: it claims no run, so it opens no
   // record, no watch, and no notification, and the caller reads the plan the endpoint answered with.

@@ -177,6 +177,7 @@ function run(
       name: "audit",
       endpoint: ENDPOINT,
       definition: { name: "audit", nodes: [] },
+      definitions: {},
       prompt: "Review changes",
       workspace: "/srv/checkout",
       toolCallId: "call-1",

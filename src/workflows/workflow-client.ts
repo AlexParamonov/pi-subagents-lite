@@ -28,6 +28,12 @@ export interface WorkflowRunRequest {
   /** Parsed Workflow file. Its top-level `endpoint` key selects the endpoint and is never sent. */
   definition: Record<string, unknown>;
   /**
+   * The definitions reached from `definition` through its `workflow:` calls, keyed by reference name
+   * and unchanged, resolved in the same launch as the root. Sent as `workflow_definitions`; an
+   * absent or empty map - a graph that calls nothing - sends no field.
+   */
+  definitions?: Record<string, Record<string, unknown>>;
+  /**
    * The workspace the caller chose, supplied verbatim from the tool's `path`. `undefined` means none
    * was chosen and the request carries no `workspace` field at all; a supplied value that is not an
    * absolute directory is refused before the request, and nothing here ever supplies a directory of
@@ -667,15 +673,18 @@ function requestProblem(request: WorkflowRunRequest): string | null {
   return promptProblem(request.prompt) ?? workspaceProblem(request.workspace);
 }
 
-/** The create body: the graph as authored, plus the request-level fields the caller's choice selects. */
+/** The create body: the graph as authored, plus what its calls reached, plus the caller's choices. */
 function runBody(request: WorkflowRunRequest, dryRun: boolean): Record<string, unknown> {
   const { endpoint: _endpoint, ...config } = request.definition;
+  const definitions = request.definitions ?? {};
   const workspace = workspaceField(request.workspace);
   return {
     prompt: request.prompt,
     ...(dryRun ? { dry_run: true } : {}),
     ...(workspace === null ? {} : { workspace }),
     workflow_config: config,
+    // A composed graph travels with what its calls reached; a leaf graph sends nothing extra.
+    ...(Object.keys(definitions).length === 0 ? {} : { workflow_definitions: definitions }),
   };
 }
 
