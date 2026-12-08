@@ -1169,7 +1169,6 @@ describe("workflow selection", () => {
           prompt: expect.objectContaining({ type: "string" }),
           repo: expect.objectContaining({ type: "string" }),
           branch: expect.objectContaining({ type: "string" }),
-          preview: expect.objectContaining({ type: "boolean" }),
           run_in_background: expect.objectContaining({ type: "boolean" }),
         },
       },
@@ -1178,7 +1177,6 @@ describe("workflow selection", () => {
     expect(workflowTool(api)?.parameters.required?.slice().sort()).toEqual(["prompt", "workflow"]);
     expect(Object.keys(workflowTool(api)!.parameters.properties).sort()).toEqual([
       "branch",
-      "preview",
       "prompt",
       "repo",
       "run_in_background",
@@ -1577,29 +1575,6 @@ describe("workflow preview", () => {
   // The captured 200 preview is answered on the same route a create uses, so what a pass proves is
   // the whole preview contract: the captured request went out, the captured plan came back, and no
   // run, stream, read or notification was created behind it.
-  it("previews the selected graph and creates no run", async () => {
-    const remote = await server({ createAnswer: wireResponse("preview") });
-    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
-    configure(ws, remote.url);
-    const capture = await start();
-    const tool = executable(capture);
-
-    const result = await run(tool, {
-      workflow: "scratch-check",
-      prompt: "Check the scratch checkout",
-      path: SCRATCH_PATH,
-      preview: true,
-    });
-
-    expect(JSON.parse(createRequest(remote).body)).toEqual(wireRequest("preview"));
-    expect(result.isError ?? false).toBe(false);
-    expect(text(result)).toContain("docker_command");
-    expect(text(result)).toContain(SCRATCH_PATH);
-    expect(text(result)).toMatch(/no run/i);
-    expect(result.details).toEqual({});
-    expect(wire(remote), "no run route, no SSE, no GET").toEqual(["POST /api/workflows"]);
-    expect(text(await run(executable(capture, "AgentStatus"), {}))).toMatch(/no agents running or completed/i);
-  });
 
   // Two selected definitions, two authored graphs: the graph-level strategy the fixture inherits and
   // the per-node strategy the second file names (authored here, not captured) both reach the endpoint
@@ -1742,26 +1717,6 @@ describe("composed workflow submission", () => {
     expect(request.body, "definitions travel by reference name; no file location follows the wire").not.toContain(
       ws.root,
     );
-  });
-
-  it("previews the same bundle the run would take", async () => {
-    const remote = await server({ createAnswer: wireResponse("preview") });
-    compose();
-    configure(ws, remote.url);
-    const tool = executable(await start());
-
-    const result = await run(tool, { workflow: "build_issue", prompt: "Build the issue", preview: true });
-
-    expect(result.isError ?? false).toBe(false);
-    expect(JSON.parse(createRequest(remote).body)).toEqual({
-      prompt: "Build the issue",
-      dry_run: true,
-      workflow_config: ROOT_CONFIG,
-      workflow_definitions: { simple_builder: CALLED_CONFIG },
-    });
-    expect(wire(remote), "a preview is the same one create-route question, answered with a plan").toEqual([
-      "POST /api/workflows",
-    ]);
   });
 
   it("sends no endpoint selector and stays on the endpoint the root chose", async () => {
@@ -2399,7 +2354,7 @@ describe("workflow call display", () => {
     const tool = workflowTool(await start());
     const prompt = "Investigate all relevant changes. ".repeat(5);
     const call = tool?.renderCall?.(
-      { workflow: "audit", prompt, path: "/srv/project", preview: true, run_in_background: false },
+      { workflow: "audit", prompt, path: "/srv/project", run_in_background: false },
       defaultTheme,
     );
 
@@ -2408,7 +2363,6 @@ describe("workflow call display", () => {
       // pi-tui pads each row to the full width, so the prompt's own trailing space is padding here.
       `  prompt=${prompt.trimEnd()}`,
       "  path=/srv/project",
-      "  preview=true",
       "  run_in_background=false",
     ]);
   });

@@ -31,7 +31,7 @@ import { workflowWarningSink } from "./workflow-notices.ts";
 import { resolveWorkflowTarget } from "./workflow-target.ts";
 
 /** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
-const SUPPLIED_PARAMETERS = ["prompt", "repo", "branch", "path", "preview", "run_in_background"] as const;
+const SUPPLIED_PARAMETERS = ["prompt", "repo", "branch", "path", "run_in_background"] as const;
 
 export function registerWorkflowTool(pi: ExtensionAPI): void {
   // One guard for every caller: load-time registration, session_start, and the rescan re-register below.
@@ -47,20 +47,13 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
     description:
       "Run a Workflow file from the local workflow library on its configured Workflow endpoint and wait " +
       "for the result. A repo and branch give the run its own checked-out branch; omit them to run " +
-      "without a workspace. Preview resolves the graph without creating a run.",
+      "without a workspace.",
     parameters: Type.Object(
       {
         workflow,
         prompt: Type.String({ description: "The task to hand the workflow." }),
         repo: Type.Optional(Type.String()),
         branch: Type.Optional(Type.String()),
-        preview: Type.Optional(
-          Type.Boolean({
-            description:
-              "Resolve the selected workflow on the endpoint and report its wiring (strategy, tools, " +
-              "workspace) without creating a run.",
-          }),
-        ),
         run_in_background: Type.Optional(
           Type.Boolean({
             description:
@@ -117,7 +110,6 @@ export async function executeWorkflowTool(
       definitions: resolution.dependencies,
       prompt: typeof params.prompt === "string" ? params.prompt : "",
       workspace: targetResult?.ok ? targetResult.target : typeof params.path === "string" ? params.path : undefined,
-      preview: params.preview === true,
       toolCallId,
       runInBackground: params.run_in_background === true,
       signal,
