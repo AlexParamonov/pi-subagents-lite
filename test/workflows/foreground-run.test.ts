@@ -303,19 +303,28 @@ function selectionDescription(api: MockExtensionAPI): string {
   return property?.description ?? "";
 }
 
+/** The journal snapshot an update publishes for the details view, spelled as its rows. */
+function journalText(update: WorkflowResult): string {
+  const progress = update.details?.progress;
+  return Array.isArray(progress) ? progress.join("\n") : "";
+}
+
 /**
- * The live view of a run, painted the way the tool call paints it. Every snapshot of one run shares
- * `args` and one render state: partial renders must reuse it, or the rows an earlier update
- * delivered are not the rows the call shows.
+ * One run's two display trails: the card it shows (status, then final result) and the journal
+ * snapshot the same updates publish for the details view. Parsing tests read the snapshot; the card
+ * is checked separately for the absence of that live text.
  */
 function liveViews(tool: ExecutableTool, args: Record<string, unknown>) {
   const views: string[] = [];
+  const snapshots: string[] = [];
   const state: Record<string, unknown> = {};
   return {
     views,
+    snapshots,
     paint(update: WorkflowResult): string {
       const view = resultView(tool, update, args, { state });
       views.push(view);
+      snapshots.push(journalText(update));
       return view;
     },
   };
@@ -612,21 +621,21 @@ describe("foreground workflow execution", () => {
     install(remote);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
 
-    // No text or activity frame is in this stream: every node name on screen came from a
+    // No text or activity frame is in this stream: every node name in the snapshot came from a
     // lifecycle event, and each node carries its own state.
     const live = await viewMatching(
-      views,
+      snapshots,
       (view) => ["analysis", "report", "review"].every((node) => view.includes(node)),
       "each of the three nodes has a status line",
       pending,
     );
     const lineFor = (node: string): string => {
       const line = live.split("\n").find((entry) => entry.includes(node));
-      expect(line, `the live view must show a status line for the ${node} node`).toBeDefined();
+      expect(line, `the journal snapshot must show a status line for the ${node} node`).toBeDefined();
       return line!;
     };
     expect(lineFor("analysis")).toMatch(/complete|finish|done|✓/i);
@@ -657,25 +666,30 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
     try {
-      await viewMatching(views, (view) => view.includes("Reading the"), "the first chunk is on screen", pending);
+      await viewMatching(
+        snapshots,
+        (view) => view.includes("Reading the"),
+        "the first chunk is in the snapshot",
+        pending,
+      );
       push(textFrame("changed files "));
       // A later chunk is not lost: the view grows instead of restarting.
       const accumulated = await viewMatching(
-        views,
+        snapshots,
         (view) => /Reading\s+the\s+changed\s+files/.test(view),
-        "both chunks are on screen in order",
+        "both chunks are in the snapshot in order",
         pending,
       );
       expect(accumulated).not.toContain(tail);
 
       push(progressFrame("full-turn", fullTurn));
       // The full turn arrives whole, and replaces the streamed text rather than doubling it.
-      await viewMatching(views, (view) => view.includes(tail), "the full turn's text is on screen", pending);
-      for (const snapshot of views) {
+      await viewMatching(snapshots, (view) => view.includes(tail), "the full turn's text is in the snapshot", pending);
+      for (const snapshot of snapshots) {
         expect(snapshot.split("changed").length - 1).toBeLessThanOrEqual(1);
       }
 
@@ -705,14 +719,14 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
     try {
       const streamed = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes(streamedChunk),
-        "the streamed chunk is on screen",
+        "the streamed chunk is in the snapshot",
         pending,
       );
       expect(streamed).not.toContain(closedTurn);
@@ -721,9 +735,9 @@ describe("foreground workflow execution", () => {
       // it replaces is that turn's chunks, not the whole node's.
       push(progressFrame("assistant-turn", closedTurn) + progressFrame("tool-call"));
       const closed = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes(closedTurn) && view.includes(RECORDED.toolName),
-        "the closed turn and its tool call are on screen",
+        "the closed turn and its tool call are in the snapshot",
         pending,
       );
       expect(closed).not.toContain(streamedChunk);
@@ -731,14 +745,14 @@ describe("foreground workflow execution", () => {
 
       push(progressFrame("text-delta", nextTurn));
       const later = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes(nextTurn),
-        "the turn after the tool is on screen",
+        "the turn after the tool is in the snapshot",
         pending,
       );
       // Neither turn is replaced by the next one, and none of them shows twice in one view.
       expect(later).toContain(closedTurn);
-      for (const snapshot of views) {
+      for (const snapshot of snapshots) {
         expect(snapshot.split(nextTurn).length - 1).toBeLessThanOrEqual(1);
         expect(snapshot.split(closedTurn).length - 1).toBeLessThanOrEqual(1);
       }
@@ -777,14 +791,19 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
     const rows = (view: string): number => view.split(turn).length - 1;
 
     const pending = run(tool, args, undefined, paint);
     try {
-      const both = await viewMatching(views, (view) => rows(view) === 2, "both delivered turns are on screen", pending);
+      const both = await viewMatching(
+        snapshots,
+        (view) => rows(view) === 2,
+        "both delivered turns are in the snapshot",
+        pending,
+      );
       expect(both).toContain(RECORDED.toolName);
-      for (const snapshot of views) {
+      for (const snapshot of snapshots) {
         expect(rows(snapshot), "a delivered turn never doubles into extra rows on its own").toBeLessThanOrEqual(2);
       }
 
@@ -811,13 +830,13 @@ describe("foreground workflow execution", () => {
     install(remote);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const result = await run(tool, args, undefined, paint);
 
     expect(text(result)).toContain(RECORDED.answer);
-    const all = views.join("\n");
-    // Named event split across lines: the rejoined payload parsed, so its tool line is on screen.
+    const all = snapshots.join("\n");
+    // Named event split across lines: the rejoined payload parsed, so its tool line is in the snapshot.
     expect(all).toContain("read");
     // Unnamed chunk: both captured lines, in order, with no framing text or empty field leaking in.
     expect(all).toContain(RECORDED.chunkText);
@@ -849,17 +868,17 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
     try {
-      // A CRLF-framed named event parsed: the node's status line is on screen.
-      await viewMatching(views, (view) => view.includes("analysis"), "the CRLF-framed dispatch rendered", pending);
+      // A CRLF-framed named event parsed: the node's status line is in the snapshot.
+      await viewMatching(snapshots, (view) => view.includes("analysis"), "the CRLF-framed dispatch rendered", pending);
       push(chunk.slice(0, cut));
       push(chunk.slice(cut) + crlf(TERMINAL));
 
       const live = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes("Progress on the run"),
         "the CRLF-framed text chunk rendered",
         pending,
@@ -871,7 +890,7 @@ describe("foreground workflow execution", () => {
     }
   });
 
-  it("keeps the live view across a nonterminal disconnect", async () => {
+  it("keeps the journal snapshot across a nonterminal disconnect", async () => {
     const remote = await server({
       streams: [
         DISPATCH + textFrame("old-only text") + progressFrame("tool-call"),
@@ -893,15 +912,17 @@ describe("foreground workflow execution", () => {
     clockedLoopback();
     expect(tool.renderResult, "Workflow must render its live result").toBeTypeOf("function");
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const result = await clocked(run(tool, args, undefined, paint), "the run whose stream reconnected");
 
     expect(text(result)).toContain("Final answer");
-    expect(views.some((view) => view.includes("old-only text"))).toBe(true);
-    expect(views.at(-1), "the view carried the first connection's progress into the second").toContain("new-only text");
-    expect(views.at(-1)).toContain("old-only text");
-    expect(views.join("\n")).not.toContain("never-seen");
+    expect(snapshots.some((view) => view.includes("old-only text"))).toBe(true);
+    expect(snapshots.at(-1), "the view carried the first connection's progress into the second").toContain(
+      "new-only text",
+    );
+    expect(snapshots.at(-1)).toContain("old-only text");
+    expect(snapshots.join("\n")).not.toContain("never-seen");
     const streams = streamRequests(remote);
     expect(streams).toHaveLength(2);
     expect(streams.map((request) => request.lastEventId)).toEqual([undefined, undefined]);
@@ -976,7 +997,7 @@ describe("foreground workflow execution", () => {
     const tool = executable(await start());
     clockedLoopback();
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const result = await clocked(run(tool, args, undefined, paint), "the run that replayed its journal");
     paint(result);
@@ -987,16 +1008,12 @@ describe("foreground workflow execution", () => {
     // status line.
     const statusRows = (view: string): string[] =>
       view.split("\n").filter((row) => /analysis (dispatched|retrying|completed|failed)$/.test(row));
-    for (const view of views) {
+    for (const view of snapshots) {
       expect(statusRows(view), "the view shows one status line for the node").toHaveLength(1);
       expect(view.split("Visible progress").length - 1, "the view shows the node's text once").toBe(1);
     }
-    expect(statusRows(views[0]!)).toEqual(["  \u25b6 analysis dispatched"]);
-    expect(views.at(-1)!.split("\n")).toEqual([
-      "  \u2713 analysis completed",
-      "    analysis  Visible progress",
-      "  The declared output",
-    ]);
+    expect(statusRows(snapshots[0]!)).toEqual(["\u25b6 analysis dispatched"]);
+    expect(snapshots.at(-1)!.split("\n")).toEqual(["\u2713 analysis completed", "  Visible progress"]);
     // The node already streamed its text on the first connection, so its completion result adds no
     // second row; what it carried still never reaches the text this call returns.
     expect(text(result)).not.toContain(RECORDED.nodeResult);
@@ -2002,8 +2019,9 @@ describe("workflow cancellation and shutdown", () => {
       return view;
     }
     const pending = run(tool, args, abort.signal, (update) => {
-      const view = paint(update);
-      if (view.includes("Inspecting the repository")) live.resolve(view);
+      paint(update);
+      const snapshot = journalText(update);
+      if (snapshot.includes("Inspecting the repository")) live.resolve(snapshot);
     }).then(
       (result) => text(result),
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
@@ -2025,7 +2043,8 @@ describe("workflow cancellation and shutdown", () => {
     expect(text(status)).toMatch(/stopped/i);
     expect(text(status)).not.toMatch(/\berror\b/i);
     expect(partial).toContain("Inspecting the repository");
-    expect(stoppedView).toContain("Inspecting the repository");
+    expect(stoppedView).toMatch(/stopped/i);
+    expect(stoppedView).not.toContain("Inspecting the repository");
   });
 
   it("settles an already-finished stop from GET rather than a stopped label", async () => {
@@ -2438,13 +2457,14 @@ describe("workflow call display", () => {
     const tool = executable(await start());
     expect(tool.renderResult, "Workflow must render its result").toBeTypeOf("function");
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { views, snapshots, paint } = liveViews(tool, args);
 
     const result = await run(tool, args, undefined, paint);
     paint(result);
 
-    expect(views.some((view) => view.includes("Visible progress"))).toBe(true);
-    expect(views.some((view) => view.includes("Visible answer"))).toBe(true);
+    expect(snapshots.some((row) => row.includes("Visible progress"))).toBe(true);
+    expect(views.at(-1)).toContain("Visible answer");
+    expect(snapshots.join("\n")).not.toContain(escape);
     expect(views.join("\n")).not.toContain(escape);
   });
 

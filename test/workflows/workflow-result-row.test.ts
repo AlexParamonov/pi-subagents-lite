@@ -1,17 +1,13 @@
 /**
- * workflow-result-row.test.ts — The Workflow call's row: which text a record of each state puts on it.
+ * workflow-result-row.test.ts — The Workflow call's row: status while live, final result when settled.
  *
- * The row is the only place a handed-back run is described after its call returned, so it reads the
- * record, never the call's own returned text, for a run that is still live. Its entries are the run's
- * own, one flat row each: the details view groups the same entries under each node's coloured row,
- * while this card stays flat inside the fill pi paints behind the whole call.
+ * Like the Agent tool card, this row carries no streaming output. The run's journal entries belong to
+ * its details view; this row reads the record, never the call's own returned text, while the run is live.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import type { AgentRecord } from "../../src/types.js";
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
-import type { Theme } from "../../src/ui/types.js";
-import { progressLines } from "../../src/workflows/stream-view.js";
 import { shellMock } from "../fixtures.js";
 import { defaultTheme } from "../mock-utils.js";
 
@@ -23,16 +19,6 @@ vi.mock("../../src/shell.js", () => shellMock({ manager: { getRecord: mockGetRec
 
 import { renderWorkflowResult } from "../../src/workflows/workflow-tool.js";
 
-/** The roles a run's rows and the card's own rows are painted with. */
-const MARKED = new Set(["accent", "warning", "error", "dim", "toolOutput"]);
-
-/** A theme that names the role it was asked for, so a row shows the colour it was painted with. */
-const MARKING: Theme = {
-  fg: (color, text) => (MARKED.has(color) ? `${color}:${text}` : text),
-  bg: (_color, text) => text,
-  bold: (text) => text,
-};
-
 const SHORT_ID = "a1b2c3d4";
 const NOTE = [
   `Workflow run ${SHORT_ID} is still running remotely.`,
@@ -42,7 +28,7 @@ const NOTE = [
 interface RunFixture {
   status: AgentRecord["lifecycle"]["status"];
   note?: string;
-  /** The record's display snapshot; `progress` is the same snapshot in its flat spelling. */
+  /** The journal snapshot the details view reads; never painted on this row. */
   items?: WorkflowDisplayItem[];
   result?: string;
   error?: string;
@@ -62,7 +48,6 @@ function liveRecord(fixture: RunFixture): AgentRecord {
     workflow: {
       name: "audit",
       remoteId: "wf-remote-1",
-      progress: progressLines(fixture.items ?? []),
       ...(fixture.items ? { items: fixture.items } : {}),
       ...(fixture.note ? { note: fixture.note } : {}),
     },
@@ -77,12 +62,11 @@ function rowRows(paint: {
   content: Array<{ type: string; text?: string }>;
   details?: Record<string, unknown>;
   isError?: boolean;
-  theme?: Theme;
 }): string[] {
   const text = renderWorkflowResult(
     { content: paint.content, details: { agentId: `${SHORT_ID}-e5f6-4a7b-8c9d-0e1f2a3b4c5d`, ...paint.details } },
     { expanded: true },
-    paint.theme ?? defaultTheme,
+    defaultTheme,
     { isError: paint.isError ?? false, invalidate: () => {} },
   );
   return text
@@ -98,12 +82,12 @@ describe("the Workflow row's outcome line", () => {
     mockGetRecord.mockReturnValue(undefined);
   });
 
-  it("names the run and its state while the record runs", () => {
+  it("shows only the run's status while it is live", () => {
     mockGetRecord.mockReturnValue(
       liveRecord({ status: "running", items: [{ type: "node-status", node: "analysis", status: "dispatched" }] }),
     );
 
-    expect(rowRows({ content: [] })).toEqual(["\u25b6 analysis dispatched", `a1b2c3d4 (audit workflow) running`]);
+    expect(rowRows({ content: [] })).toEqual([`a1b2c3d4 (audit workflow) running`]);
   });
 
   it("rides the whole note on that one row", () => {
@@ -148,6 +132,12 @@ describe("the Workflow row's outcome line", () => {
     ]);
   });
 
+  it("renders the final result as markdown", () => {
+    mockGetRecord.mockReturnValue(liveRecord({ status: "completed", result: "**bold** finding" }));
+
+    expect(rowRows({ content: [] })).toEqual(["bold finding"]);
+  });
+
   it("shows the error a failed run ended with", () => {
     mockGetRecord.mockReturnValue(liveRecord({ status: "error", error: "the endpoint refused the run" }));
 
@@ -157,50 +147,6 @@ describe("the Workflow row's outcome line", () => {
   it("keeps the call's own text when the record is gone", () => {
     expect(rowRows({ content: [{ type: "text", text: "cleared after the call returned" }] })).toEqual([
       "cleared after the call returned",
-    ]);
-  });
-
-  it("paints the call's own lines as the flat lines they are once the record is gone", () => {
-    const progress = ["\u25b6 analysis dispatched", "  Inspecting the diff."];
-
-    expect(rowRows({ content: [], details: { progress }, theme: MARKING })).toEqual([
-      "toolOutput:\u25b6 analysis dispatched",
-      "toolOutput:  Inspecting the diff.",
-    ]);
-  });
-
-  const SNAPSHOT: WorkflowDisplayItem[] = [
-    { type: "node-status", node: "analysis", status: "dispatched" },
-    { type: "activity", node: "analysis", activity: "read_file" },
-    { type: "text", node: "analysis", text: "Inspecting the diff." },
-    { type: "text", node: null, text: "a chunk naming no node" },
-  ];
-
-  it("paints the entries the run's details view paints: the same rows, order and colours", () => {
-    mockGetRecord.mockReturnValue(
-      liveRecord({ status: "completed", result: "two findings, one nit", items: SNAPSHOT }),
-    );
-
-    expect(rowRows({ content: [], theme: MARKING })).toEqual([
-      "accent:\u25b6 analysis dispatched",
-      "accent:  analysis toolOutput:tool read_file",
-      "accent:  analysis  toolOutput:Inspecting the diff.",
-      "toolOutput:  a chunk naming no node",
-      "toolOutput:two findings, one nit",
-    ]);
-  });
-
-  it("paints the same rows uncoloured under a theme that paints no colour", () => {
-    mockGetRecord.mockReturnValue(
-      liveRecord({ status: "completed", result: "two findings, one nit", items: SNAPSHOT }),
-    );
-
-    expect(rowRows({ content: [] })).toEqual([
-      "\u25b6 analysis dispatched",
-      "analysis tool read_file",
-      "analysis  Inspecting the diff.",
-      "a chunk naming no node",
-      "two findings, one nit",
     ]);
   });
 });

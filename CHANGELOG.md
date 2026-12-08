@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Expanded `Agent` tool result cards render the final answer as Markdown.
+
 ### Fixed
 
 - Workflow node visits now show the server's attempt number, so retries of one node no longer read as repeated initial dispatches.

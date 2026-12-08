@@ -90,6 +90,10 @@ _Avoid_: SSE-driven state, stream trust
 One graph node that runs another Workflow definition inside the same run: same workspace, journal and terminal, no second run and no second identity. Its inner nodes are named on the wire by their `.`-joined address (`build.review`), and a progress frame made inside a call names its enclosing call in `scope`.
 _Avoid_: Child run, sub-workflow, nested workflow
 
+**Workflow card**:
+The `Workflow` tool's transcript row. Like the Agent tool card, it shows the run's execution status while it is live and the final result as Markdown once it settles; streamed node output never appears on it. That output stays in the run's details view.
+_Avoid_: Live workflow row, streaming result card
+
 **Call section**:
 One **Workflow call**'s section of a run's details view: a header row written `▶ call build dispatched`, holding every visit made inside that call visit, gathered by address rather than by where the rows happened to land, and folded by pi's tool-output flag. Two calls of one definition, and each round of a loop over one call, get one section each. A composed run shows no text it cannot name: the nameless chunk channel is neither routed to a node nor shown beside one. A flat run has no call and shows no section.
 _Avoid_: Scope box, child panel, call group
