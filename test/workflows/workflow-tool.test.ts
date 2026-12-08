@@ -314,18 +314,20 @@ describe("Workflow tool surface", () => {
       "release.yml": workflowFile("release", "Review a release"),
     });
 
-    expect(parameterDescription("workflow")).toContain("audit");
-    expect(parameterDescription("workflow")).toContain("release");
-    expect(parameterDescription("workflow")).not.toContain("Inspect a repository");
-    expect(parameterDescription("workflow")).not.toContain("Review a release");
+    expect(parameterDescription("workflow")).toBe("audit,release");
   });
 
   it("lists workflow descriptions when exposeDescriptions is enabled", async () => {
     endpointAt("http://127.0.0.1:1");
     setExposeDescriptions(true);
-    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+    await startSession({
+      "audit.yaml": workflowFile("audit", "Inspect a repository"),
+      "release.yml": workflowFile("release", "Review a release"),
+    });
 
-    expect(parameterDescription("workflow")).toContain("audit: Inspect a repository");
+    expect(parameterDescription("workflow")).toBe(
+      "Available workflows:\naudit: Inspect a repository\nrelease: Review a release",
+    );
   });
   it("refuses a branch Git would not name before sending anything", async () => {
     endpointAt("http://127.0.0.1:1/api/workflows");

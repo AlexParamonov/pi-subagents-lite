@@ -12,7 +12,7 @@
  * proof belongs to the wave's live tmux gate.
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -74,7 +74,7 @@ import {
   type Workspace,
 } from "./fixtures.js";
 import { rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
-import { SCRATCH_CHECK_YAML, SCRATCH_PATH, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
+import { SCRATCH_CHECK_YAML, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
 
 let ws: Workspace;
 let api: MockExtensionAPI | undefined;
@@ -157,6 +157,27 @@ async function server(options?: EndpointOptions): Promise<TestEndpoint> {
   const instance = await endpoint(options);
   endpoints.push(instance);
   return instance;
+}
+
+/** The recorded capture's scratch workspace, now derived from the repo and branch the caller supplies. */
+const SCRATCH_BRANCH = "scratch";
+const SCRATCH_WORKSPACE_PATH = "/srv/local-ci/workspace/scratch-checkout/scratch-5a9cb6b5";
+
+const WORKSPACE_YAML = "requires_workspace: true\n";
+
+function scratchRepoParams(): Record<string, unknown> {
+  const repo = join(ws.root, "code", "scratch-checkout");
+  mkdirSync(repo, { recursive: true });
+  return { repo_path: repo, branch: SCRATCH_BRANCH };
+}
+
+function scratchCreateRequest(): Record<string, unknown> {
+  const captured = wireRequest("create");
+  return {
+    ...captured,
+    workspace: { mode: "path", path: SCRATCH_WORKSPACE_PATH, branch: SCRATCH_BRANCH },
+    workflow_config: { ...captured.workflow_config, requires_workspace: true },
+  };
 }
 
 /** Turn on the shared schema setting that makes workflow descriptions visible to the agent. */
@@ -392,7 +413,7 @@ describe("foreground workflow execution", () => {
     const selected = await server();
     write(
       join(ws.agentDir, "workflows", "audit.yaml"),
-      `${workflow()}endpoint: release\nprompt_vars:\n  branch: stable\n`,
+      `${workflow()}${WORKSPACE_YAML}endpoint: release\nprompt_vars:\n  branch: stable\n`,
     );
     write(
       join(ws.agentDir, "subagents-lite.json"),
@@ -405,7 +426,14 @@ describe("foreground workflow execution", () => {
     );
     const tool = executable(await start());
 
-    const result = await run(tool, { workflow: "audit", prompt: "Review release", path: "/srv/checkout" });
+    const repo = join(ws.root, "code", "checkout");
+    mkdirSync(repo, { recursive: true });
+    const result = await run(tool, {
+      workflow: "audit",
+      prompt: "Review release",
+      repo_path: repo,
+      branch: "review",
+    });
 
     expect(text(result)).toContain("The declared output");
     const request = createRequest(selected);
@@ -413,7 +441,11 @@ describe("foreground workflow execution", () => {
     expect(fallback.requests).toEqual([]);
     expect(JSON.parse(request.body)).toEqual({
       prompt: "Review release",
-      workspace: { mode: "path", path: "/srv/checkout" },
+      workspace: {
+        mode: "path",
+        path: "/srv/local-ci/workspace/checkout/review-c97ace4c",
+        branch: "review",
+      },
       workflow_config: {
         name: "audit",
         description: "Inspect a repository",
@@ -421,6 +453,7 @@ describe("foreground workflow execution", () => {
         edges: [],
         entry_node: "analysis",
         prompt_vars: { branch: "stable" },
+        requires_workspace: true,
       },
     });
   });
@@ -1597,12 +1630,13 @@ describe("workflow preview", () => {
   // as the file says them, beside the same workspace and no `dry_run`.
   it("sends each selected definition its own authored graph", async () => {
     const remote = await server();
-    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), WORKSPACE_YAML + SCRATCH_CHECK_YAML);
     write(
       join(ws.agentDir, "workflows", "check-then-report.yml"),
       [
         "name: check-then-report",
         "description: Check, then report with a model",
+        WORKSPACE_YAML.trimEnd(),
         "strategy: docker_command",
         "entry_node: check",
         "nodes:",
@@ -1622,19 +1656,20 @@ describe("workflow preview", () => {
     configure(ws, remote.url);
     const tool = executable(await start());
 
-    await run(tool, { workflow: "scratch-check", prompt: "Check the scratch checkout", path: SCRATCH_PATH });
-    await run(tool, { workflow: "check-then-report", prompt: "Check and report", path: SCRATCH_PATH });
+    await run(tool, { workflow: "scratch-check", prompt: "Check the scratch checkout", ...scratchRepoParams() });
+    await run(tool, { workflow: "check-then-report", prompt: "Check and report", ...scratchRepoParams() });
 
     const bodies = createRequests(remote).map((entry) => JSON.parse(entry.body) as Record<string, unknown>);
-    expect(bodies[0]).toEqual(wireRequest("create"));
+    expect(bodies[0]).toEqual(scratchCreateRequest());
     expect(bodies[1]).toEqual({
       prompt: "Check and report",
-      workspace: { mode: "path", path: SCRATCH_PATH },
+      workspace: { mode: "path", path: SCRATCH_WORKSPACE_PATH, branch: SCRATCH_BRANCH },
       workflow_config: {
         name: "check-then-report",
         description: "Check, then report with a model",
         strategy: "docker_command",
         entry_node: "check",
+        requires_workspace: true,
         nodes: [
           { id: "check", params: { cmd: ["git", "status", "--porcelain"] } },
           { id: "report", params: { strategy: "react_docker", tools: [] } },
@@ -1647,7 +1682,7 @@ describe("workflow preview", () => {
   // run is shown behind it, and nothing the run was asked to do is written to the log.
   it("shows the server's structured refusal and no successful run", async () => {
     const remote = await server({ createAnswer: wireResponse("malformed") });
-    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), WORKSPACE_YAML + SCRATCH_CHECK_YAML);
     configure(ws, remote.url);
     const capture = await start();
     const logged = captureConsole();
@@ -1655,7 +1690,7 @@ describe("workflow preview", () => {
     const result = await run(executable(capture), {
       workflow: "scratch-check",
       prompt: "Check the scratch checkout",
-      path: SCRATCH_PATH,
+      ...scratchRepoParams(),
     });
 
     const refusal = text(result);
@@ -2370,7 +2405,13 @@ describe("workflow call display", () => {
     const tool = workflowTool(await start());
     const prompt = "Investigate all relevant changes. ".repeat(5);
     const call = tool?.renderCall?.(
-      { workflow: "audit", prompt, path: "/srv/project", run_in_background: false },
+      {
+        workflow: "audit",
+        prompt,
+        repo_path: "/srv/project",
+        branch: "main",
+        run_in_background: false,
+      },
       defaultTheme,
     );
 
@@ -2378,7 +2419,8 @@ describe("workflow call display", () => {
       "Workflow audit",
       // pi-tui pads each row to the full width, so the prompt's own trailing space is padding here.
       `  prompt=${prompt.trimEnd()}`,
-      "  path=/srv/project",
+      "  repo_path=/srv/project",
+      "  branch=main",
       "  run_in_background=false",
     ]);
   });

@@ -15,6 +15,7 @@ import type {
   WorkflowWarning,
 } from "./workflow-discovery.ts";
 import { record } from "./payload.ts";
+import { formatSelectorDescription, WORKFLOW_SELECTOR_HEADER } from "../selector-descriptions.ts";
 
 /** Where a resolution landed. `listingChanged` says whether the tool schema needs re-registering. */
 export type WorkflowResolution =
@@ -62,19 +63,6 @@ export function getWorkflowListing(): WorkflowListingEntry[] {
   return [...listing.values()];
 }
 
-/**
- * The listing as the `workflow` parameter describes it: a header plus one `name: description` line
- * per workflow. Callers with an empty listing must not reach for this (the schema keeps that case
- * description-free).
- */
-export function formatWorkflowListing(entries: WorkflowListingEntry[]): string {
-  const lines = entries.map(({ name, description }) => {
-    const trimmed = description.trim();
-    return trimmed ? `${name}: ${trimmed}` : name;
-  });
-  return ["Available workflows:", ...lines].join("\n");
-}
-
 /** One step of the walk: the definition it reached, or the refusal that ends the resolution. */
 type Walked = { failure: WorkflowFailure } | { definition: Record<string, unknown> };
 
@@ -84,7 +72,9 @@ type Walked = { failure: WorkflowFailure } | { definition: Record<string, unknow
  * a repeated call is legal and one rescan (when any reached name is unknown) refreshes every name.
  */
 export async function resolveWorkflow(name: string, warn: WorkflowWarning): Promise<WorkflowResolution> {
-  const before = formatWorkflowListing(getWorkflowListing());
+  // Include descriptions so a metadata edit refreshes the schema even while descriptions are hidden.
+  const listingSignature = () => formatSelectorDescription(getWorkflowListing(), WORKFLOW_SELECTOR_HEADER, true);
+  const before = listingSignature();
   let listingChanged = false;
   let rescanned = false;
   const resolved = new Map<string, Record<string, unknown>>();
@@ -109,7 +99,7 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
       // a rescan that changed nothing re-registers nothing.
       rescanned = true;
       listing = await scanWorkflowFiles(folders, warn);
-      listingChanged = formatWorkflowListing(getWorkflowListing()) !== before;
+      listingChanged = listingSignature() !== before;
       definition = (await readListedFile(called))?.definition;
     }
     if (!definition) {

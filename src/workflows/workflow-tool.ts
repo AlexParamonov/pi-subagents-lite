@@ -25,13 +25,14 @@ import { displayRows } from "./stream-view.ts";
 import { resolveWorkflowEndpoint } from "./endpoints.ts";
 import { createWorkflowClient } from "./workflow-client.ts";
 import { runWorkflow } from "./workflow-run.ts";
-import { formatWorkflowListing, getWorkflowListing, resolveWorkflow } from "./workflow-registry.ts";
+import { getWorkflowListing, resolveWorkflow } from "./workflow-registry.ts";
+import { formatSelectorDescription, WORKFLOW_SELECTOR_HEADER } from "../selector-descriptions.ts";
 import type { WorkflowResolution } from "./workflow-registry.ts";
 import { workflowWarningSink } from "./workflow-notices.ts";
 import { resolveWorkflowTarget } from "./workflow-target.ts";
 
 /** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
-const SUPPLIED_PARAMETERS = ["prompt", "repo_path", "branch", "path", "run_in_background"] as const;
+const SUPPLIED_PARAMETERS = ["prompt", "repo_path", "branch", "run_in_background"] as const;
 
 export function registerWorkflowTool(pi: ExtensionAPI): void {
   // One guard for every caller: load-time registration, session_start, and the rescan re-register below.
@@ -42,9 +43,7 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
   const description =
     listing.length === 0
       ? undefined
-      : getStore().agent.exposeDescriptions
-        ? formatWorkflowListing(listing)
-        : listing.map((entry) => entry.name).join(",");
+      : formatSelectorDescription(listing, WORKFLOW_SELECTOR_HEADER, getStore().agent.exposeDescriptions);
   const workflow = description === undefined ? Type.String() : Type.String({ description });
 
   pi.registerTool({
@@ -115,7 +114,7 @@ export async function executeWorkflowTool(
       definition: resolution.definition,
       definitions: resolution.dependencies,
       prompt: typeof params.prompt === "string" ? params.prompt : "",
-      workspace: targetResult?.ok ? targetResult.target : typeof params.path === "string" ? params.path : undefined,
+      workspace: targetResult?.ok ? targetResult.target : undefined,
       toolCallId,
       runInBackground: params.run_in_background === true,
       signal,

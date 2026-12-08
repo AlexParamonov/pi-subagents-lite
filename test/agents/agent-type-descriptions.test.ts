@@ -1,21 +1,16 @@
 /**
- * agent-type-descriptions.test.ts — Tests for the Agent tool `agent` param
- * description helpers in agent-types.ts.
+ * agent-type-descriptions.test.ts — Tests for the selector description helper with Agent tool entries.
  *
  * getVisibleAgentInfos: single filtered registry pass (hidden excluded,
  * name + description from the same entry).
- * formatAgentTypeDescriptions: the enabled-mode listing — "Available agent
+ * formatSelectorDescription: the enabled-mode listing — "Available agent
  * types:" header, one `name: description` line per agent with trimmed
  * descriptions, bare-name fallback for empty/whitespace ones.
  */
 
 import { describe, it, expect, beforeEach } from "vite-plus/test";
-import {
-  registerAgents,
-  getVisibleAgentInfos,
-  formatAgentTypeDescriptions,
-  getAvailableTypes,
-} from "../../src/agents/agent-types.js";
+import { registerAgents, getVisibleAgentInfos, getAvailableTypes } from "../../src/agents/agent-types.js";
+import { formatSelectorDescription, AGENT_SELECTOR_HEADER } from "../../src/selector-descriptions.js";
 import type { AgentConfig } from "../../src/agents/types.js";
 
 function agent(overrides: Partial<AgentConfig> & { name: string }): AgentConfig {
@@ -50,9 +45,9 @@ describe("getVisibleAgentInfos", () => {
   });
 });
 
-describe("formatAgentTypeDescriptions", () => {
+describe("formatSelectorDescription for agents", () => {
   it("builds the header plus one trimmed name: description line per agent", () => {
-    expect(formatAgentTypeDescriptions(getVisibleAgentInfos())).toBe(
+    expect(formatSelectorDescription(getVisibleAgentInfos(), AGENT_SELECTOR_HEADER, true)).toBe(
       "Available agent types:\n" +
         "general-purpose: General-purpose agent for complex, multi-step tasks\n" +
         "Explore: Fast codebase exploration agent (read-only)\n" +
@@ -61,17 +56,27 @@ describe("formatAgentTypeDescriptions", () => {
   });
 
   it("degrades an empty/whitespace description to the bare name without a colon", () => {
-    const listing = formatAgentTypeDescriptions([{ name: "Bare", description: " \t " }]);
+    const listing = formatSelectorDescription([{ name: "Bare", description: " \t " }], AGENT_SELECTOR_HEADER, true);
     expect(listing).toBe("Available agent types:\nBare");
     expect(listing).not.toContain("Bare:");
   });
 
   it("trims surrounding whitespace from descriptions", () => {
-    const listing = formatAgentTypeDescriptions([{ name: "Explore", description: "  Fast explorer  " }]);
+    const listing = formatSelectorDescription(
+      [{ name: "Explore", description: "  Fast explorer  " }],
+      AGENT_SELECTOR_HEADER,
+      true,
+    );
     expect(listing).toBe("Available agent types:\nExplore: Fast explorer");
   });
 
+  it("joins bare names without spaces when descriptions are hidden", () => {
+    expect(formatSelectorDescription(getVisibleAgentInfos(), AGENT_SELECTOR_HEADER, false)).toBe(
+      "general-purpose,Explore,Bare",
+    );
+  });
+
   it("with no agents, emits the bare header (the registration length guard keeps it off the schema)", () => {
-    expect(formatAgentTypeDescriptions([])).toBe("Available agent types:");
+    expect(formatSelectorDescription([], AGENT_SELECTOR_HEADER, true)).toBe("Available agent types:");
   });
 });

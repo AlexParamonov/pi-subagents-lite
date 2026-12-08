@@ -84,23 +84,18 @@ vi.mock("../src/models/model-precedence.js", () => ({
   resolveModel: vi.fn((opts: ResolveModelOptions) => opts?.parentModelId ?? ""),
 }));
 
-vi.mock("../src/agents/agent-types.js", async () => {
-  const actual = await vi.importActual<typeof import("../src/agents/agent-types.js")>("../src/agents/agent-types.js");
-  return {
-    resolveType: vi.fn((name: string) => ({ kind: "resolved", key: name })),
-    getConfig: vi.fn(() => ({ displayName: "unknown" })),
-    getAgentConfig: vi.fn(() => ({})),
-    registerAgents: vi.fn(),
-    getAllTypes: vi.fn(() => ["general-purpose", "Explore"]),
-    // The real pure formatter: the schema test pins src's listing format, not a hand copy.
-    formatAgentTypeDescriptions: actual.formatAgentTypeDescriptions,
-    // Only read by registration when exposeDescriptions is on; overridden per-test.
-    getVisibleAgentInfos: vi.fn(() => [
-      { name: "general-purpose", description: "General-purpose agent for complex, multi-step tasks" },
-      { name: "Explore", description: "Fast codebase exploration agent (read-only)" },
-    ]),
-  };
-});
+vi.mock("../src/agents/agent-types.js", () => ({
+  resolveType: vi.fn((name: string) => ({ kind: "resolved", key: name })),
+  getConfig: vi.fn(() => ({ displayName: "unknown" })),
+  getAgentConfig: vi.fn(() => ({})),
+  registerAgents: vi.fn(),
+  getAllTypes: vi.fn(() => ["general-purpose", "Explore"]),
+  // Only read by registration when exposeDescriptions is on; overridden per-test.
+  getVisibleAgentInfos: vi.fn(() => [
+    { name: "general-purpose", description: "General-purpose agent for complex, multi-step tasks" },
+    { name: "Explore", description: "Fast codebase exploration agent (read-only)" },
+  ]),
+}));
 
 vi.mock("../src/agents/agent-discovery.js", () => ({
   scanAgentFilesInDir: vi.fn().mockResolvedValue([]),
@@ -245,8 +240,11 @@ describe("Agent tool agent param — exposeDescriptions", () => {
     const defaultDescription = getAgentDescription(findTool(api, "Agent")!);
     const exposedDescription = getAgentDescription(retoolWithDescriptions());
 
-    expect(typeof exposedDescription).toBe("string");
-    expect(exposedDescription).not.toBe(defaultDescription);
+    expect(defaultDescription).toBe("general-purpose,Explore");
+    expect(exposedDescription).toBe(
+      "Available agent types:\ngeneral-purpose: General-purpose agent for complex, multi-step tasks\n" +
+        "Explore: Fast codebase exploration agent (read-only)",
+    );
   });
 });
 
