@@ -835,7 +835,12 @@ describe("the live view", () => {
     const pending = run(client, manager, { endpoint: WITH_KEY });
     const view = await started(client);
     view.onUpdate([
-      { type: "node-status", node: `node-${KEY}`, status: "dispatched" },
+      {
+        type: "node-status",
+        node: `node-${KEY}`,
+        status: "dispatched",
+        summary: `echo ${KEY}\u001b[?25l`,
+      },
       {
         type: "activity",
         node: "analysis",
@@ -853,7 +858,12 @@ describe("the live view", () => {
     ]);
 
     expect(manager.listAgents()[0]!.workflow?.items).toEqual([
-      { type: "node-status", node: "node-[redacted]", status: "dispatched" },
+      {
+        type: "node-status",
+        node: "node-[redacted]",
+        status: "dispatched",
+        summary: "echo [redacted]",
+      },
       {
         type: "activity",
         node: "analysis",

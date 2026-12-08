@@ -209,6 +209,28 @@ function press(...keys: string[]): void {
   for (const key of keys.join("")) shown!.handleInput(key);
 }
 
+/** Click the first painted row holding `needle`, at the width the reader sees it. */
+function clickRowWith(needle: string): void {
+  const rows = shown!.render(120);
+  const y = rows.findIndex((line) => line.includes(needle));
+  expect(y, `no painted row holds ${needle}`).toBeGreaterThan(0);
+  expect(
+    shown!.handleMouse({
+      type: "click",
+      button: "left",
+      x: 5,
+      y,
+      screenX: 5,
+      screenY: y,
+      width: 120,
+      height: rows.length,
+      shift: false,
+      alt: false,
+      ctrl: false,
+    }),
+  ).toEqual({ handled: true });
+}
+
 /**
  * Make a change and let the viewer's coalesced repaint reach the TUI: the repaint is scheduled behind
  * the viewer's own debounce, so the window is stepped rather than raced.
@@ -228,6 +250,107 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
 
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
+    await opened;
+  });
+
+  it("collapses a finished node to its status, duration and short result until its header is clicked", async () => {
+    const done: WorkflowDisplayItem[] = [
+      {
+        type: "node-status",
+        node: "report",
+        status: "completed",
+        durationMs: 1200,
+        summary: "Inspected 12 files",
+      },
+      { type: "text", node: "report", text: "Inspected 12 files\nand one more finding" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(done).record);
+
+    expect(contentRows(), "one line hides the whole result").toEqual([
+      " ✓ report completed · 1.2s · Inspected 12 files",
+    ]);
+
+    clickRowWith("report completed");
+    expect(contentRows()).toEqual([" ✓ report completed", " Inspected 12 files", " and one more finding"]);
+
+    clickRowWith("report completed");
+    expect(contentRows()).toEqual([" ✓ report completed · 1.2s · Inspected 12 files"]);
+    await opened;
+  });
+
+  it("caps the result summary so a folded node still reads as one line", async () => {
+    const long = "a ".repeat(50);
+    const done: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "report", status: "completed", durationMs: 900, summary: long },
+      { type: "text", node: "report", text: long },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(done).record);
+
+    const [header] = contentRows();
+    expect(header, "the summary is cut short, with the cut shown").toMatch(/\.\.\.$/);
+    expect(header!.length).toBeLessThan(100);
+    expect(contentRows()).toHaveLength(1);
+    await opened;
+  });
+
+  it("keeps running and failed nodes expanded with every row they produced", async () => {
+    const active: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "Still inspecting." },
+      { type: "node-status", node: "fetch", status: "retry" },
+      { type: "activity", node: "fetch", activity: "read_file" },
+      { type: "node-status", node: "writer", status: "failed" },
+      { type: "text", node: "writer", text: "the endpoint refused it" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(active).record);
+
+    expect(contentRows()).toEqual([
+      " ▶ analysis dispatched",
+      " Still inspecting.",
+      " ▶ fetch retrying",
+      " read_file",
+      " ✗ writer failed",
+      " the endpoint refused it",
+    ]);
+    await opened;
+  });
+
+  it("toggles only the current node with Ctrl+O while the viewer owns the key", async () => {
+    const done: WorkflowDisplayItem[] = [
+      {
+        type: "node-status",
+        node: "first",
+        status: "completed",
+        durationMs: 900,
+        summary: "first result",
+      },
+      { type: "text", node: "first", text: "first result" },
+      {
+        type: "node-status",
+        node: "second",
+        status: "completed",
+        durationMs: 1200,
+        summary: "second result",
+      },
+      { type: "text", node: "second", text: "second result" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(done).record);
+    const collapsed = [" ✓ first completed · 0.9s · first result", " ✓ second completed · 1.2s · second result"];
+    expect(contentRows()).toEqual(collapsed);
+
+    clickRowWith("first completed");
+    expect(contentRows()).toEqual([" ✓ first completed", " first result", ...collapsed.slice(1)]);
+    expandFlag.set.mockClear();
+
+    press("\u000f");
+    expect(contentRows(), "the clicked node stays the current one").toEqual(collapsed);
+    expect(expandFlag.set, "no global collapse-all").not.toHaveBeenCalled();
+
+    clickRowWith("first completed"); // open the first again, so only the second is still folded
+    clickRowWith("second completed");
+    press("\u000f");
+    expect(contentRows()).toEqual([" ✓ first completed", " first result", ...collapsed.slice(1)]);
+    expect(expandFlag.set, "no global collapse-all").not.toHaveBeenCalled();
     await opened;
   });
 
@@ -380,27 +503,15 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("gives a node's row no click target, because a node is no tool call the reader can open", async () => {
+  it("toggles a node from its own header, even when the node is still running", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
-    const rows = shown!.render(120);
-    const y = rows.findIndex((line) => line.includes("analysis dispatched"));
-    expect(y, "the node's own row is on screen").toBeGreaterThan(0);
+    expect(contentRows()).toEqual(SNAPSHOT_ROWS);
 
-    const click = shown!.handleMouse({
-      type: "click",
-      button: "left",
-      x: 5,
-      y,
-      screenX: 5,
-      screenY: y,
-      width: 120,
-      height: rows.length,
-      shift: false,
-      alt: false,
-      ctrl: false,
-    });
+    clickRowWith("analysis dispatched");
+    expect(contentRows()).toEqual([" ▶ analysis dispatched", " ▶ report retrying", "  a chunk naming no node"]);
 
-    expect(click, "a node row opens nothing and expands nothing of its own").toBeUndefined();
+    clickRowWith("analysis dispatched");
+    expect(contentRows()).toEqual(SNAPSHOT_ROWS);
     await opened;
   });
 
@@ -412,6 +523,7 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+    clickRowWith("analysis completed");
 
     expect(contentRows()).toEqual([" ✓ analysis completed", ` 3 tools (${RECORDED.toolName}, bash)`]);
     await opened;
@@ -424,9 +536,9 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "analysis", activity: "bash" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ];
+    expandFlag.expanded = true;
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
-
-    press("\u000f");
+    clickRowWith("analysis completed");
 
     // A call the run named is all the run said about it: no argument, no result, no duration.
     expect(contentRows()).toEqual([" ✓ analysis completed", ` ${RECORDED.toolName}`, " bash", ` ${RECORDED.toolName}`]);
@@ -442,6 +554,7 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "analysis", activity: "grep" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+    clickRowWith("analysis completed");
 
     expect(contentRows()).toEqual([
       " ✓ analysis completed",
@@ -483,6 +596,7 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "analysis", activity: "bash" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(visits).record);
+    clickRowWith("analysis completed");
 
     // The loop came back to the same node, and the first visit's call stays where it happened: above
     // the transition that moved the run on, and above the section the second visit opened.
@@ -501,8 +615,9 @@ describe("a Workflow run's details", () => {
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ];
+    expandFlag.expanded = true;
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
-    press("\u000f");
+    clickRowWith("analysis completed");
     const rows = shown!.render(120);
     const y = rows.findIndex((line) => line.includes(RECORDED.toolName));
     expect(y, "the call's own row is on screen").toBeGreaterThan(0);
@@ -533,10 +648,11 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
     const every = [" ✓ report completed", " one", " two", " three", " four", " five"];
 
+    clickRowWith("report completed");
     expect(contentRows()).toEqual(every);
 
-    press("\u000f");
-
+    expandFlag.expanded = true;
+    shown!.render(120);
     expect(contentRows(), "the tool-output fold hides calls, never what the model said").toEqual(every);
     await opened;
   });
@@ -556,9 +672,18 @@ describe("a Workflow run's details", () => {
 
     expect(contentRows(), "folded, the section is its own row, and it says what is behind it").toEqual([folded]);
 
-    press("\u000f");
+    clickRowWith("call build completed");
+    expect(contentRows(), "the node opens onto pi's own folded section, which still says what it hides").toEqual([
+      folded,
+    ]);
 
-    expect(contentRows(), "unfolded, the visits inside the call are shown under it").toEqual([header, ...inside]);
+    expandFlag.expanded = true;
+    contentRows();
+    clickRowWith("build.review completed");
+    expect(contentRows(), "unfolding the node and pi's tool rows shows the visits inside the call").toEqual([
+      header,
+      ...inside,
+    ]);
     await opened;
   });
 
@@ -568,6 +693,7 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "report", text: "**Summary**\n\n- one finding" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(reply).record);
+    clickRowWith("report completed");
 
     expect(contentRows()).toEqual([" ✓ report completed", " Summary", " - one finding"]);
     await opened;
@@ -581,6 +707,7 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "report", text: "**no** stray markup" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+    clickRowWith("report completed");
 
     expect(contentRows()).toEqual([" ✓ report completed", " 1. first finding", " read_file", " no stray markup"]);
     await opened;
@@ -594,8 +721,7 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "report", text: "```sh\nnpm test --fix" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
-
-    press("\u000f");
+    clickRowWith("report completed");
 
     expect(contentRows()).toEqual([
       " ✓ report completed",
@@ -618,6 +744,7 @@ describe("a Workflow run's details", () => {
       { type: "node-status", node: LONG_NODE, status: "completed" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
+    clickRowWith("report completed");
 
     expect(contentRows(120), "one row each where the wide overlay fits the whole line").toEqual([
       " ✓ report completed",
@@ -647,6 +774,7 @@ describe("a Workflow run's details", () => {
       { type: "node-status", node: LONG_NODE, status: "completed" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
+    clickRowWith("report completed");
     paint.roles.length = 0;
 
     shown!.render(60);
@@ -702,19 +830,20 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("unfolds through pi's own tool-output flag, so the transcript behind the view follows", async () => {
+  it("keeps pi's tool-output flag alone when the run view owns Ctrl+O", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
+    contentRows(); // the reader sees a frame before it answers a key
 
     press("\u000f");
 
-    expect(expandFlag.set).toHaveBeenCalledWith(true);
+    expect(expandFlag.set).not.toHaveBeenCalled();
     await opened;
   });
 
-  it("names the key that unfolds a run's tool rows, and ignores the thinking key it cannot answer", async () => {
+  it("names the key that folds the current node, and ignores the thinking key it cannot answer", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
     shown!.render(120);
-    expect(frame()).toContain("C-o tools");
+    expect(frame()).toContain("C-o node");
     expect(frame()).not.toContain("thinking");
     requestRender.mockClear();
 

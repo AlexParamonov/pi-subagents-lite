@@ -6,11 +6,45 @@
  */
 import { describe, expect, it } from "vite-plus/test";
 import { detailRows, displayRows, progressLines, StreamView } from "../../src/workflows/stream-view.js";
-import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
+import type { WorkflowDetailRow, WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import { SseParser, type SseFrame } from "../../src/workflows/sse.js";
 import type { Theme } from "../../src/ui/types.js";
-import { DISPATCH, edgeFrame, frameOf, progressFrame, recorded, RECORDED, textFrame, addressed } from "./fixtures.js";
+import {
+  DISPATCH,
+  edgeFrame,
+  frameOf,
+  lifecycle,
+  progressFrame,
+  recorded,
+  RECORDED,
+  textFrame,
+  addressed,
+} from "./fixtures.js";
 import type { FrameVisit, ProgressStep } from "./fixtures.js";
+
+/**
+ * The stored snapshot with fold-only metadata removed, so the pins about what a display surface
+ * spells stay about text; the metadata itself is pinned where the reader uses it.
+ */
+function spelled(items: readonly WorkflowDisplayItem[]): unknown[] {
+  return items.map((item) => {
+    if (item.type !== "node-status") return item;
+    return {
+      type: item.type,
+      node: item.node,
+      status: item.status,
+      ...(item.attempt === undefined ? {} : { attempt: item.attempt }),
+      ...(item.sectionId === undefined ? {} : { sectionId: item.sectionId }),
+      ...(item.section === undefined ? {} : { section: item.section }),
+    };
+  });
+}
+
+/** The rows with fold-only identity removed, so the pins about their spelling stay about spelling. */
+function spelledRows(rows: readonly WorkflowDetailRow[]): unknown[] {
+  const foldOnly = new Set(["id", "parentId", "durationMs", "summary", "nodeId"]);
+  return rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !foldOnly.has(key))));
+}
 
 /** A theme that names the role it was asked for, so a row shows the colour it was painted with. */
 const markingTheme: Theme = {
@@ -41,6 +75,35 @@ function chunk(text: string): SseFrame {
 function frames(bytes: string): SseFrame[] {
   return new SseParser().push(bytes);
 }
+
+describe("a finished node's fold metadata", () => {
+  it("carries the duration and short result the captured completion frame reported", () => {
+    const view = new StreamView();
+    for (const each of frames(lifecycle("node_complete"))) view.apply(each);
+
+    expect(spelled(view.snapshot())).toEqual([
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "text", node: "analysis", text: RECORDED.nodeResult },
+    ]);
+    expect(view.snapshot()[0]).toEqual({
+      type: "node-status",
+      node: "analysis",
+      status: "completed",
+      visit: 0,
+      durationMs: 1200,
+      summary: RECORDED.nodeResult,
+    });
+  });
+
+  it("summarises the first line a node streamed, not a later one", () => {
+    const view = new StreamView();
+    for (const each of frames(DISPATCH + progressFrame("full-turn", "First line\\nSecond line"))) view.apply(each);
+    for (const each of frames(lifecycle("node_complete"))) view.apply(each);
+
+    const status = view.snapshot().find((item) => item.type === "node-status");
+    expect(status).toMatchObject({ durationMs: 1200, summary: "First line" });
+  });
+});
 
 describe("progressLines", () => {
   it("shows one status line per node, one tool line, and the streamed text", () => {
@@ -163,7 +226,7 @@ describe("detailRows", () => {
       { type: "text", node: "report", text: "Two findings." },
     ];
 
-    expect(detailRows(items)).toEqual([
+    expect(spelledRows(detailRows(items))).toEqual([
       { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
       { kind: "tool", tool: "read_file" },
       { kind: "text", text: "Inspecting the diff." },
@@ -178,29 +241,31 @@ describe("detailRows", () => {
       { type: "text", node: null, text: "a chunk naming no node" },
     ];
 
-    expect(detailRows(items)).toEqual([
+    expect(spelledRows(detailRows(items))).toEqual([
       { kind: "entry", line: "  analysis tool read_file" },
       { kind: "entry", line: "  a chunk naming no node" },
     ]);
   });
 
   it("hands the renderer text with every control sequence already removed", () => {
-    expect(detailRows([{ type: "node-status", node: "anal\u001b[31msis", status: "failed" }])).toEqual([
+    expect(spelledRows(detailRows([{ type: "node-status", node: "anal\u001b[31msis", status: "failed" }]))).toEqual([
       { kind: "node", state: "failed", title: "\u2717 analsis failed" },
     ]);
-    expect(detailRows([{ type: "text", node: "anal\u001b[31msis", text: "ok \u001b[?25lhere" }])).toEqual([
+    expect(spelledRows(detailRows([{ type: "text", node: "anal\u001b[31msis", text: "ok \u001b[?25lhere" }]))).toEqual([
       { kind: "entry", line: "  analsis  ok here" },
     ]);
-    expect(detailRows([{ type: "activity", node: "anal\u001b[31msis", activity: "read\u001b[?25l_file" }])).toEqual([
-      { kind: "entry", line: "  analsis tool read_file" },
-    ]);
+    expect(
+      spelledRows(detailRows([{ type: "activity", node: "anal\u001b[31msis", activity: "read\u001b[?25l_file" }])),
+    ).toEqual([{ kind: "entry", line: "  analsis tool read_file" }]);
     // Under a node's own row the same strings reach the surface as a reply and as a named call.
     expect(
-      detailRows([
-        { type: "node-status", node: "analysis", status: "completed" },
-        { type: "text", node: "analysis", text: "ok \u001b[?25lhere" },
-        { type: "activity", node: "analysis", activity: "read\u001b[?25l_file" },
-      ]),
+      spelledRows(
+        detailRows([
+          { type: "node-status", node: "analysis", status: "completed" },
+          { type: "text", node: "analysis", text: "ok \u001b[?25lhere" },
+          { type: "activity", node: "analysis", activity: "read\u001b[?25l_file" },
+        ]),
+      ),
     ).toEqual([
       { kind: "node", state: "completed", title: "\u2713 analysis completed" },
       { kind: "text", text: "ok here" },
@@ -210,16 +275,18 @@ describe("detailRows", () => {
 
   it("shows a transition the graph made as a line of its own, naming neither node as its source", () => {
     expect(
-      detailRows([
-        { type: "node-status", node: "analysis", status: "completed" },
-        {
-          type: "edge",
-          node: null,
-          from: "analysis",
-          to: "report",
-          condition: { predicate: "gate_failed", gate: "analysis", matched: false },
-        },
-      ]),
+      spelledRows(
+        detailRows([
+          { type: "node-status", node: "analysis", status: "completed" },
+          {
+            type: "edge",
+            node: null,
+            from: "analysis",
+            to: "report",
+            condition: { predicate: "gate_failed", gate: "analysis", matched: false },
+          },
+        ]),
+      ),
     ).toEqual([
       { kind: "node", state: "completed", title: "\u2713 analysis completed" },
       { kind: "entry", line: "  analysis \u2192 report (gate_failed(analysis) = false)" },
@@ -238,7 +305,7 @@ describe("a graph transition the engine recorded", () => {
     expect(effects, "a transition is a change to show, and no node's lifecycle").toEqual([
       { lifecycle: false, reconcile: false, changed: true },
     ]);
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "text", node: "analysis", text: RECORDED.nodeResult },
       { type: "edge", node: null, from: "analysis", to: "report", condition: null },
@@ -254,7 +321,7 @@ describe("a graph transition the engine recorded", () => {
 
       // The captured frame's `condition_result` is the authored predicate's own boolean, never the gate
       // node's verdict: for `gate_failed` it is true precisely when that verdict was false.
-      expect(view.snapshot()).toEqual([
+      expect(spelled(view.snapshot())).toEqual([
         {
           type: "edge",
           node: null,
@@ -273,7 +340,7 @@ describe("a graph transition the engine recorded", () => {
     for (const each of frames(edgeFrame({ gate: "analysis" }))) view.apply(each);
 
     // With no predicate to attribute it to, nothing here can say what was decided or about whom.
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       {
         type: "edge",
         node: null,
@@ -291,7 +358,9 @@ describe("a graph transition the engine recorded", () => {
     const gated = edgeFrame({ type: "expression", expr: 'node_results["analysis"].status == "ready"' });
     for (const each of frames(gated)) view.apply(each);
 
-    expect(view.snapshot()).toEqual([{ type: "edge", node: null, from: "analysis", to: "report", condition: null }]);
+    expect(spelled(view.snapshot())).toEqual([
+      { type: "edge", node: null, from: "analysis", to: "report", condition: null },
+    ]);
     expect(progressLines(view.snapshot())).toEqual(["  analysis \u2192 report"]);
   });
 
@@ -301,7 +370,7 @@ describe("a graph transition the engine recorded", () => {
     const effect = view.apply(frame("edge_evaluated", JSON.stringify({ condition_result: true })));
 
     expect(effect).toEqual({ lifecycle: false, reconcile: false, changed: false });
-    expect(view.snapshot()).toEqual([]);
+    expect(spelled(view.snapshot())).toEqual([]);
   });
 
   it("names no node of the run, so a later unnamed chunk stays on the node that had it", () => {
@@ -312,7 +381,7 @@ describe("a graph transition the engine recorded", () => {
 
     // The transition is the graph's own step, so it sits where it arrived, and the node's later text
     // stays under that node's row.
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: RECORDED.chunkText },
       { type: "edge", node: null, from: "analysis", to: "report", condition: null },
@@ -334,7 +403,7 @@ describe("a node's traffic, in the order it arrived", () => {
 
     run(view, DISPATCH, call(RECORDED.toolName), call("bash"), call(RECORDED.toolName));
 
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "activity", node: "analysis", activity: "bash", args: { path: RECORDED.toolPath } },
@@ -349,7 +418,7 @@ describe("a node's traffic, in the order it arrived", () => {
     const effects = frames(result()).map((each) => view.apply(each));
 
     expect(effects, "a result is not a second call").toEqual([{ lifecycle: false, reconcile: false, changed: false }]);
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ]);
@@ -360,7 +429,7 @@ describe("a node's traffic, in the order it arrived", () => {
 
     run(view, DISPATCH, chunked("Reading the diff "), call(RECORDED.toolName), chunked("Writing the report."));
 
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Reading the diff " },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -409,14 +478,14 @@ describe("the same node observed twice", () => {
         edgeFrame(),
       );
 
-      expect(view.snapshot()).toEqual([
+      expect(spelled(view.snapshot())).toEqual([
         { type: "node-status", node: "analysis", status: "dispatched" },
         { type: "activity", node: "analysis", activity: "read_file", args: { path: RECORDED.toolPath } },
         { type: "node-status", node: "analysis", status: state },
         { type: "activity", node: "analysis", activity: "bash", args: { path: RECORDED.toolPath } },
         { type: "edge", node: null, from: "analysis", to: "report", condition: null },
       ]);
-      expect(detailRows(view.snapshot())).toEqual([
+      expect(spelledRows(detailRows(view.snapshot()))).toEqual([
         { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
         { kind: "tool", tool: "read_file", args: { path: RECORDED.toolPath } },
         { kind: "node", state, title: `\u25b6 analysis ${word}` },
@@ -445,7 +514,7 @@ describe("the same node observed twice", () => {
       "\u25b6 build retrying (attempt 2)",
       "\u25b6 build dispatched (attempt 3)",
     ]);
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 1)" },
       { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 1)" },
       { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 2)" },
@@ -461,7 +530,7 @@ describe("the same node observed twice", () => {
 
     // Traffic outrunning the lifecycle frame is the out-of-order case, not a second visit: the node has
     // reported no state yet, so the dispatch reports its state on the section that traffic arrived in.
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
       { kind: "tool", tool: "read_file", args: { path: RECORDED.toolPath } },
       { kind: "tool", tool: "bash", args: { path: RECORDED.toolPath } },
@@ -495,7 +564,7 @@ describe("a run whose graph calls a definition", () => {
 
     // The call's own visit is the section every visit made inside it names. A node's row keeps the key
     // through its own completion, because it is the same visit the call is being shown for.
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "build", status: "completed", sectionId: 0 },
       { type: "node-status", node: "build.review", status: "completed", section: 0 },
       {
@@ -520,7 +589,7 @@ describe("a run whose graph calls a definition", () => {
     // A root frame stamps its own visit number and no scope, and a visit number says nothing this view
     // renders: a run that never named a call shows exactly the entries it showed before the key existed.
     // Strictly, so a key the run leaves unset cannot ride along as `undefined` and still pass.
-    expect(view.snapshot()).toStrictEqual([
+    expect(spelled(view.snapshot())).toStrictEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ]);
@@ -541,7 +610,7 @@ describe("a run whose graph calls a definition", () => {
 
     // The run named no call, so it is a flat run: the nameless chunk after that frame still belongs to the
     // node that named itself, and no entry carries a section key.
-    expect(view.snapshot()).toStrictEqual([
+    expect(spelled(view.snapshot())).toStrictEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Inspecting the repository" },
     ]);
@@ -565,7 +634,7 @@ describe("a run whose graph calls a definition", () => {
     // The two scoped frames name the node the turn belongs to and carry its text at two granularities,
     // which is one turn shown once. The unnamed chunk carries no node and no scope, and says nothing the
     // named frames do not, so it adds no second row of the same reply.
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "build", status: "dispatched", sectionId: 0 },
       { type: "node-status", node: "build.review", status: "dispatched", section: 0 },
       { type: "text", node: "build.review", text: RECORDED.fullTurnText, section: 0 },
@@ -589,7 +658,7 @@ describe("a run whose graph calls a definition", () => {
     // Three deliveries of nameless text, spread over both scopes the run has in play: none of them is
     // shown, and none of them is joined with another into one row sitting where the first arrived.
     // The run's own graph keeps its own rows, named by the frames that name it.
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "build", status: "dispatched", sectionId: 0 },
       { type: "node-status", node: "build.review", status: "dispatched", section: 0 },
       {
@@ -615,7 +684,7 @@ describe("a run whose graph calls a definition", () => {
       named("node_complete", "build"),
     );
 
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "call", state: "completed", title: "\u2713 call build completed" },
       { kind: "node", state: "completed", title: "\u2713 build.review completed" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -639,11 +708,11 @@ describe("a run whose graph calls a definition", () => {
     // The answer a call came back with is the call's own row, not a row of the child run: the fold hides
     // the visits inside the call and keeps that answer. Since the fold is pi's default, the header is what
     // tells the reader what is behind it.
-    expect(detailRows(items, { expanded: false })).toEqual([
+    expect(spelledRows(detailRows(items, { expanded: false }))).toEqual([
       { kind: "call", state: "completed", title: "\u2713 call build completed (2 hidden)" },
       { kind: "text", text: RECORDED.nodeResult },
     ]);
-    expect(detailRows(items, { expanded: true })).toEqual([
+    expect(spelledRows(detailRows(items, { expanded: true }))).toEqual([
       { kind: "call", state: "completed", title: "\u2713 call build completed" },
       { kind: "node", state: "completed", title: "\u2713 build.review completed" },
       { kind: "text", text: RECORDED.fullTurnText },
@@ -667,7 +736,7 @@ describe("a run whose graph calls a definition", () => {
 
     // The two visits inside `build` arrived on either side of the root graph's own node. They belong to
     // the call by address, so they sit in its section together and the root node stays outside it.
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
       { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -676,7 +745,7 @@ describe("a run whose graph calls a definition", () => {
       { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
       { kind: "text", text: RECORDED.fullTurnText },
     ]);
-    expect(detailRows(view.snapshot(), { expanded: false })).toEqual([
+    expect(spelledRows(detailRows(view.snapshot(), { expanded: false }))).toEqual([
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (4 hidden)" },
       { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
       { kind: "text", text: RECORDED.fullTurnText },
@@ -700,7 +769,7 @@ describe("a run whose graph calls a definition", () => {
 
     // The second visit to `build.review` belongs to the second visit to `build`: the section is one call
     // visit, not one address, so a loop shows one section per round it made.
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "call", state: "completed", title: "\u2713 call build completed" },
       { kind: "node", state: "completed", title: "\u2713 build.review completed" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -721,7 +790,7 @@ describe("a run whose graph calls a definition", () => {
       named("node_dispatched", "build.review", { attempt: 2 }),
     );
 
-    expect(detailRows(view.snapshot(), { expanded: true })).toEqual([
+    expect(spelledRows(detailRows(view.snapshot(), { expanded: true }))).toEqual([
       { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 1)" },
       { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 1)" },
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (attempt 2)" },
@@ -744,7 +813,7 @@ describe("a run whose graph calls a definition", () => {
 
     // Both calls run the same definition and their inner nodes are both named `review`. The address keeps
     // them apart: these are visits inside two different sections.
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
       { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -767,7 +836,7 @@ describe("a run whose graph calls a definition", () => {
 
     // The transition names no node and no scope, so nothing says whose graph it belongs to: it keeps
     // today's row, shown among the run's own rows rather than guessed into the call around it.
-    expect(detailRows(view.snapshot())).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
       { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -795,8 +864,8 @@ describe("a run whose graph calls a definition", () => {
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ];
 
-    expect(detailRows(view.snapshot())).toEqual(nested);
-    expect(detailRows(view.snapshot(), { expanded: false })).toEqual([
+    expect(spelledRows(detailRows(view.snapshot()))).toEqual(nested);
+    expect(spelledRows(detailRows(view.snapshot(), { expanded: false }))).toEqual([
       { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (3 hidden)" },
     ]);
   });
@@ -815,8 +884,8 @@ describe("a run whose graph calls a definition", () => {
 
     // Nothing opened a section, so there is no section to name and nothing for the fold to hide, and no
     // row carries a key a section would be gathered by.
-    expect(detailRows(items, { expanded: false })).toEqual(detailRows(items));
-    expect(detailRows(items)).toStrictEqual([
+    expect(spelledRows(detailRows(items, { expanded: false }))).toEqual(spelledRows(detailRows(items)));
+    expect(spelledRows(detailRows(items))).toStrictEqual([
       { kind: "node", state: "completed", title: "\u2713 analysis completed" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { kind: "text", text: RECORDED.fullTurnText },
@@ -834,7 +903,7 @@ it("leaves an open turn unchanged by empty or shadowed frames and keeps repeated
 
   const frames = [fullTurn("Done"), chunk("pending"), shadow, fullTurn(""), fullTurn("pending"), fullTurn("Done")];
   expect(frames.map((frame) => view.apply(frame).changed)).toEqual([true, true, false, false, false, true]);
-  expect(view.snapshot()).toEqual([
+  expect(spelled(view.snapshot())).toEqual([
     { type: "text", node: "analysis", text: "Done" },
     { type: "text", node: "analysis", text: "pending" },
     { type: "text", node: "analysis", text: "Done" },
@@ -848,7 +917,7 @@ describe("a node's completion", () => {
 
     view.apply(named("node_complete", "analysis", { result: { status: "ok", value: { text: "Inspected 12 files" } } }));
 
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "text", node: "analysis", text: "Inspected 12 files" },
     ]);
@@ -875,7 +944,7 @@ describe("a node's completion", () => {
 
     view.apply(named("node_complete", "analysis", { result: { status: "ok", value: { text: "Inspected 12 files" } } }));
 
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "text", node: "analysis", text: "Inspecting the diff." },
     ]);
@@ -889,7 +958,7 @@ describe("a node's completion", () => {
 
       view.apply(named("node_complete", "analysis", payload));
 
-      expect(view.snapshot()).toEqual([{ type: "node-status", node: "analysis", status: "completed" }]);
+      expect(spelled(view.snapshot())).toEqual([{ type: "node-status", node: "analysis", status: "completed" }]);
     },
   );
 });
@@ -923,7 +992,7 @@ describe("a frame whose name this view does not know", () => {
     view.apply(named("node_interrupted", "foreign-node"));
     view.apply(chunk("diff."));
 
-    expect(view.snapshot()).toEqual([
+    expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Inspecting the diff." },
     ]);

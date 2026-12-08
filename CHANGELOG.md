@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Completed nodes in Workflow run details start folded to one line with the node name, status, duration and a short result summary; click a header or press Ctrl+O to unfold the current node. Running and failed nodes stay open.
 - Expanded `Agent` tool result cards render the final answer as Markdown.
 
 ### Fixed

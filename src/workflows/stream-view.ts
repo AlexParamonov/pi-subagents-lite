@@ -64,6 +64,12 @@ export type WorkflowDisplayItem =
       status: WorkflowNodeStatus;
       /** The server's 1-based attempt for this visit, when the frame declared one. */
       attempt?: number;
+      /** The visit this status belongs to, so a view can fold one occurrence of a node. */
+      visit?: number;
+      /** The server's own elapsed time for this visit, when its lifecycle frame reported one. */
+      durationMs?: number;
+      /** The first line of this visit's result, for the header of a folded node. */
+      summary?: string;
     } & WorkflowItemPlacement)
   | (ToolActivity & { node: string | null } & WorkflowItemPlacement)
   | ({ type: "text"; node: string | null; text: string } & WorkflowItemPlacement)
@@ -133,6 +139,7 @@ type Produced = { type: "text"; text: string } | ToolActivity;
 class NodeLines {
   status: WorkflowNodeStatus | undefined;
   attempt: number | undefined;
+  durationMs: number | undefined;
   private readonly produced: Produced[] = [];
   private turn = new TurnText();
 
@@ -140,6 +147,16 @@ class NodeLines {
   items(): Produced[] {
     const open = this.turn.text;
     return open === "" ? [...this.produced] : [...this.produced, { type: "text", text: open }];
+  }
+
+  /** The first line the visit answered with, whether it streamed it or only reported it on completion. */
+  summary(): string | undefined {
+    for (const item of this.items()) {
+      if (item.type !== "text") continue;
+      const first = item.text.split("\n").find((line) => line.trim() !== "");
+      if (first !== undefined) return first.trim().replace(/\s+/g, " ");
+    }
+    return undefined;
   }
 
   append(channel: Channel, text: string): boolean {
@@ -267,6 +284,7 @@ export class StreamView {
       }
       slot.lines.status = lifecycle;
       slot.lines.attempt = attemptOf(payload);
+      slot.lines.durationMs = durationOf(payload) ?? slot.lines.durationMs;
       // The status change is the change; the completion value is taken for the entry it adds, if any.
       if (lifecycle === "completed") slot.lines.showResult(completedText(payload));
       effect.changed = true;
@@ -292,6 +310,7 @@ export class StreamView {
         continue;
       }
       const { node, lines } = slot;
+      const summary = lines.summary();
       const place = {
         ...(slot.section === null ? {} : { section: slot.section }),
         ...(opened.has(slot.visit) ? { sectionId: slot.visit } : {}),
@@ -301,7 +320,10 @@ export class StreamView {
           type: "node-status",
           node,
           status: lines.status,
+          visit: slot.visit,
           ...(lines.attempt === undefined ? {} : { attempt: lines.attempt }),
+          ...(lines.durationMs === undefined ? {} : { durationMs: lines.durationMs }),
+          ...(summary === undefined ? {} : { summary }),
           ...place,
         });
       for (const produced of lines.items()) items.push({ ...produced, node, ...place });
@@ -357,6 +379,12 @@ const FULL_TURN_STEPS = new Set(["assistant_turn", "llm_response"]);
  */
 function completedText(payload: Record<string, unknown> | null): string {
   return field(record(record(payload?.result)?.value), "text") ?? "";
+}
+
+/** The server's elapsed milliseconds, read only when the frame reports a usable non-negative number. */
+function durationOf(payload: Record<string, unknown> | null): number | undefined {
+  const value = payload?.duration_ms;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 /** The server's 1-based attempt, read only when it is a positive whole number it can own. */
@@ -517,13 +545,24 @@ export function displayRows(items: readonly WorkflowDisplayItem[], theme: Theme)
  * things a node's own row groups under it; every other row is a line that names its own node, because
  * nothing groups it: a transition the graph made, or traffic from a node that reported no state.
  */
+interface WorkflowDetailNodeFields {
+  state: WorkflowNodeStatus;
+  title: string;
+  /** The visit's own key, so a surface can fold one occurrence of a node. */
+  id: string;
+  /** The call whose section this visit was made inside, when there is one. */
+  parentId?: string;
+  durationMs?: number;
+  summary?: string;
+}
+
 export type WorkflowDetailRow =
-  | { kind: "node"; state: WorkflowNodeStatus; title: string }
-  /** The header of one call's section: the call's own state, named as the call whose visits follow it. */
-  | { kind: "call"; state: WorkflowNodeStatus; title: string }
-  | { kind: "text"; text: string }
-  | { kind: "tool"; tool: string; args?: Record<string, unknown> }
-  | { kind: "entry"; line: string };
+  | ({ kind: "node" } & WorkflowDetailNodeFields)
+  | ({ kind: "call" } & WorkflowDetailNodeFields)
+  /** The node whose body this row belongs to, so a folded header can hide it. */
+  | ({ kind: "text"; text: string } & { nodeId?: string })
+  | ({ kind: "tool"; tool: string; args?: Record<string, unknown> } & { nodeId?: string })
+  | ({ kind: "entry"; line: string } & { nodeId?: string });
 
 /** How the surface that paints a run's rows shows its call sections. */
 export interface WorkflowDetailOptions {
@@ -579,40 +618,53 @@ export function detailRows(
   /** Where a visit's rows belong: inside its call's section, or at the root of the run. */
   const groupFor = (key: number | undefined): Entry[] => (key === undefined ? root : sectionFor(key, root).inner);
 
-  for (const item of items) {
-    const row = detailRowOf(item, headed);
+  items.forEach((item, index) => {
+    const row = detailRowOf(item, headed, index);
     // A transition the graph made names no node, so it sits in no visit and in no call's section: it shows
     // among the rows it reached this connection between, as it always did.
     if (item.type === "edge") {
       root.push(row);
-      continue;
+      return;
     }
     if (item.sectionId === undefined) {
       groupFor(item.section).push(row);
-      continue;
+      return;
     }
     const section = sectionFor(item.sectionId, groupFor(item.section));
     // A call's own state row is the section's header, wherever its frame reached this connection; a call
     // that reported no state still shows what ran inside it and what it answered with, under no header.
     if (row.kind === "call" && section.header === undefined) section.header = row;
     else section.own.push(row);
-  }
+  });
 
   const rows: WorkflowDetailRow[] = [];
-  const emit = (entries: readonly Entry[]): void => {
+  const emit = (entries: readonly Entry[], owner?: string): void => {
+    let current = owner;
     for (const entry of entries) {
       if (!isSection(entry)) {
-        rows.push(entry);
+        if (entry.kind === "node" || entry.kind === "call") {
+          rows.push(owner === undefined ? entry : { ...entry, parentId: owner });
+          current = entry.id;
+        } else {
+          // A reply or a call is the node above it; a row nothing groups is nobody's body.
+          const nodeId = entry.kind === "text" || entry.kind === "tool" ? current : undefined;
+          rows.push(nodeId === undefined ? entry : { ...entry, nodeId });
+        }
         continue;
       }
       // A folded section is pi's default, so its header is the only thing saying what is behind it.
       if (entry.header !== undefined) {
         const hidden = expanded ? 0 : rowCount(entry.inner);
         const note = hidden === 0 ? "" : ` (${hidden} hidden)`;
-        rows.push({ ...entry.header, title: `${entry.header.title}${note}` });
+        rows.push({
+          ...entry.header,
+          ...(owner === undefined ? {} : { parentId: owner }),
+          title: `${entry.header.title}${note}`,
+        });
       }
-      if (expanded) emit(entry.inner);
-      rows.push(...entry.own);
+      if (expanded) emit(entry.inner, entry.header?.id);
+      emit(entry.own, entry.header?.id);
+      current = owner;
     }
   };
   emit(root);
@@ -635,9 +687,15 @@ function rowCount(entries: readonly Entry[]): number {
  * that section's header: the reader is looking at a call, and a row saying only `build dispatched` would
  * not say so.
  */
-function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>): WorkflowDetailRow {
+function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: number): WorkflowDetailRow {
   if (item.type === "node-status") {
     if (item.node !== null) headed.add(item.node);
+    const id = `visit-${item.visit ?? index}`;
+    const fold = {
+      id,
+      ...(item.durationMs === undefined ? {} : { durationMs: item.durationMs }),
+      ...(item.summary === undefined ? {} : { summary: plainText(item.summary) }),
+    };
     if (item.sectionId !== undefined && item.node !== null) {
       const status = NODE_STATUS[item.status];
       const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
@@ -645,9 +703,10 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>): WorkflowDe
         kind: "call",
         state: item.status,
         title: `${status.mark} call ${plainText(item.node)} ${status.word}${attempt}`,
+        ...fold,
       };
     }
-    return { kind: "node", state: item.status, title: plainText(displayLineFor(item)) };
+    return { kind: "node", state: item.status, title: plainText(displayLineFor(item)), ...fold };
   }
   const grouped = item.node !== null && headed.has(item.node);
   if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };

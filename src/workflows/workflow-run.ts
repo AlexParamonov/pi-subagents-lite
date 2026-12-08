@@ -332,7 +332,9 @@ export async function runWorkflow(
   function shownItems(items: readonly WorkflowDisplayItem[]): WorkflowDisplayItem[] {
     return items.map((item) => {
       const node = item.node === null ? null : published.shown(item.node);
-      if (item.type === "node-status") return { ...item, node };
+      if (item.type === "node-status") {
+        return { ...item, node, ...(item.summary === undefined ? {} : { summary: published.shown(item.summary) }) };
+      }
       if (item.type === "activity") {
         return {
           ...item,

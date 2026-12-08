@@ -910,6 +910,12 @@ function watcher(signal?: AbortSignal): Watcher {
   };
 }
 
+/** A snapshot with fold-only metadata removed; the metadata is pinned by its own tests. */
+function spelled(snapshot: readonly WorkflowDisplayItem[] | undefined): unknown[] {
+  const foldOnly = new Set(["visit", "durationMs", "summary"]);
+  return (snapshot ?? []).map((item) => Object.fromEntries(Object.entries(item).filter(([key]) => !foldOnly.has(key))));
+}
+
 function texts(snapshots: WorkflowDisplayItem[][]): string[] {
   return snapshots.flatMap((snapshot) => snapshot.flatMap((item) => (item.type === "text" ? [item.text] : [])));
 }
@@ -946,7 +952,7 @@ describe("monitor display", () => {
 
     // The captured `node_complete` payload carries the node's own text next to its status, and a node
     // that streamed nothing has that text to show.
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "text", node: "analysis", text: "Inspected 12 files" },
       { type: "node-status", node: "report", status: "failed" },
@@ -966,7 +972,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Visible progress" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -1075,7 +1081,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: RECORDED.internalText },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -1094,7 +1100,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Reading the diff" },
       { type: "text", node: "analysis", text: "The repository has three findings." },
@@ -1155,7 +1161,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: turn },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
@@ -1181,7 +1187,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: turn },
       { type: "text", node: "analysis", text: turn },
@@ -1245,7 +1251,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Reading the " },
       { type: "node-status", node: "analysis", status: "dispatched" },
@@ -1274,7 +1280,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: RECORDED.internalText },
       { type: "text", node: "analysis", text: secondTurn },
@@ -1293,7 +1299,7 @@ describe("monitor display", () => {
     const { snapshots, settled } = await follow(run, server);
     await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "text", node: "analysis", text: RECORDED.internalText },
       { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: RECORDED.fullTurnText },
@@ -1315,7 +1321,7 @@ describe("monitor display", () => {
     const outcome = await settled;
 
     expect(outcome).toEqual({ status: "completed", result: DEFAULT_RESULT });
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       {
         type: "text",
@@ -1378,7 +1384,7 @@ describe("monitor display", () => {
       result: DEFAULT_RESULT,
     });
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "old-only text" },
       {
@@ -1449,7 +1455,7 @@ describe("monitor display", () => {
     // answer: the captured `node_complete` payload carries its node's stored result, so the call's reply
     // and its child's are the same words landing in two different places. Placement comes from the
     // identity each frame carried, not from the rows sitting next to each other.
-    expect(items).toEqual([
+    expect(spelled(items)).toEqual([
       { type: "node-status", node: "call-0", status: "completed", sectionId: 0 },
       { type: "text", node: "call-0", text: RECORDED.nodeResult, sectionId: 0 },
       { type: "node-status", node: "call-0.implement", status: "completed", section: 0 },
@@ -1518,11 +1524,11 @@ describe("monitor reconcile", () => {
     expect(readRequests(server)).toHaveLength(2);
     // A replayed frame rebuilds the lines of its own connection; none of them is a second one.
     for (const snapshot of snapshots) {
-      expect(snapshot.filter((item) => item.type === "node-status")).toEqual([
+      expect(spelled(snapshot.filter((item) => item.type === "node-status"))).toEqual([
         { type: "node-status", node: "analysis", status: "dispatched" },
       ]);
     }
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Visible progress" },
     ]);

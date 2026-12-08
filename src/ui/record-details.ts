@@ -131,12 +131,32 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
   switch (row.kind) {
     case "node":
     case "call":
-      return { role: "node", title: row.title, state: NODE_STATE[row.state] };
+      return {
+        role: "node",
+        id: row.id,
+        ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
+        title: row.title,
+        state: NODE_STATE[row.state],
+        ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
+        ...(row.summary === undefined ? {} : { summary: row.summary }),
+      };
     case "text":
-      return { role: "turn", content: [{ type: "text", text: row.text }] };
+      return {
+        role: "turn",
+        ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
+        content: [{ type: "text", text: row.text }],
+      };
     case "tool":
-      return { role: "turn", content: [{ type: "toolCall", name: row.tool, arguments: row.args }] };
+      return {
+        role: "turn",
+        ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
+        content: [{ type: "toolCall", name: row.tool, arguments: row.args }],
+      };
     default:
-      return { role: "row", text: theme.fg("toolOutput", row.line) };
+      return {
+        role: "row",
+        ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
+        text: theme.fg("toolOutput", row.line),
+      };
   }
 }
