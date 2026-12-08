@@ -16,7 +16,7 @@ import { createPublicText } from "./public-text.ts";
 import { field, parseRecord, record } from "./payload.ts";
 import { readRefusal } from "./refusal-text.ts";
 import { SseParser } from "./sse.ts";
-import { StreamView } from "./stream-view.ts";
+import { isReconcileEvent, StreamView } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
 import type { WorkflowEndpoint } from "./endpoints.ts";
 import { readPlan } from "./workflow-plan.ts";
@@ -68,7 +68,7 @@ export interface WorkflowClientOptions {
 
 /** How a caller follows a run: display snapshots for the caller to paint, and a cancel signal. */
 export interface WorkflowView {
-  /** Complete display state for the current connection; a new connection replaces the last. */
+  /** Complete display state for the run, carried across its connections. */
   onUpdate(items: readonly WorkflowDisplayItem[]): void;
   /** Called when an authoritative read answers `running`, never for any other state. */
   onRead?: (state: "running") => void;
@@ -320,12 +320,16 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
       // it out before its first read. Only a non-`stopped` stop acknowledgement skips the delay.
       if (bypassNextDelay) bypassNextDelay = false;
       else if (failedReads > 0) await sleep(readBackoff(failedReads), view.signal);
+      // The run's display outlives any one connection: ephemeral progress carries across reconnects,
+      // while a journal id already shown is a replay, not a second frame to paint.
+      const connection = new StreamView();
+      const shownIds = new Set<string>();
       while (!view.signal?.aborted) {
         // A stream opens only while the last known state is `running` (a create or a read that
         // answered so); while it is not, the read is the only voice, and no open connection can
         // defer it.
         if (lastKnown === "running") {
-          await push(workflowId, view);
+          await push(workflowId, view, connection, shownIds);
           if (view.signal?.aborted) return { status: "aborted" };
         }
 
@@ -413,12 +417,17 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
   }
 
   /**
-   * One SSE connection: display state is rebuilt from scratch, the silence clock is armed by
-   * lifecycle frames only, and the connection ends on close, on silence, or on a terminal frame.
-   * The wait ends on that trigger alone — a stream that stops yielding must not hold the caller,
-   * because only GET can say what the run is (ADR-0013).
+   * One SSE connection: the run's display state carries over, replayed journal ids are skipped, the
+   * silence clock is armed by lifecycle frames only, and the connection ends on close, on silence,
+   * or on a terminal frame. The wait ends on that trigger alone — a stream that stops yielding must
+   * not hold the caller, because only GET can say what the run is (ADR-0013).
    */
-  async function push(workflowId: string, view: WorkflowView): Promise<void> {
+  async function push(
+    workflowId: string,
+    view: WorkflowView,
+    connection: StreamView,
+    shownIds: Set<string>,
+  ): Promise<void> {
     const controller = new AbortController();
     const abort = () => reconcile();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -435,14 +444,17 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
       if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(reconcile, LIFECYCLE_SILENCE_MS);
     };
-    const connection = new StreamView();
+    const connectionIds = new Set<string>();
     view.signal?.addEventListener("abort", abort, { once: true });
-    void readStream(workflowId, view, connection, controller.signal, arm, reconcile).catch((reason) => {
-      // A read task that died on its own must neither leave the wait unresolved nor die quietly.
-      console.warn(`[pi-subagents-lite] ${fault("stopped following its own connection", failureReason(reason))}`);
-      reconcile();
-    });
+    void readStream(workflowId, view, connection, shownIds, connectionIds, controller.signal, arm, reconcile).catch(
+      (reason) => {
+        // A read task that died on its own must neither leave the wait unresolved nor die quietly.
+        console.warn(`[pi-subagents-lite] ${fault("stopped following its own connection", failureReason(reason))}`);
+        reconcile();
+      },
+    );
     await waiting;
+    for (const id of connectionIds) shownIds.add(id);
     if (timer !== undefined) clearTimeout(timer);
     view.signal?.removeEventListener("abort", abort);
   }
@@ -451,6 +463,8 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
     workflowId: string,
     view: WorkflowView,
     connection: StreamView,
+    shownIds: ReadonlySet<string>,
+    connectionIds: Set<string>,
     signal: AbortSignal,
     arm: () => void,
     reconcile: () => void,
@@ -471,6 +485,15 @@ export function createWorkflowClient(endpoint: WorkflowEndpoint, options: Workfl
           let lifecycle = false;
           let ending = false;
           for (const frame of parser.push(text)) {
+            if (
+              frame.id !== undefined &&
+              !connectionIds.has(frame.id) &&
+              shownIds.has(frame.id) &&
+              !isReconcileEvent(frame.event)
+            ) {
+              continue;
+            }
+            if (frame.id !== undefined) connectionIds.add(frame.id);
             const effect = connection.apply(frame);
             changed ||= effect.changed;
             lifecycle ||= effect.lifecycle;

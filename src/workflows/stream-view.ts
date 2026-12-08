@@ -1,9 +1,9 @@
 /**
  * stream-view.ts — One SSE connection's display state, and the lines it shows.
  *
- * Each connection rebuilds this from the frames that connection delivers (ADR-0013: the server
- * replays its whole log per connection and this client never resumes by id), so nothing carries
- * over. Text is tracked per node, visit and turn: one channel of a turn is shown, never concatenated,
+ * One run's view survives its connections (ADR-0013): ephemeral progress carries over and replayed
+ * journal ids are skipped, so a reconnect does not replace the run with a prefix. Text is tracked
+ * per node, visit and turn: one channel of a turn is shown, never concatenated,
  * a full-turn frame closes the turn it arrives on, and a node the run came back to opens a visit of its
  * own rather than rewriting the one it left. `progressLines` spells the state as the run's stored and
  * published snapshot, `displayRows` as the flat rows its tool-result card paints, `detailRows` as the
@@ -86,6 +86,11 @@ const LIFECYCLE = new Map<string, WorkflowNodeStatus>([
 
 /** Frames that mean "this connection has nothing more to say; read GET". */
 const RECONCILE = new Set(["workflow_engine_finished", "workflow_failed", "reconnect"]);
+
+/** Whether a frame only closes its connection, so a replay of it must still be honoured. */
+export function isReconcileEvent(event: string | null): boolean {
+  return event !== null && RECONCILE.has(event);
+}
 
 /** The frame the engine records for the one edge it traversed, named by neither end's lifecycle. */
 const EDGE = "edge_evaluated";

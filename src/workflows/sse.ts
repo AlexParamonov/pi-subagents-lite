@@ -2,20 +2,23 @@
  * sse.ts — Server-Sent Events framing for one workflow stream connection.
  *
  * Bytes in, frames out: line splitting (LF, CRLF, lone CR), one `data:` line per payload line,
- * dispatch at the blank line. `id:` and `retry:` are not parsed (ADR-0013: an event id is display
- * metadata, never a decision input, never a resume position).
+ * dispatch at the blank line. `retry:` is not parsed; `id:` is carried only to recognise a replay,
+ * never as a decision input or resume position (ADR-0013).
  */
 
-/** One dispatched frame: its SSE event name (null for the unnamed channel) and its joined payload. */
+/** One dispatched frame: its SSE event name (null for the unnamed channel), joined payload and
+ * optional journal id, which identifies a replay of a frame an earlier connection already showed. */
 export interface SseFrame {
   event: string | null;
   data: string;
+  id?: string;
 }
 
 export class SseParser {
   private buffer = "";
   private data: string[] = [];
   private event: string | null = null;
+  private id: string | undefined;
 
   /** Frames completed by this chunk; an unterminated frame stays buffered. */
   push(chunk: string): SseFrame[] {
@@ -61,13 +64,16 @@ export class SseParser {
     const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
     if (field === "data") this.data.push(value);
     else if (field === "event") this.event = value;
+    else if (field === "id") this.id = value;
   }
 
   private takeFrame(): SseFrame | null {
     const data = this.data.join("\n");
     const event = this.event;
+    const id = this.id;
     this.data = [];
     this.event = null;
-    return data === "" ? null : { event, data };
+    this.id = undefined;
+    return data === "" ? null : { event, data, ...(id ? { id } : {}) };
   }
 }

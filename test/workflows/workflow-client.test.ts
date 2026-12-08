@@ -1351,15 +1351,19 @@ describe("monitor display", () => {
     expect(texts(watch.snapshots)).toContain("Progress on the run");
   });
 
-  it("rebuilds the view for each connection instead of appending to the last one", async () => {
+  it("keeps progress from an earlier connection when the run reconnects", async () => {
     // The pause the client owes before reopening a stream a running read points at is application
-    // time, so the test owns that clock; the endpoint stays a real loopback socket.
+    // time, so the test owns that clock; the endpoint stays a real loopback socket. The second
+    // connection replays the journal's dispatch, but the first connection's chunk is not in it.
     clockedLoopback();
     const server = await remote({
-      streams: [DISPATCH + textFrame("old-only text"), DISPATCH + textFrame("new-only text") + TERMINAL],
+      streams: [
+        DISPATCH + textFrame("old-only text") + progressFrame("tool-call"),
+        DISPATCH + textFrame("new-only text") + TERMINAL,
+      ],
       states: [
         readState({ status: "running" }),
-        // A journal entry this connection never delivered is not a second source.
+        // A journal entry no connection delivered is not a second source.
         readState({
           result: DEFAULT_RESULT,
           events: [{ event: "node_retry", data: { node_id: "never-seen" } }],
@@ -1374,9 +1378,15 @@ describe("monitor display", () => {
       result: DEFAULT_RESULT,
     });
 
-    expect(texts(snapshots)).toEqual(["old-only text", "new-only text"]);
     expect(snapshots.at(-1)).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "old-only text" },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+      },
       { type: "text", node: "analysis", text: "new-only text" },
     ]);
     expect(JSON.stringify(snapshots)).not.toContain("never-seen");
@@ -1487,12 +1497,13 @@ describe("monitor reconcile", () => {
   });
 
   it("settles once and shows one status line per node however often the frames are delivered", async () => {
-    // One journal, delivered twice: the terminal frame arrives live on the first connection, GET
-    // answers `running`, and the next connection replays the whole journal, terminal included.
-    const journal = DISPATCH + textFrame("Visible progress") + TERMINAL;
+    // The durable frames, delivered twice: the terminal frame arrives live on the first connection,
+    // GET answers `running`, and the next connection replays the journal, terminal included. The raw
+    // chunk is ephemeral, so only the first connection carries it.
+    const journal = DISPATCH + TERMINAL;
     clockedLoopback();
     const server = await remote({
-      streams: [journal, journal],
+      streams: [DISPATCH + textFrame("Visible progress") + TERMINAL, journal],
       states: [readState({ status: "running" }), readState({ result: DEFAULT_RESULT })],
     });
     const run = await client(server.url);

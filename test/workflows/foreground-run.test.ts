@@ -871,9 +871,12 @@ describe("foreground workflow execution", () => {
     }
   });
 
-  it("rebuilds the live view after a nonterminal disconnect", async () => {
+  it("keeps the live view across a nonterminal disconnect", async () => {
     const remote = await server({
-      streams: [DISPATCH + textFrame("old-only text"), DISPATCH + textFrame("new-only text") + TERMINAL],
+      streams: [
+        DISPATCH + textFrame("old-only text") + progressFrame("tool-call"),
+        DISPATCH + textFrame("new-only text") + TERMINAL,
+      ],
       states: [
         readState({ status: "running" }),
         readState({
@@ -896,7 +899,8 @@ describe("foreground workflow execution", () => {
 
     expect(text(result)).toContain("Final answer");
     expect(views.some((view) => view.includes("old-only text"))).toBe(true);
-    expect(views.some((view) => view.includes("new-only text") && !view.includes("old-only text"))).toBe(true);
+    expect(views.at(-1), "the view carried the first connection's progress into the second").toContain("new-only text");
+    expect(views.at(-1)).toContain("old-only text");
     expect(views.join("\n")).not.toContain("never-seen");
     const streams = streamRequests(remote);
     expect(streams).toHaveLength(2);
@@ -958,15 +962,14 @@ describe("foreground workflow execution", () => {
   });
 
   it("shows one status line per node however often the journal is replayed", async () => {
-    // The next connection replays the journal from the start and carries what the run did after the
-    // first one ended: the call paints that connection's snapshot whole, never the lines it has
-    // seen so far.
+    // The next connection replays the durable frames and carries what the run did after the first
+    // one ended. The raw chunk is ephemeral, so it belongs only to the first connection.
     const dispatch = lifecycle("node_dispatched", "analysis");
+    // The captured terminal frame also carries id 3; give this new completion its own journal id so
+    // the replay rule can tell it apart from the terminal the first connection already showed.
+    const completion = lifecycle("node_complete", "analysis").replace("id: 3\n", "id: 6\n");
     const remote = await server({
-      streams: [
-        `${dispatch}${textFrame("Visible progress")}${TERMINAL}`,
-        `${dispatch}${lifecycle("node_complete", "analysis")}${textFrame("Visible progress")}${TERMINAL}`,
-      ],
+      streams: [`${dispatch}${textFrame("Visible progress")}${TERMINAL}`, `${dispatch}${completion}${TERMINAL}`],
       states: [readState({ status: "running" }), readState({ result: DEFAULT_RESULT })],
     });
     install(remote);
@@ -991,12 +994,11 @@ describe("foreground workflow execution", () => {
     expect(statusRows(views[0]!)).toEqual(["  \u25b6 analysis dispatched"]);
     expect(views.at(-1)!.split("\n")).toEqual([
       "  \u2713 analysis completed",
-      "    analysis  Inspected 12 files",
       "    analysis  Visible progress",
       "  The declared output",
     ]);
-    // The replayed lifecycle frame carries the node's stored result: it is the node's own text, never
-    // the run's answer, so it never reaches the text this call returns.
+    // The node already streamed its text on the first connection, so its completion result adds no
+    // second row; what it carried still never reaches the text this call returns.
     expect(text(result)).not.toContain(RECORDED.nodeResult);
     expect(text(result)).toContain("The declared output");
   });

@@ -39,14 +39,16 @@ describe("SseParser", () => {
     ]);
   });
 
-  it("keeps the event name and drops the fields this client never reads", () => {
+  it("keeps the event name and the id that recognises a replayed frame", () => {
     expect(frames(DISPATCH, TERMINAL)).toEqual([
       {
         event: "node_dispatched",
+        id: "1",
         data: '{"task_id":"wf-capture-declared","event":"node_dispatched","user_message":"Review changes","correlation_id":"corr-1","ts":1700000001000,"workflow_id":"wf-capture-declared","node_id":"analysis"}',
       },
       {
         event: "workflow_engine_finished",
+        id: "3",
         data: '{"result":{"status":"completed"},"task_id":"wf-capture-declared","event":"workflow_engine_finished","correlation_id":"corr-1","ts":1700000003000,"workflow_id":"wf-capture-declared"}',
       },
     ]);
@@ -59,6 +61,7 @@ describe("SseParser", () => {
     expect(frames(frame.slice(0, middle), frame.slice(middle))).toEqual([
       {
         event: "node_dispatched",
+        id: "2",
         data: '{"started_at":1700000001000,"task_id":"wf-capture-declared","user_message":"Review changes","correlation_id":"corr-1","workflow_id":"wf-capture-declared","node_id":"analysis"}',
       },
     ]);
