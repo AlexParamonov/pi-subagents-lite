@@ -3,7 +3,7 @@
  * arguments are still streaming, and schema re-registration after a listing change.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -130,6 +130,18 @@ function endpointAt(url: string): void {
 }
 
 /** A project override the trusted project's own config file carries. */
+/** Use the same Agent setting that controls whether tool schemas carry descriptions. */
+function setExposeDescriptions(enabled: boolean): void {
+  const path = join(agentDir, "subagents-lite.json");
+  const stored = readFileSync(path, "utf8");
+  const config = JSON.parse(stored) as Record<string, unknown>;
+  const agent =
+    config.agent && typeof config.agent === "object" && !Array.isArray(config.agent)
+      ? (config.agent as Record<string, unknown>)
+      : {};
+  writeFileSync(path, JSON.stringify({ ...config, agent: { ...agent, exposeDescriptions: enabled } }));
+}
+
 function projectEndpoints(endpoints: unknown): void {
   write(join(project, ".pi", "subagents-lite.json"), JSON.stringify({ workflows: { endpoints } }));
 }
@@ -296,6 +308,25 @@ describe("Workflow tool surface", () => {
     const body = JSON.parse(sent[0]!.body) as { workspace?: unknown };
     expect(body.workspace).toBeUndefined();
   });
+  it("lists workflow names only unless exposeDescriptions is enabled", async () => {
+    await startSession({
+      "audit.yaml": workflowFile("audit", "Inspect a repository"),
+      "release.yml": workflowFile("release", "Review a release"),
+    });
+
+    expect(parameterDescription("workflow")).toContain("audit");
+    expect(parameterDescription("workflow")).toContain("release");
+    expect(parameterDescription("workflow")).not.toContain("Inspect a repository");
+    expect(parameterDescription("workflow")).not.toContain("Review a release");
+  });
+
+  it("lists workflow descriptions when exposeDescriptions is enabled", async () => {
+    endpointAt("http://127.0.0.1:1");
+    setExposeDescriptions(true);
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+
+    expect(parameterDescription("workflow")).toContain("audit: Inspect a repository");
+  });
   it("refuses a branch Git would not name before sending anything", async () => {
     endpointAt("http://127.0.0.1:1/api/workflows");
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
@@ -324,6 +355,7 @@ describe("Workflow call line", () => {
 describe("Workflow schema refresh", () => {
   it("lists a workflow added after the session started once a call rescans", async () => {
     endpointAt("http://127.0.0.1:1/api/workflows");
+    setExposeDescriptions(true);
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
     write(join(agentDir, "workflows", "release.yml"), workflowFile("release-review", "Review a release"));
 

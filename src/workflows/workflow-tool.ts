@@ -39,7 +39,13 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
   // unregister a tool, so this setting is honest only as a restart-required flip.
   if (!getStore().workflows.enabled) return;
   const listing = getWorkflowListing();
-  const workflow = listing.length > 0 ? Type.String({ description: formatWorkflowListing(listing) }) : Type.String();
+  const description =
+    listing.length === 0
+      ? undefined
+      : getStore().agent.exposeDescriptions
+        ? formatWorkflowListing(listing)
+        : listing.map((entry) => entry.name).join(",");
+  const workflow = description === undefined ? Type.String() : Type.String({ description });
 
   pi.registerTool({
     name: "Workflow",

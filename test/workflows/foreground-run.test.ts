@@ -12,7 +12,7 @@
  * proof belongs to the wave's live tmux gate.
  */
 
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -159,6 +159,16 @@ async function server(options?: EndpointOptions): Promise<TestEndpoint> {
   return instance;
 }
 
+/** Turn on the shared schema setting that makes workflow descriptions visible to the agent. */
+function exposeWorkflowDescriptions(): void {
+  const path = join(ws.agentDir, "subagents-lite.json");
+  const stored = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : {};
+  const agent =
+    stored.agent && typeof stored.agent === "object" && !Array.isArray(stored.agent)
+      ? (stored.agent as Record<string, unknown>)
+      : {};
+  writeFileSync(path, JSON.stringify({ ...stored, agent: { ...agent, exposeDescriptions: true } }));
+}
 /** The default workflow file on disk plus the config that sends a run to this endpoint. */
 function install(remote: TestEndpoint, apiKey?: string): void {
   write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
@@ -1188,6 +1198,7 @@ describe("workflow selection", () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Inspect repository changes"));
     write(join(ws.project, ".agents", "workflows", "release.yml"), workflow("release-review", "Review a release"));
     write(join(ws.project, ".agents", "workflows", "security.yaml"), workflow("security-review", "Examine security"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     for (const needle of [
@@ -1205,6 +1216,7 @@ describe("workflow selection", () => {
   it("uses the project description when definitions share a name in the global and project folders", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
     write(join(ws.project, ".agents", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("Project audit");
@@ -1214,6 +1226,7 @@ describe("workflow selection", () => {
   it("prefers the shared definition over the global one", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
     write(join(ws.project, ".agents", "workflows", "audit.yml"), workflow("audit", "Shared audit"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("Shared audit");
@@ -1262,6 +1275,7 @@ describe("workflow selection", () => {
     const dir = join(ws.agentDir, "workflows");
     write(join(dir, "a-audit.yaml"), workflow("audit", "Earlier definition"));
     write(join(dir, "z-audit.yml"), workflow("audit", "Later definition"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("Later definition");
@@ -1271,6 +1285,7 @@ describe("workflow selection", () => {
   it("discovers a workflow added after the session started", async () => {
     const remote = await server();
     install(remote);
+    exposeWorkflowDescriptions();
     const capture = await start();
     const tool = executable(capture);
     write(
@@ -1369,6 +1384,7 @@ describe("workflow selection", () => {
     write(join(dir, "missing.yaml"), "description: Missing a name\nnodes: []\nedges: []\n");
     write(join(dir, "empty.yaml"), 'name: ""\ndescription: Empty name\n');
     write(join(dir, "number.yaml"), "name: 42\ndescription: Numeric name\n");
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("valid-review");
