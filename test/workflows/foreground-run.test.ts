@@ -73,7 +73,7 @@ import {
   type TestEndpoint,
   type Workspace,
 } from "./fixtures.js";
-import { rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
+import { journalText, rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
 import { SCRATCH_CHECK_YAML, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
 
 let ws: Workspace;
@@ -301,12 +301,6 @@ async function openRunningAgents(capture: MockExtensionAPI): Promise<MenuCompone
 function selectionDescription(api: MockExtensionAPI): string {
   const property = workflowTool(api)?.parameters.properties.workflow as { description?: string } | undefined;
   return property?.description ?? "";
-}
-
-/** The journal snapshot an update publishes for the details view, spelled as its rows. */
-function journalText(update: WorkflowResult): string {
-  const progress = update.details?.progress;
-  return Array.isArray(progress) ? progress.join("\n") : "";
 }
 
 /**

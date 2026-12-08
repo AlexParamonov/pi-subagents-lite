@@ -36,7 +36,7 @@ import {
   type TestEndpoint,
   type Workspace,
 } from "./fixtures.js";
-import { mockAgentDir, renderedRows, report, runId, setWorkflowsEnabled, text, tool } from "./session.js";
+import { journalText, mockAgentDir, renderedRows, report, runId, setWorkflowsEnabled, text, tool } from "./session.js";
 
 const TARGET = "release-gateway";
 const KEY = "fixture-api-token";
@@ -124,12 +124,6 @@ async function status(capture: MockExtensionAPI): Promise<string> {
 
 async function stop(capture: MockExtensionAPI, id: string): Promise<string> {
   return text(await tool(capture, "StopAgent").execute("stop-call", { agent_id: id }, undefined, undefined, ctx!));
-}
-
-/** The journal snapshot an update publishes for the details view, spelled as its rows. */
-function journalText(update: Result): string {
-  const progress = update.details?.progress;
-  return Array.isArray(progress) ? progress.join("\n") : "";
 }
 
 /** This file reads every surface as fully trimmed text, so its rows are trimmed at both ends. */

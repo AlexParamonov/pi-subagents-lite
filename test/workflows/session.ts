@@ -212,6 +212,12 @@ export function text(result: Result): string {
   return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 }
 
+/** The journal snapshot an update publishes for the details view, as its rows. */
+export function journalText(result: Result): string {
+  const progress = result.details?.progress;
+  return Array.isArray(progress) ? progress.join("\n") : "";
+}
+
 /** Await a call's outcome the way its caller reports it: a throw becomes the error text. */
 export async function report(pending: Promise<Result>): Promise<{ isError: boolean; text: string }> {
   try {
