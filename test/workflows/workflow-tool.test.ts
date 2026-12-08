@@ -20,9 +20,10 @@ import { defaultTheme, defaultUi } from "../mock-utils.js";
 import { setWorkflowsEnabled } from "./session.js";
 
 /** A graph-schema Workflow file, small enough to read in a test failure. */
-function workflowFile(name: string, description: string, endpoint?: string): string {
+function workflowFile(name: string, description: string, endpoint?: string, requiresWorkspace = false): string {
   const target = endpoint ? `endpoint: ${endpoint}\n` : "";
-  return `name: ${name}\ndescription: ${description}\n${target}nodes:\n  - id: analysis\nedges: []\nentry_node: analysis\n`;
+  const workspace = requiresWorkspace ? "requires_workspace: true\n" : "";
+  return `name: ${name}\ndescription: ${description}\n${target}${workspace}nodes:\n  - id: analysis\nedges: []\nentry_node: analysis\n`;
 }
 
 interface ExecutableTool extends RegisteredTool {
@@ -260,7 +261,7 @@ describe("Workflow tool surface", () => {
     const repo = join(root, "code", "agentic-engineering", "mine", "pi-subagents-lite");
     mkdirSync(repo, { recursive: true });
     endpointAt("http://127.0.0.1:1/api/workflows");
-    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
 
     const { sent } = await callTool({
       workflow: "audit",
@@ -277,9 +278,26 @@ describe("Workflow tool surface", () => {
     expect(body.workspace.branch).toBe("feature/x");
   });
 
-  it("refuses a branch Git would not name before sending anything", async () => {
+  it("ignores repo and branch for a workflow that declares no workspace", async () => {
+    const repo = join(root, "code", "plain-repo");
+    mkdirSync(repo, { recursive: true });
     endpointAt("http://127.0.0.1:1/api/workflows");
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+
+    const { sent } = await callTool({
+      workflow: "audit",
+      prompt: "Review changes",
+      repo,
+      branch: "main",
+    });
+
+    expect(sent).toHaveLength(1);
+    const body = JSON.parse(sent[0]!.body) as { workspace?: unknown };
+    expect(body.workspace).toBeUndefined();
+  });
+  it("refuses a branch Git would not name before sending anything", async () => {
+    endpointAt("http://127.0.0.1:1/api/workflows");
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
 
     const { sent, refusal } = await callTool({
       workflow: "audit",

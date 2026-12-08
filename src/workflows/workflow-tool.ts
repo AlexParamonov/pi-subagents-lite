@@ -96,7 +96,10 @@ export async function executeWorkflowTool(
   if (!endpoint.ok) throw new Error(endpoint.error);
 
   const targetResult =
-    params.branch === undefined || params.branch === null || params.branch === ""
+    resolution.definition.requires_workspace !== true ||
+    params.branch === undefined ||
+    params.branch === null ||
+    params.branch === ""
       ? undefined
       : resolveWorkflowTarget(ctx.cwd, params.repo, params.branch);
   if (targetResult && !targetResult.ok) throw new Error(targetResult.error);
