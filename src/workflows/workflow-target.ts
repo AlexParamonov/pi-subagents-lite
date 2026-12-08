@@ -1,7 +1,7 @@
 /**
  * workflow-target.ts — The caller-facing repo/branch pair as the host's workspace path.
  *
- * Pi passes a repository and a Git branch. The Workflow endpoint only knows an absolute workspace
+ * Pi passes a repository path and a Git branch. The Workflow endpoint only knows an absolute workspace
  * directory, so this module owns the one mapping from those two values to that directory. The branch
  * stays intact in its own field: the host uses it as the real branch name, while the encoded leaf of
  * the path keeps nested names like `feature/x` usable as one directory.
@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
-/** The workspace the endpoint receives for a repo/branch call. */
+/** The workspace the endpoint receives for a repo_path/branch call. */
 export interface WorkflowTarget {
   path: string;
   branch: string;
@@ -46,7 +46,7 @@ export function validBranchName(branch: string): boolean {
 }
 
 /** Resolve an optional repo path against cwd and turn it into the endpoint's workspace. */
-export function resolveWorkflowTarget(cwd: string, repo: unknown, branch: unknown): WorkflowTargetResult {
+export function resolveWorkflowTarget(cwd: string, repoPath: unknown, branch: unknown): WorkflowTargetResult {
   if (branch === undefined || branch === null || branch === "") return { ok: false, error: "branch is required" };
   if (typeof branch !== "string" || !validBranchName(branch.trim())) {
     return { ok: false, error: `invalid branch name: ${JSON.stringify(branch)}` };
@@ -54,13 +54,13 @@ export function resolveWorkflowTarget(cwd: string, repo: unknown, branch: unknow
 
   const name = branch.trim();
   const sourceRoot = resolve(workflowSourceRoot());
-  const chosen = repo === undefined || repo === null || repo === "" ? cwd : repo;
-  if (typeof chosen !== "string") return { ok: false, error: "repo must be a directory path" };
+  const chosen = repoPath === undefined || repoPath === null || repoPath === "" ? cwd : repoPath;
+  if (typeof chosen !== "string") return { ok: false, error: "repo_path must be a directory path" };
   const source = isAbsolute(chosen) ? resolve(chosen) : resolve(cwd, chosen);
-  const repoPath = relative(sourceRoot, source);
+  const relativePath = relative(sourceRoot, source);
 
-  if (repoPath === "" || repoPath.startsWith("..") || isAbsolute(repoPath)) {
-    return { ok: false, error: `repo must be inside the source root ${sourceRoot}` };
+  if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath)) {
+    return { ok: false, error: `repo_path must be inside the source root ${sourceRoot}` };
   }
   if (!existsSync(source)) return { ok: false, error: `repo does not exist: ${source}` };
 
@@ -70,6 +70,6 @@ export function resolveWorkflowTarget(cwd: string, repo: unknown, branch: unknow
       .replace(/^-+|-+$/g, "")
       .slice(0, 60) || "branch";
   const digest = createHash("sha256").update(name).digest("hex").slice(0, 8);
-  const path = join(workflowWorkspaceRoot(), repoPath, `${encoded}-${digest}`);
+  const path = join(workflowWorkspaceRoot(), relativePath, `${encoded}-${digest}`);
   return { ok: true, target: { path, branch: name } };
 }

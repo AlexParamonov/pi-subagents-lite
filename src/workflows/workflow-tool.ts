@@ -31,7 +31,7 @@ import { workflowWarningSink } from "./workflow-notices.ts";
 import { resolveWorkflowTarget } from "./workflow-target.ts";
 
 /** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
-const SUPPLIED_PARAMETERS = ["prompt", "repo", "branch", "path", "run_in_background"] as const;
+const SUPPLIED_PARAMETERS = ["prompt", "repo_path", "branch", "path", "run_in_background"] as const;
 
 export function registerWorkflowTool(pi: ExtensionAPI): void {
   // One guard for every caller: load-time registration, session_start, and the rescan re-register below.
@@ -46,13 +46,13 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
     label: "Workflow",
     description:
       "Run a Workflow file from the local workflow library on its configured Workflow endpoint and wait " +
-      "for the result. A repo and branch give the run its own checked-out branch; omit them to run " +
+      "for the result. A repo_path and branch give the run its own checked-out branch; omit them to run " +
       "without a workspace.",
     parameters: Type.Object(
       {
         workflow,
         prompt: Type.String({ description: "The task to hand the workflow." }),
-        repo: Type.Optional(Type.String()),
+        repo_path: Type.Optional(Type.String()),
         branch: Type.Optional(Type.String()),
         run_in_background: Type.Optional(
           Type.Boolean({
@@ -94,7 +94,7 @@ export async function executeWorkflowTool(
     params.branch === null ||
     params.branch === ""
       ? undefined
-      : resolveWorkflowTarget(ctx.cwd, params.repo, params.branch);
+      : resolveWorkflowTarget(ctx.cwd, params.repo_path, params.branch);
   if (targetResult && !targetResult.ok) throw new Error(targetResult.error);
 
   const manager = getManager();

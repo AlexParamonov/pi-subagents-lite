@@ -35,7 +35,7 @@ export interface WorkflowRunRequest {
    */
   definitions?: Record<string, Record<string, unknown>>;
   /**
-   * The workspace the tool derived from `repo` and `branch`: an absolute path and, when present, the
+   * The workspace the tool derived from `repo_path` and `branch`: an absolute path and, when present, the
    * branch name the host creates. `undefined` means none was chosen and no `workspace` field is sent.
    */
   workspace?: unknown;

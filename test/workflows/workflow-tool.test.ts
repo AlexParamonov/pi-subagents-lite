@@ -247,17 +247,18 @@ describe("Workflow endpoint", () => {
 });
 
 describe("Workflow tool surface", () => {
-  it("exposes repo and branch instead of a host path", async () => {
+  it("exposes repo_path and branch instead of a host path", async () => {
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
 
     const properties = workflowRegistrations().at(-1)?.parameters.properties ?? {};
-    expect(Object.keys(properties)).toContain("repo");
+    expect(Object.keys(properties)).toContain("repo_path");
     expect(Object.keys(properties)).toContain("branch");
     expect(Object.keys(properties)).not.toContain("path");
+    expect(Object.keys(properties)).not.toContain("repo");
     expect(parameterDescription("branch")).toBe("");
   });
 
-  it("derives the workspace path from repo and branch and sends the branch", async () => {
+  it("derives the workspace path from repo_path and branch and sends the branch", async () => {
     const repo = join(root, "code", "agentic-engineering", "mine", "pi-subagents-lite");
     mkdirSync(repo, { recursive: true });
     endpointAt("http://127.0.0.1:1/api/workflows");
@@ -266,7 +267,7 @@ describe("Workflow tool surface", () => {
     const { sent } = await callTool({
       workflow: "audit",
       prompt: "Review changes",
-      repo,
+      repo_path: repo,
       branch: "feature/x",
     });
 
@@ -278,7 +279,7 @@ describe("Workflow tool surface", () => {
     expect(body.workspace.branch).toBe("feature/x");
   });
 
-  it("ignores repo and branch for a workflow that declares no workspace", async () => {
+  it("ignores repo_path and branch for a workflow that declares no workspace", async () => {
     const repo = join(root, "code", "plain-repo");
     mkdirSync(repo, { recursive: true });
     endpointAt("http://127.0.0.1:1/api/workflows");
@@ -287,7 +288,7 @@ describe("Workflow tool surface", () => {
     const { sent } = await callTool({
       workflow: "audit",
       prompt: "Review changes",
-      repo,
+      repo_path: repo,
       branch: "main",
     });
 
