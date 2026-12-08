@@ -307,10 +307,10 @@ describe("renderSubagentResult — a run with no usage accounting", () => {
 });
 
 describe("renderAgentToolResult — final answer", () => {
-  it("renders an expanded foreground answer as markdown", () => {
+  it("strips terminal control sequences before markdown parses the expanded foreground answer", () => {
     renderAgentToolResult(
       {
-        content: [{ type: "text", text: "**bold** finding" }],
+        content: [{ type: "text", text: "**bold**\u001b[31m finding" }],
         details: { description: "Review the diff", turnCount: 2 },
       },
       { expanded: true },
