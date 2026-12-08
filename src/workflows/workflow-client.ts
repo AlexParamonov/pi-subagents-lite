@@ -35,10 +35,8 @@ export interface WorkflowRunRequest {
    */
   definitions?: Record<string, Record<string, unknown>>;
   /**
-   * The workspace the caller chose, supplied verbatim from the tool's `path`. `undefined` means none
-   * was chosen and the request carries no `workspace` field at all; a supplied value that is not an
-   * absolute directory is refused before the request, and nothing here ever supplies a directory of
-   * its own.
+   * The workspace the tool derived from `repo` and `branch`: an absolute path and, when present, the
+   * branch name the host creates. `undefined` means none was chosen and no `workspace` field is sent.
    */
   workspace?: unknown;
 }
@@ -698,8 +696,15 @@ function runBody(request: WorkflowRunRequest, dryRun: boolean): Record<string, u
 }
 
 /** The request's `workspace` field, or nothing when the caller named no usable workspace. */
-function workspaceField(supplied: unknown): { mode: "path"; path: string } | null {
-  return typeof supplied === "string" && isAbsolute(supplied) ? { mode: "path", path: supplied } : null;
+function workspaceField(supplied: unknown): { mode: "path"; path: string; branch?: string } | null {
+  if (typeof supplied === "string" && isAbsolute(supplied)) return { mode: "path", path: supplied };
+  const fields = record(supplied);
+  if (fields && typeof fields.path === "string" && isAbsolute(fields.path)) {
+    return typeof fields.branch === "string"
+      ? { mode: "path", path: fields.path, branch: fields.branch }
+      : { mode: "path", path: fields.path };
+  }
+  return null;
 }
 
 /** Why a supplied workspace cannot be sent; nothing when it is usable or omitted. */

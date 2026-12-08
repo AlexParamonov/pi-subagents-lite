@@ -193,6 +193,24 @@ describe("Workflow dependency composition", () => {
     });
   });
 
+  it("uses a definition bundled in the root when no file declares the call", async () => {
+    write(
+      "global",
+      "merge-issue.yaml",
+      "name: merge_issue\ndescription: Merge a branch\nnodes:\n  - id: resolve\n    workflow: resolve_conflicts\nedges: []\nentry_node: resolve\nworkflow_definitions:\n  resolve_conflicts:\n    name: resolve_conflicts\n    description: Resolve conflicts\n    nodes:\n      - id: bundled\n    edges: []\n    entry_node: bundled",
+    );
+    await scanWorkflows(warn);
+
+    const resolution = await resolveWorkflow("merge_issue", warn);
+
+    expect(resolution.kind).toBe("resolved");
+    expect(Object.keys(bundleOf(resolution))).toEqual(["resolve_conflicts"]);
+    expect(bundleOf(resolution).resolve_conflicts).toMatchObject({
+      name: "resolve_conflicts",
+      nodes: [{ id: "bundled" }],
+      entry_node: "bundled",
+    });
+  });
   it("reaches every named dependency and leaves unreferenced definitions off the bundle", async () => {
     write("global", "build-issue.yaml", caller("build_issue", ["simple_review"]));
     write("global", "simple-review.yaml", caller("simple_review", ["judge"]));

@@ -28,9 +28,10 @@ import { runWorkflow } from "./workflow-run.ts";
 import { formatWorkflowListing, getWorkflowListing, resolveWorkflow } from "./workflow-registry.ts";
 import type { WorkflowResolution } from "./workflow-registry.ts";
 import { workflowWarningSink } from "./workflow-notices.ts";
+import { resolveWorkflowTarget } from "./workflow-target.ts";
 
 /** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
-const SUPPLIED_PARAMETERS = ["prompt", "path", "preview", "run_in_background"] as const;
+const SUPPLIED_PARAMETERS = ["prompt", "repo", "branch", "path", "preview", "run_in_background"] as const;
 
 export function registerWorkflowTool(pi: ExtensionAPI): void {
   // One guard for every caller: load-time registration, session_start, and the rescan re-register below.
@@ -44,21 +45,15 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
     name: "Workflow",
     label: "Workflow",
     description:
-      "Run a Workflow file from the local workflow library on its configured Workflow endpoint, and wait " +
-      "for the result the server holds when the run settles. A path selects the workspace the run works on; " +
-      "omit it and the run carries no workspace at all: the session's own directory is never used. With " +
-      "preview the endpoint resolves the graph and reports its wiring, and no run is created.",
+      "Run a Workflow file from the local workflow library on its configured Workflow endpoint and wait " +
+      "for the result. A repo and branch give the run its own checked-out branch; omit them to run " +
+      "without a workspace. Preview resolves the graph without creating a run.",
     parameters: Type.Object(
       {
         workflow,
         prompt: Type.String({ description: "The task to hand the workflow." }),
-        path: Type.Optional(
-          Type.String({
-            description:
-              "Absolute directory the run works on, sent to the endpoint as the request's workspace. Omit it " +
-              "to submit no workspace: nothing else supplies one, and the session's directory is never used.",
-          }),
-        ),
+        repo: Type.Optional(Type.String()),
+        branch: Type.Optional(Type.String()),
         preview: Type.Optional(
           Type.Boolean({
             description:
@@ -100,6 +95,12 @@ export async function executeWorkflowTool(
   const endpoint = resolveWorkflowEndpoint(workflows, resolution.definition.endpoint);
   if (!endpoint.ok) throw new Error(endpoint.error);
 
+  const targetResult =
+    params.branch === undefined || params.branch === null || params.branch === ""
+      ? undefined
+      : resolveWorkflowTarget(ctx.cwd, params.repo, params.branch);
+  if (targetResult && !targetResult.ok) throw new Error(targetResult.error);
+
   const manager = getManager();
   if (!manager) throw new Error("Agent manager is unavailable");
   const coordinator = getCoordinator();
@@ -112,7 +113,7 @@ export async function executeWorkflowTool(
       definition: resolution.definition,
       definitions: resolution.dependencies,
       prompt: typeof params.prompt === "string" ? params.prompt : "",
-      workspace: params.path,
+      workspace: targetResult?.ok ? targetResult.target : typeof params.path === "string" ? params.path : undefined,
       preview: params.preview === true,
       toolCallId,
       runInBackground: params.run_in_background === true,

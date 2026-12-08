@@ -1167,7 +1167,8 @@ describe("workflow selection", () => {
         properties: {
           workflow: expect.objectContaining({ type: "string" }),
           prompt: expect.objectContaining({ type: "string" }),
-          path: expect.objectContaining({ type: "string" }),
+          repo: expect.objectContaining({ type: "string" }),
+          branch: expect.objectContaining({ type: "string" }),
           preview: expect.objectContaining({ type: "boolean" }),
           run_in_background: expect.objectContaining({ type: "boolean" }),
         },
@@ -1176,9 +1177,10 @@ describe("workflow selection", () => {
     expect(workflowTool(api)?.description).toMatch(/workflow/i);
     expect(workflowTool(api)?.parameters.required?.slice().sort()).toEqual(["prompt", "workflow"]);
     expect(Object.keys(workflowTool(api)!.parameters.properties).sort()).toEqual([
-      "path",
+      "branch",
       "preview",
       "prompt",
+      "repo",
       "run_in_background",
       "workflow",
     ]);

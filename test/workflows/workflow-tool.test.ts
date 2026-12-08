@@ -42,6 +42,7 @@ let api: MockExtensionAPI | undefined;
 let ctx: ExtensionContext | undefined;
 /** Session notices shown during the session under test, so a skipped scan can be told from a silent file. */
 let notices: Mock;
+let previousRoots: { source?: string; workspace?: string };
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "workflow-tool-"));
@@ -53,6 +54,12 @@ beforeEach(() => {
   api = undefined;
   ctx = undefined;
   notices = vi.fn();
+  previousRoots = {
+    source: process.env.WORKFLOW_SOURCE_ROOT,
+    workspace: process.env.WORKFLOW_WORKSPACE_ROOT,
+  };
+  process.env.WORKFLOW_SOURCE_ROOT = join(root, "code");
+  process.env.WORKFLOW_WORKSPACE_ROOT = join(root, "workspace");
   vi.resetModules();
   vi.doMock("@earendil-works/pi-coding-agent", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@earendil-works/pi-coding-agent")>()),
@@ -64,6 +71,10 @@ afterEach(async () => {
   const shutdown = api?.listeners.find((listener) => listener.event === "session_shutdown");
   if (shutdown && ctx) await shutdown.handler({ type: "session_shutdown", reason: "quit" }, ctx);
   vi.doUnmock("@earendil-works/pi-coding-agent");
+  for (const [name, value] of Object.entries(previousRoots)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -98,10 +109,6 @@ function parameterDescription(name: string): string {
   return property?.description ?? "";
 }
 
-function toolDescription(): string {
-  return workflowRegistrations().at(-1)?.description ?? "";
-}
-
 /** Call the tool through the registration the main agent sees. */
 function runTool(params: Record<string, unknown>): Promise<AgentToolResult<Record<string, unknown>>> {
   const tool = workflowRegistrations().at(-1);
@@ -129,6 +136,7 @@ function projectEndpoints(endpoints: unknown): void {
 interface Sent {
   url: string;
   authorization: string | null;
+  body: string;
 }
 
 /**
@@ -140,7 +148,11 @@ async function callTool(params: Record<string, unknown>): Promise<{ sent: Sent[]
   const sent: Sent[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
-    sent.push({ url: request.url, authorization: request.headers.get("authorization") });
+    sent.push({
+      url: request.url,
+      authorization: request.headers.get("authorization"),
+      body: typeof init?.body === "string" ? init.body : "",
+    });
     return new Response(JSON.stringify({ error: "Controlled endpoint rejection" }), {
       status: 503,
       headers: { "content-type": "application/json" },
@@ -200,7 +212,12 @@ describe("Workflow endpoint", () => {
 
     const { sent } = await callTool({ workflow: "audit", prompt: "Review changes" });
 
-    expect(sent).toEqual([{ url: "http://127.0.0.1:1/api/workflows", authorization: "Bearer global-key" }]);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        url: "http://127.0.0.1:1/api/workflows",
+        authorization: "Bearer global-key",
+      }),
+    ]);
   });
 
   // The name a project invented is not an endpoint the global file named, and `Object.prototype` carries
@@ -228,18 +245,50 @@ describe("Workflow endpoint", () => {
   });
 });
 
-describe("Workflow tool help", () => {
-  // US-22: an omitted path is the caller choosing no workspace, so the text the model reads has to
-  // rule out the one default that used to fill the gap.
-  it("says an omitted path submits no workspace and the session cwd is never one", async () => {
+describe("Workflow tool surface", () => {
+  it("exposes repo and branch instead of a host path", async () => {
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
 
-    for (const help of [parameterDescription("path"), toolDescription()]) {
-      expect(help).toMatch(/omit/i);
-      expect(help).toMatch(/no workspace/i);
-      expect(help).toMatch(/session/i);
-    }
-    expect(parameterDescription("path")).toMatch(/absolute/i);
+    const properties = workflowRegistrations().at(-1)?.parameters.properties ?? {};
+    expect(Object.keys(properties)).toContain("repo");
+    expect(Object.keys(properties)).toContain("branch");
+    expect(Object.keys(properties)).not.toContain("path");
+    expect(parameterDescription("branch")).toBe("");
+  });
+
+  it("derives the workspace path from repo and branch and sends the branch", async () => {
+    const repo = join(root, "code", "agentic-engineering", "mine", "pi-subagents-lite");
+    mkdirSync(repo, { recursive: true });
+    endpointAt("http://127.0.0.1:1/api/workflows");
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+
+    const { sent } = await callTool({
+      workflow: "audit",
+      prompt: "Review changes",
+      repo,
+      branch: "feature/x",
+    });
+
+    expect(sent).toHaveLength(1);
+    const body = JSON.parse(sent[0]!.body) as { workspace: { path: string; branch?: string } };
+    const prefix = join(root, "workspace", "agentic-engineering", "mine", "pi-subagents-lite", "feature-x-");
+    expect(body.workspace.path.startsWith(prefix)).toBe(true);
+    expect(body.workspace.path).toMatch(/[0-9a-f]{8}$/);
+    expect(body.workspace.branch).toBe("feature/x");
+  });
+
+  it("refuses a branch Git would not name before sending anything", async () => {
+    endpointAt("http://127.0.0.1:1/api/workflows");
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository") });
+
+    const { sent, refusal } = await callTool({
+      workflow: "audit",
+      prompt: "Review changes",
+      branch: "feature..broken",
+    });
+
+    expect(sent).toEqual([]);
+    expect(refusal).toMatch(/branch/i);
   });
 });
 

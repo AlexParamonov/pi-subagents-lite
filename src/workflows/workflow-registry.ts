@@ -90,16 +90,20 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
   const resolved = new Map<string, Record<string, unknown>>();
   const chain: string[] = [];
 
-  async function walk(called: string, referrer: string | undefined): Promise<Walked> {
+  async function walk(
+    called: string,
+    referrer: string | undefined,
+    bundledDefinition?: Record<string, unknown>,
+  ): Promise<Walked> {
     const cycleAt = chain.indexOf(called);
     if (cycleAt >= 0)
       return { failure: { kind: "cycle", path: [...chain.slice(cycleAt), called], listingChanged: false } };
     const settled = resolved.get(called);
     if (settled) return { definition: settled };
 
-    const listed = await readListedFile(called);
-    let definition = listed?.definition;
-    if (!definition && !rescanned) {
+    const listed = bundledDefinition ? undefined : await readListedFile(called);
+    let definition = bundledDefinition ?? listed?.definition;
+    if (!definition && !bundledDefinition && !rescanned) {
       // Exactly one rescan per launch, taken by the first unknown name, never a per-name or
       // per-call scan: registering the tool with a changed listing rebuilds the system prompt, so
       // a rescan that changed nothing re-registers nothing.
@@ -121,8 +125,9 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
 
     resolved.set(called, definition);
     chain.push(called);
+    const bundled = bundledDefinitions(definition);
     for (const next of calledWorkflows(definition)) {
-      const walked = await walk(next, called);
+      const walked = await walk(next, called, bundled[next]);
       if ("failure" in walked) return walked;
     }
     chain.pop();
@@ -144,6 +149,14 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
  * `workflow` value that is not a usable name is not a reference; graph validity belongs to the
  * endpoint's schema check, which refuses the declarations this walk declines to follow.
  */
+function bundledDefinitions(definition: Record<string, unknown>): Record<string, Record<string, unknown>> {
+  const bundled = record(definition.workflow_definitions);
+  if (!bundled) return {};
+  return Object.fromEntries(
+    Object.entries(bundled).filter((entry): entry is [string, Record<string, unknown>] => record(entry[1]) !== null),
+  );
+}
+
 function calledWorkflows(definition: Record<string, unknown>): string[] {
   const nodes = definition.nodes;
   if (!Array.isArray(nodes)) return [];
