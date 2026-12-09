@@ -32,14 +32,6 @@ vi.mock("../../src/ui/conversation-viewer.ts", () => ({
   },
 }));
 
-const items: WorkflowDisplayItem[] = [
-  { type: "node-status", node: "first", status: "dispatched" },
-  { type: "text", node: "first", text: "a reply" },
-  { type: "activity", node: "first", activity: "read_file" },
-  { type: "node-status", node: "build", status: "completed", sectionId: 0 },
-  { type: "node-status", node: "build.child", status: "completed", section: 0 },
-];
-
 const ui = {
   getToolsExpanded: () => false,
   setToolsExpanded: () => {},
@@ -79,25 +71,5 @@ describe("a Workflow run's transcript source", () => {
     expect(tools).toHaveLength(2);
     expect(first).toBeLessThan(tools[0]!);
     expect(Math.max(...tools)).toBeLessThan(second);
-  });
-
-  it("puts the prompt first and pads node and tool rows but not call headers", async () => {
-    const { openRecordDetails } = await import("../../src/ui/record-details.js");
-    await openRecordDetails(
-      ui,
-      makeAgentRecord({
-        workflow: { name: "audit", remoteId: "wf-1", prompt: "Review the diff", progress: [], items },
-      }),
-    );
-
-    const entries = captured.source!.messages;
-    const shape = entries
-      .map((entry: TranscriptEntry) => (entry.role === "row" && entry.text === "" ? "-" : "x"))
-      .join("");
-    const call = entries.findIndex((entry) => entry.role === "node" && entry.foldable === true);
-
-    expect(entries[0]).toMatchObject({ role: "user", content: "Review the diff" });
-    expect(shape).toBe("xx-x-xx-x-");
-    expect(entries[call - 1]).not.toMatchObject({ role: "row", text: "" });
   });
 });

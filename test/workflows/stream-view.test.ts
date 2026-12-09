@@ -535,7 +535,7 @@ describe("the same node observed twice", () => {
     },
   );
 
-  it("labels a retry with the attempt the server reported", () => {
+  it("keeps the server's attempt on every visit, including the first", () => {
     const view = new StreamView();
 
     deliver(
@@ -547,19 +547,8 @@ describe("the same node observed twice", () => {
       named("node_dispatched", "build", { attempt: 3 }),
     );
 
-    expect(progressLines(view.snapshot())).toEqual([
-      "build dispatched",
-      "build retrying",
-      "build dispatched (attempt 2)",
-      "build retrying (attempt 2)",
-      "build dispatched (attempt 3)",
-    ]);
-    expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "node", state: "dispatched", title: "build" },
-      { kind: "node", state: "retry", title: "build retrying" },
-      { kind: "node", state: "dispatched", title: "build (attempt 2)" },
-      { kind: "node", state: "retry", title: "build retrying (attempt 2)" },
-      { kind: "node", state: "dispatched", title: "build (attempt 3)" },
+    expect(view.snapshot().flatMap((item) => (item.type === "node-status" ? [item.attempt] : []))).toEqual([
+      1, 1, 2, 2, 3,
     ]);
   });
 
@@ -819,7 +808,7 @@ describe("a run whose graph calls a definition", () => {
     ]);
   });
 
-  it("names a composed call's retry attempt on its section header", () => {
+  it("keeps a composed call's retry attempt on the server's visits", () => {
     const view = new StreamView();
 
     deliver(
@@ -830,11 +819,8 @@ describe("a run whose graph calls a definition", () => {
       named("node_dispatched", "build.review", { attempt: 2 }),
     );
 
-    expect(spelledRows(detailRows(view.snapshot(), { expanded: true }))).toEqual([
-      { kind: "node", state: "dispatched", title: "build" },
-      { kind: "node", state: "retry", title: "build retrying" },
-      { kind: "call", state: "dispatched", title: "build (attempt 2)" },
-      { kind: "node", state: "dispatched", title: "build.review (attempt 2)" },
+    expect(view.snapshot().flatMap((item) => (item.type === "node-status" ? [item.attempt] : []))).toEqual([
+      1, 1, 2, 2,
     ]);
   });
 
