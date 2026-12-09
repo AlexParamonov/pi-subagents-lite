@@ -909,6 +909,26 @@ describe("a run whose graph calls a definition", () => {
     ]);
   });
 
+  it("keeps separate visits to the same call as separate sections", () => {
+    const items: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "build.simplify", status: "completed", attempt: 1, visit: 7, sectionId: 0 },
+      { type: "node-status", node: "build.simplify", status: "completed", attempt: 2, visit: 8, sectionId: 1 },
+    ];
+
+    const sections = detailRows(items).map((row) => (row.kind === "call" ? row.id : row.kind));
+    expect(sections).toEqual(["visit-7", "visit-8"]);
+  });
+
+  it("shows one header when a call's status is delivered twice for the same visit", () => {
+    const items: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "build.simplify", status: "completed", attempt: 1, visit: 7, sectionId: 0 },
+      { type: "node-status", node: "build.simplify", status: "completed", attempt: 1, visit: 7, sectionId: 0 },
+    ];
+
+    const sections = detailRows(items).map((row) => (row.kind === "call" ? row.id : row.kind));
+    expect(sections).toEqual(["visit-7"]);
+  });
+
   it("leaves a flat run's rows exactly as they were, with the fold open or shut", () => {
     const view = new StreamView();
 

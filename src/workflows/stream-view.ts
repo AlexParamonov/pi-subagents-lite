@@ -673,7 +673,8 @@ export function detailRows(
     const section = sectionFor(item.sectionId, groupFor(item.section));
     // A call's own state row is the section's header, wherever its frame reached this connection; a call
     // that reported no state still shows what ran inside it and what it answered with, under no header.
-    if (row.kind === "call" && section.header === undefined) section.header = row;
+    // A later status for the same visit updates its header; only another call's row belongs in the body.
+    if (row.kind === "call" && (section.header === undefined || section.header.id === row.id)) section.header = row;
     else section.own.push(row);
   });
 
