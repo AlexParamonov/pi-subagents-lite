@@ -372,7 +372,7 @@ describe("Workflow call line", () => {
       .render(240)
       .map((row) => row.trimEnd());
 
-    expect(rows).toEqual(["Workflow", "  prompt=Review changes"]);
+    expect(rows).toEqual(["▸ Workflow", "  prompt=Review changes"]);
   });
 });
 

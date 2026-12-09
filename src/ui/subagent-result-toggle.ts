@@ -34,7 +34,7 @@ export function renderSubagentResultToggleable(
     states.set(message, state);
   }
   const current = state;
-  const hasBody = !!message.content?.trim() && message.details?.turnCount != null;
+  const hasBody = !!message.content?.trim();
 
   let cached: { expanded: boolean; card: Component } | undefined;
   const card: Component = {

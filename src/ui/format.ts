@@ -204,6 +204,17 @@ export function workflowDisplayName(workflow: WorkflowRunInfo): string {
   return `${workflow.name} workflow`;
 }
 
+/** The node a run is inside now, from the latest lifecycle state the typed snapshot carries. */
+export function workflowCurrentNode(workflow: WorkflowRunInfo): string | undefined {
+  let current: string | undefined;
+  for (const item of workflow.items ?? []) {
+    if (item.type !== "node-status" || item.node === null || item.node === "") continue;
+    if (item.status === "dispatched" || item.status === "retry") current = item.node;
+    else if (current === item.node) current = undefined;
+  }
+  return current;
+}
+
 /**
  * The name a record's row calls it. A Workflow run names its workflow and says what it is: no agent
  * config stands behind it, so the agent naming would call every run "Agent". Every other record

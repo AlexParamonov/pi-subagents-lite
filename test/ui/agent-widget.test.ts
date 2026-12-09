@@ -742,7 +742,33 @@ describe("workflow run row", () => {
     const lines = renderWidgetLines(widget);
 
     expect(lines).toHaveLength(3);
-    expect(lines[2]).toContain("thinking\u2026");
+    expect(lines[2]).toContain("thinking…");
+  });
+
+  it("shows the run's name, description, current node, elapsed time and newest progress", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(100_000);
+      const run = makeWorkflowRun("w1w1w1w1", { progress: ["analysis dispatched", "review is reading the diff"] });
+      run.lifecycle.startedAt = 40_000;
+      run.workflow!.items = [
+        { type: "node-status", node: "analysis", status: "dispatched" },
+        { type: "node-status", node: "analysis", status: "completed" },
+        { type: "node-status", node: "review", status: "dispatched" },
+      ];
+      manager.listAgents = () => [run];
+
+      const lines = renderWidgetLines(widget);
+
+      expect(lines[1]).toContain("audit workflow");
+      expect(lines[1]).toContain("Inspect a repository");
+      expect(lines[1]).toContain("1m");
+      expect(lines[2]).toContain("node review");
+      expect(lines[2]).toContain("review is reading the diff");
+      expect(lines[2]).not.toContain("analysis dispatched");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

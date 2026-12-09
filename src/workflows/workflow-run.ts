@@ -159,8 +159,12 @@ export async function runWorkflow(
     return failure(created.error);
   }
 
+  const definitionDescription = args.definition.description;
   const workflow: WorkflowRunInfo = {
     name: args.name,
+    ...(typeof definitionDescription === "string" && definitionDescription.trim() !== ""
+      ? { description: published.shown(definitionDescription) }
+      : {}),
     prompt: request.prompt,
     remoteId: created.workflowId,
   };

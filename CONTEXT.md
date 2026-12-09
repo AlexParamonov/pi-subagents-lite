@@ -78,6 +78,10 @@ _Avoid_: Workflow definition, workflow agent
 A named `url` + `apiKey` pair under `workflows.endpoints` in the Global config, chosen per run by a Workflow file's `endpoint` key, else `workflows.defaultEndpoint`. A Project config may override a URL but never a key.
 _Avoid_: Graph connection, provider config
 
+**Workflow widget row**:
+A Workflow run's entry in the agent widget. Alongside the Agent widget's row conventions, it names the workflow, its definition's description and its endpoint, then shows the current node, elapsed time and newest progress update; a note replaces the progress line while one stands.
+_Avoid_: Workflow monitor, remote agent row
+
 **Push-per-run**:
 The delivery model where every Workflow run sends its full parsed Workflow file as the create request's `workflow_config`; the server holds no workflow registry and the local folders are the single source of truth.
 _Avoid_: Workflow registration, deployment
@@ -91,7 +95,7 @@ One graph node that runs another Workflow definition inside the same run: same w
 _Avoid_: Child run, sub-workflow, nested workflow
 
 **Workflow card**:
-The `Workflow` tool's transcript row. Like the Agent tool card, it shows the run's execution status while it is live and the final result as Markdown once it settles; streamed node output never appears on it. That output stays in the run's details view.
+The `Workflow` tool's transcript row. Like the Agent tool card, its call line carries the run's status icon and its result starts collapsed: live status while running, then a status row and the answer's first line once settled; expanding shows the final result as Markdown. Streamed node output never appears on it. That output stays in the run's details view.
 _Avoid_: Live workflow row, streaming result card
 **Call section**:
 One **Workflow call**'s section of a run's details view: a header row written `call build dispatched`, holding every visit made inside that call visit, gathered by address rather than by where the rows happened to land, and folded by pi's tool-output flag. Two calls of one definition, and each round of a loop over one call, get one section each. A composed run shows no text it cannot name: the nameless chunk channel is neither routed to a node nor shown beside one. A flat run has no call and shows no section.

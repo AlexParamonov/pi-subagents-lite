@@ -11,15 +11,17 @@ import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import { shellMock } from "../fixtures.js";
 import { defaultTheme } from "../mock-utils.js";
 
-const { mockGetRecord } = vi.hoisted(() => ({
+const { mockGetRecord, mockListAgents } = vi.hoisted(() => ({
   mockGetRecord: vi.fn<(_id: string) => AgentRecord | undefined>(() => undefined),
+  mockListAgents: vi.fn<() => AgentRecord[]>(() => []),
 }));
 
-vi.mock("../../src/shell.js", () => shellMock({ manager: { getRecord: mockGetRecord } }));
+vi.mock("../../src/shell.js", () => shellMock({ manager: { getRecord: mockGetRecord, listAgents: mockListAgents } }));
 
-import { renderWorkflowResult } from "../../src/workflows/workflow-tool.js";
+import { renderWorkflowCall, renderWorkflowResult } from "../../src/workflows/workflow-tool.js";
 
 const SHORT_ID = "a1b2c3d4";
+const FULL_ID = `${SHORT_ID}-e5f6-4a7b-8c9d-0e1f2a3b4c5d`;
 const NOTE = [
   `Workflow run ${SHORT_ID} is still running remotely.`,
   `Check it later with AgentStatus using id ${SHORT_ID}.`,
@@ -59,14 +61,17 @@ function liveRecord(fixture: RunFixture): AgentRecord {
 }
 
 /** The row's rows, as a reader sees them. */
-function rowRows(paint: {
-  content: Array<{ type: string; text?: string }>;
-  details?: Record<string, unknown>;
-  isError?: boolean;
-}): string[] {
+function rowRows(
+  paint: {
+    content: Array<{ type: string; text?: string }>;
+    details?: Record<string, unknown>;
+    isError?: boolean;
+  },
+  options: { expanded?: boolean } = { expanded: true },
+): string[] {
   const text = renderWorkflowResult(
-    { content: paint.content, details: { agentId: `${SHORT_ID}-e5f6-4a7b-8c9d-0e1f2a3b4c5d`, ...paint.details } },
-    { expanded: true },
+    { content: paint.content, details: { agentId: FULL_ID, ...paint.details } },
+    options,
     defaultTheme,
     { isError: paint.isError ?? false, invalidate: () => {} },
   );
@@ -81,6 +86,8 @@ describe("the Workflow row's outcome line", () => {
   beforeEach(() => {
     mockGetRecord.mockReset();
     mockGetRecord.mockReturnValue(undefined);
+    mockListAgents.mockReset();
+    mockListAgents.mockReturnValue([]);
   });
 
   it("shows only the run's status while it is live", () => {
@@ -149,5 +156,46 @@ describe("the Workflow row's outcome line", () => {
     expect(rowRows({ content: [{ type: "text", text: "cleared after the call returned" }] })).toEqual([
       "cleared after the call returned",
     ]);
+  });
+
+  it("collapses a settled run to its status and answer preview", () => {
+    mockGetRecord.mockReturnValue(
+      liveRecord({ status: "completed", result: "two findings, one nit\n\nthe rest of the answer" }),
+    );
+
+    expect(rowRows({ content: [] }, { expanded: false })).toEqual([
+      `${SHORT_ID} (audit workflow) completed`,
+      "two findings, one nit",
+    ]);
+  });
+});
+
+describe("the Workflow call's status icon", () => {
+  const headline = (context?: { toolCallId?: string; state?: Record<string, unknown> }): string =>
+    renderWorkflowCall({ workflow: "audit", prompt: "Review changes" }, defaultTheme, context)
+      .render(240)
+      .find((line): line is string => typeof line === "string")!
+      .trim();
+
+  beforeEach(() => {
+    mockGetRecord.mockReset();
+    mockGetRecord.mockReturnValue(undefined);
+    mockListAgents.mockReset();
+    mockListAgents.mockReturnValue([]);
+  });
+
+  it("uses the live record's status and remembers its id for later repaints", () => {
+    const record = liveRecord({ status: "running" });
+    record.display.toolCallId = "workflow-call";
+    mockGetRecord.mockReturnValue(record);
+    mockListAgents.mockReturnValue([record]);
+    const state: Record<string, unknown> = {};
+
+    expect(headline({ toolCallId: "workflow-call", state })).toContain("◈");
+    expect(state.agentId).toBe(FULL_ID);
+  });
+
+  it("falls back to an undecided icon before the run is known", () => {
+    expect(headline()).toBe("▸ Workflow audit");
   });
 });
