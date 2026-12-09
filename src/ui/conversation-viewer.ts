@@ -258,8 +258,8 @@ function codemodeDuration(ms: number | undefined): string {
  */
 type CompactEntry =
   | { kind: "rows"; rows: string[]; blocks: ToolBlock[] }
-  | { kind: "normal-call" | "compact-call"; call: ToolCall; cachedBlock?: string[] }
-  | { kind: "run"; id: string; calls: ToolCall[] };
+  | { kind: "normal-call" | "compact-call"; call: ToolCall; cachedBlock?: string[]; indent: number }
+  | { kind: "run"; id: string; calls: ToolCall[]; indent: number };
 
 /**
  * One message's cached paint: `rows` is everything it paints outside its calls, `blocks` the click
@@ -272,6 +272,13 @@ interface CachedMessage {
   rows: string[];
   blocks: ToolBlock[];
   calls: (string[] | undefined)[];
+}
+
+/** The node whose body an entry belongs to, so folding and indentation can walk one parent chain. */
+function entryOwner(entry: TranscriptEntry): string | undefined {
+  if (entry.role === "node") return entry.parentId;
+  if (entry.role === "row" || entry.role === "turn") return entry.nodeId;
+  return undefined;
 }
 
 /** The turn's tool calls, in the order the viewer paints them: a session's message and a bare turn alike. */
@@ -635,17 +642,28 @@ export class ConversationViewer implements Component {
     msg: any,
     width: number,
     toolResults: Map<string, ToolResultStatus>,
+    indent = 0,
   ): CachedMessage {
+    // Leave room for the inset even when a deeply nested row is short on width.
+    const inset = Math.min(indent, Math.max(0, width - 8));
     const blocks: ToolBlock[] = [];
-    const rows = this.renderMessage(msg, width, toolResults, blocks);
+    const rows = this.insetRows(this.renderMessage(msg, width - inset, toolResults, blocks), inset);
     const calls = this.compactToolCalls
       ? callsOfMessage(msg).map((call) =>
-          this.ungroupedTools.has(call.name) ? this.renderToolCall(call, width, toolResults) : undefined,
+          this.ungroupedTools.has(call.name)
+            ? this.insetRows(this.renderToolCall(call, width - inset, toolResults), inset)
+            : undefined,
         )
       : [];
     const cached: CachedMessage = { rows, blocks, calls };
     this.messageCache.set(index, cached);
     return cached;
+  }
+
+  private insetRows(rows: string[], inset: number): string[] {
+    if (inset === 0) return rows;
+    const prefix = " ".repeat(inset);
+    return rows.map((line) => prefix + line);
   }
 
   /**
@@ -1185,9 +1203,11 @@ export class ConversationViewer implements Component {
     lines: string[],
     blocks: ToolBlock[],
     cached?: string[],
+    indent = 0,
   ): void {
     const start = lines.length;
-    lines.push(...(cached ?? this.renderToolCall(tc, width, toolResults)));
+    const inset = Math.min(indent, Math.max(0, width - 8));
+    lines.push(...(cached ?? this.insetRows(this.renderToolCall(tc, width - inset, toolResults), inset)));
     // Like pi, only a call with a result can be toggled by clicking it.
     if (tc.id && toolResults.has(tc.id)) blocks.push({ id: tc.id, start, end: lines.length });
     lines.push("");
@@ -1297,17 +1317,17 @@ export class ConversationViewer implements Component {
    * call itself, so no run forms at all.
    */
   private compactEntries(
-    visible: readonly { entry: TranscriptEntry; index: number }[],
+    visible: readonly { entry: TranscriptEntry; index: number; indent: number }[],
     width: number,
     toolResults: Map<string, ToolResultStatus>,
   ): CompactEntry[] {
     const entries: CompactEntry[] = [];
-    let openRun: { kind: "run"; id: string; calls: ToolCall[] } | undefined;
-    visible.forEach(({ entry: msg, index: msgIndex }) => {
+    let openRun: { kind: "run"; id: string; calls: ToolCall[]; indent: number } | undefined;
+    visible.forEach(({ entry: msg, index: msgIndex, indent }) => {
       // In compact mode a cached message's rows hold no call rows, so they are the one answer to
       // "does this message paint visible content?": blank text and blank turns paint nothing, so they
       // do not end the open run. The same entry holds the blocks the layout keeps whole, by position.
-      const cached = this.messageCache.get(msgIndex) ?? this.cacheMessage(msgIndex, msg, width, toolResults);
+      const cached = this.messageCache.get(msgIndex) ?? this.cacheMessage(msgIndex, msg, width, toolResults, indent);
       entries.push({ kind: "rows", rows: cached.rows, blocks: cached.blocks });
       if (cached.rows.length > 0) openRun = undefined;
       for (const [position, call] of callsOfMessage(msg).entries()) {
@@ -1317,12 +1337,13 @@ export class ConversationViewer implements Component {
             kind: keepWhole ? "normal-call" : "compact-call",
             call,
             cachedBlock: keepWhole ? cached.calls[position] : undefined,
+            indent,
           });
           openRun = undefined;
         } else if (openRun) {
           openRun.calls.push(call);
         } else {
-          openRun = { kind: "run", id: `run-${msgIndex}-${position}`, calls: [call] };
+          openRun = { kind: "run", id: `run-${msgIndex}-${position}`, calls: [call], indent };
           entries.push(openRun);
         }
       }
@@ -1330,9 +1351,10 @@ export class ConversationViewer implements Component {
     // A run of one is not a summary: it shows the call itself.
     return entries.flatMap((entry): CompactEntry[] => {
       if (entry.kind !== "run") return [entry];
-      if (entry.calls.length === 1) return [{ kind: "compact-call", call: entry.calls[0]! } satisfies CompactEntry];
+      if (entry.calls.length === 1)
+        return [{ kind: "compact-call", call: entry.calls[0]!, indent: entry.indent } satisfies CompactEntry];
       if (this.expandedRuns.has(entry.id)) {
-        return entry.calls.map((call) => ({ kind: "compact-call", call }) satisfies CompactEntry);
+        return entry.calls.map((call) => ({ kind: "compact-call", call, indent: entry.indent }) satisfies CompactEntry);
       }
       return [entry];
     });
@@ -1347,7 +1369,7 @@ export class ConversationViewer implements Component {
    * content and an excluded call's block carry their own spacing and get nothing added around them.
    */
   private appendCompactRows(
-    visible: readonly { entry: TranscriptEntry; index: number }[],
+    visible: readonly { entry: TranscriptEntry; index: number; indent: number }[],
     width: number,
     toolResults: Map<string, ToolResultStatus>,
     lines: string[],
@@ -1364,14 +1386,17 @@ export class ConversationViewer implements Component {
       }
       if (entry.kind === "normal-call") {
         // A missing block means the message grew in place since it was cached, so render this one.
-        this.appendCallBlock(entry.call, width, toolResults, lines, toolBlocks, entry.cachedBlock);
+        this.appendCallBlock(entry.call, width, toolResults, lines, toolBlocks, entry.cachedBlock, entry.indent);
         continue;
       }
       if (entry.kind === "run") {
         const start = lines.length;
-        lines.push(...this.callRows(this.runSummaryText(entry.calls), "toolPendingBg", width));
+        const inset = Math.min(entry.indent, Math.max(0, width - 8));
+        lines.push(
+          ...this.insetRows(this.callRows(this.runSummaryText(entry.calls), "toolPendingBg", width - inset), inset),
+        );
         toolBlocks.push({ id: entry.id, run: true, start, end: lines.length });
-      } else this.appendCompactCall(entry.call, width, toolResults, lines, toolBlocks);
+      } else this.appendCompactCall(entry.call, width, toolResults, lines, toolBlocks, entry.indent);
       lines.push("");
     }
   }
@@ -1393,11 +1418,15 @@ export class ConversationViewer implements Component {
     toolResults: Map<string, ToolResultStatus>,
     lines: string[],
     toolBlocks: ToolBlock[],
+    indent = 0,
   ): void {
     const start = lines.length;
     const result = call.id ? toolResults.get(call.id) : undefined;
     const timing = this.toolTimingText(call.id, result);
-    lines.push(...this.callRows(this.callTitleText(call, timing), callBg(result), width));
+    const inset = Math.min(indent, Math.max(0, width - 8));
+    lines.push(
+      ...this.insetRows(this.callRows(this.callTitleText(call, timing), callBg(result), width - inset), inset),
+    );
     // Like pi, only a call with a result can be toggled by clicking it.
     if (call.id && toolResults.has(call.id)) toolBlocks.push({ id: call.id, start, end: lines.length });
   }
@@ -1448,13 +1477,7 @@ export class ConversationViewer implements Component {
     const counts = new Map<string, number>();
     const parents = new Map([...nodes].map(([id, node]) => [id, node.parentId]));
     for (const entry of messages) {
-      const owner =
-        entry.role === "node"
-          ? entry.parentId
-          : entry.role === "row" || entry.role === "turn"
-            ? entry.nodeId
-            : undefined;
-      for (let id = owner; id !== undefined; id = parents.get(id)) {
+      for (let id = entryOwner(entry); id !== undefined; id = parents.get(id)) {
         if (nodes.has(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
       }
     }
@@ -1467,12 +1490,23 @@ export class ConversationViewer implements Component {
     nodes: Map<string, TranscriptNode>,
     parents: Map<string, string | undefined>,
   ): boolean {
-    const owner =
-      entry.role === "node" ? entry.parentId : entry.role === "row" || entry.role === "turn" ? entry.nodeId : undefined;
-    for (let id = owner; id !== undefined; id = parents.get(id)) {
+    for (let id = entryOwner(entry); id !== undefined; id = parents.get(id)) {
       if (nodes.has(id) && !this.isNodeExpandedById(id)) return true;
     }
     return false;
+  }
+
+  /** Two cells per enclosing fold, so a marker's body visibly belongs to the header above it. */
+  private nestingDepth(
+    entry: TranscriptEntry,
+    nodes: ReadonlyMap<string, TranscriptNode>,
+    parents: ReadonlyMap<string, string | undefined>,
+  ): number {
+    let depth = 0;
+    for (let id = entryOwner(entry); id !== undefined; id = parents.get(id)) {
+      if (nodes.get(id)?.foldable) depth += 1;
+    }
+    return depth * 2;
   }
 
   private buildHistoryLines(width: number): readonly string[] {
@@ -1516,7 +1550,7 @@ export class ConversationViewer implements Component {
     this.hiddenCounts = this.hiddenCountsOf(messages, nodes);
     const parents = new Map([...nodes].map(([id, node]) => [id, node.parentId]));
     const visible = messages
-      .map((entry, index) => ({ entry, index }))
+      .map((entry, index) => ({ entry, index, indent: this.nestingDepth(entry, nodes, parents) }))
       .filter(({ entry }) => !this.hiddenByFold(entry, nodes, parents));
 
     const lines: string[] = [];
@@ -1525,9 +1559,9 @@ export class ConversationViewer implements Component {
     if (this.compactToolCalls) {
       this.appendCompactRows(visible, width, toolResults, lines, toolBlocks);
     } else {
-      for (const { entry, index } of visible) {
+      for (const { entry, index, indent } of visible) {
         const base = lines.length;
-        const cached = this.messageCache.get(index) ?? this.cacheMessage(index, entry, width, toolResults);
+        const cached = this.messageCache.get(index) ?? this.cacheMessage(index, entry, width, toolResults, indent);
         lines.push(...cached.rows);
         for (const b of cached.blocks) {
           toolBlocks.push({ ...b, start: base + b.start, end: base + b.end });

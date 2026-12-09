@@ -686,7 +686,7 @@ describe("a Workflow run's details", () => {
     const folded = " \u25b8 \u2713 call build completed (3 hidden)";
     const header = " \u25be \u2713 call build completed";
     // The child run's rows are the conversation it was: a reply rendered, a call named.
-    const inside = [" \u2713 build.review completed", " Finding", " - one", ` ${RECORDED.toolName}`];
+    const inside = ["   \u2713 build.review completed", "   Finding", "   - one", `   ${RECORDED.toolName}`];
 
     expect(contentRows(), "folded, the section is its own row, and it says what is behind it").toEqual([folded]);
 
@@ -706,13 +706,31 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
     const folded = " \u25b8 \u2713 call build completed (3 hidden)";
     const expanded = " \u25be \u2713 call build completed";
-    const inside = [" \u2713 build.review completed", " Finding", " - one", ` ${RECORDED.toolName}`];
+    const inside = ["   \u2713 build.review completed", "   Finding", "   - one", `   ${RECORDED.toolName}`];
 
     expect(contentRows()).toEqual([folded]);
     clickRowWith("call build completed");
 
     expect(contentRows()).toEqual([expanded, ...inside]);
     expect(expandFlag.set, "the click is local to this section").not.toHaveBeenCalled();
+    await opened;
+  });
+
+  it("indents a section's nested rows so the open marker has a visible scope", async () => {
+    const composed: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "Finding", section: 0 },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
+
+    clickRowWith("call build completed");
+
+    expect(contentRows()).toEqual([
+      " \u25be \u2713 call build completed",
+      "   \u2713 build.review completed",
+      "   Finding",
+    ]);
     await opened;
   });
 
