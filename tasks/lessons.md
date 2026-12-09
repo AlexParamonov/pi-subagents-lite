@@ -66,6 +66,8 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - An entry that renders no text still counts as a message to the viewer, so an empty first user message suppresses its waiting line. Prepend a prompt only when it has visible text, and keep the frozen text verbatim rather than the trimmed probe.
 - Derive a run's tool-row status from the node that carried the turn and feed it through the viewer's existing tool-result colour path; a second state-to-colour table drifts the first time Agent rows change. Fold summaries show the latest meaningful line and the whole header is cut to the render width, never wrapped into a tall block.
 - Blank rows added for spacing belong to the row's owner, so folding a group hides them with its body. The viewer already ends a call block in a blank row: do not add another one after a tool call.
+- A run's details view is not a session's: set its compact grouping at the wiring seam rather than inheriting the session preference, and keep pi's global tool flag as the expand toggle. Order runs of calls from the transcript itself, so a group lands between the earlier reply and the later one without moving either entry.
+- The server's first attempt is not a retry: store `attempt` unchanged in the snapshot, but leave it out of the displayed title and stored line. Derive the suffix once so the header and progress spelling cannot disagree.
 - Guard the "no local git checkout" contract with a real temporary repo and a current-branch assertion; a body-only assertion cannot catch a checkout added on the target-resolution path.
 
 ## Pi and dependency contracts

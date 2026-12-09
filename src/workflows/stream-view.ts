@@ -477,16 +477,19 @@ const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string; head
 
 function headerTitle(node: string, status: WorkflowNodeStatus, attempt?: number): string {
   const { mark, header } = NODE_STATUS[status];
-  const suffix = attempt === undefined ? "" : ` (attempt ${attempt})`;
-  return `${mark ? `${mark} ` : ""}${plainText(node)}${header ? ` ${header}` : ""}${suffix}`;
+  return `${mark ? `${mark} ` : ""}${plainText(node)}${header ? ` ${header}` : ""}${attemptSuffix(attempt)}`;
+}
+
+/** The first visit needs no count; only a visit the run reached again says which retry it was. */
+function attemptSuffix(attempt: number | undefined): string {
+  return attempt === undefined || attempt <= 1 ? "" : ` (attempt ${attempt})`;
 }
 
 function lineFor(item: WorkflowDisplayItem): string {
   const node = item.node === null ? "" : `${item.node} `;
   if (item.type === "node-status") {
     const status = NODE_STATUS[item.status];
-    const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
-    return `${status.mark ? `${status.mark} ` : ""}${node}${status.word}${attempt}`;
+    return `${status.mark ? `${status.mark} ` : ""}${node}${status.word}${attemptSuffix(item.attempt)}`;
   }
   if (item.type === "edge") return `  ${edgeLine(item)}`;
   if (item.type === "activity") return `  ${node}tool ${item.activity}`;
