@@ -28,14 +28,6 @@ export type WorkflowResolution =
     }
   | { kind: "not-found"; available: string[]; listingChanged: boolean }
   | {
-      kind: "missing-dependency";
-      /** The workflow whose node names `dependency`; the caller refuses the run by both names. */
-      workflow: string;
-      dependency: string;
-      available: string[];
-      listingChanged: boolean;
-    }
-  | {
       kind: "cycle";
       /** The call chain that closes on itself; first and last name are equal. */
       path: string[];
@@ -44,6 +36,13 @@ export type WorkflowResolution =
 
 /** What a walk reports instead of a definition: a refusal that ends the whole resolution. */
 type WorkflowFailure = Exclude<WorkflowResolution, { kind: "resolved" }>;
+
+/**
+ * One step of the walk: the definition it reached, a refusal that ends the resolution, or a
+ * dependency this client does not hold. A skipped name stays out of the bundle so the endpoint
+ * resolves it from its own folders, which the published contract makes its job.
+ */
+type Walked = { failure: WorkflowFailure } | { skipped: true } | { definition: Record<string, unknown> };
 
 let folders: WorkflowFolders = { global: "", globalPi: "", projects: [] };
 let listing = new Map<string, WorkflowListingEntry>();
@@ -62,9 +61,6 @@ export async function scanWorkflows(warn: WorkflowWarning): Promise<void> {
 export function getWorkflowListing(): WorkflowListingEntry[] {
   return [...listing.values()];
 }
-
-/** One step of the walk: the definition it reached, or the refusal that ends the resolution. */
-type Walked = { failure: WorkflowFailure } | { definition: Record<string, unknown> };
 
 /**
  * Resolve a workflow name against the listing, re-reading each reached file from current disk, and
@@ -103,14 +99,15 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
       definition = (await readListedFile(called))?.definition;
     }
     if (!definition) {
+      // A called name this client cannot find is not this run's refusal: the request carries
+      // what resolved here, and the endpoint reads the rest from its own folders (the published
+      // contract's rule), refusing the run there if it cannot. The root itself has no such
+      // fallback, so an unknown selected workflow is still the caller's error.
+      if (referrer !== undefined) return { skipped: true };
       // The listing this launch ends on answers either way: the rescan, not the session-start
       // snapshot, knows which names a replaced or renamed file left.
       const available = [...listing.keys()];
-      const failure: WorkflowFailure =
-        referrer === undefined
-          ? { kind: "not-found", available, listingChanged: false }
-          : { kind: "missing-dependency", workflow: referrer, dependency: called, available, listingChanged: false };
-      return { failure };
+      return { failure: { kind: "not-found", available, listingChanged: false } };
     }
 
     resolved.set(called, definition);
@@ -119,6 +116,7 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
     for (const next of calledWorkflows(definition)) {
       const walked = await walk(next, called, bundled[next]);
       if ("failure" in walked) return walked;
+      if ("skipped" in walked) continue;
     }
     chain.pop();
     return { definition };
@@ -128,6 +126,8 @@ export async function resolveWorkflow(name: string, warn: WorkflowWarning): Prom
   // The rescan that found or lost a name is the same signal the tool schema refresh reads, whoever
   // the resolution answers.
   if ("failure" in walked) return { ...walked.failure, listingChanged };
+  // The root walk has no referrer, so it answers not-found rather than relinquishing the name.
+  if (!("definition" in walked)) return { kind: "not-found", available: [...listing.keys()], listingChanged };
   // The root is what `workflow_config` carries; the bundle holds only what calls reached, each still
   // as parsed here: what the wire drops belongs to the client.
   const dependencies = Object.fromEntries([...resolved].filter(([called]) => called !== name));

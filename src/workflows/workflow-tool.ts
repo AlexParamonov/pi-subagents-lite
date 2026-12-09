@@ -25,7 +25,6 @@ import { createWorkflowClient } from "./workflow-client.ts";
 import { runWorkflow } from "./workflow-run.ts";
 import { getWorkflowListing, resolveWorkflow } from "./workflow-registry.ts";
 import { formatSelectorDescription, WORKFLOW_SELECTOR_HEADER } from "../selector-descriptions.ts";
-import type { WorkflowResolution } from "./workflow-registry.ts";
 import { workflowWarningSink } from "./workflow-notices.ts";
 import { resolveWorkflowTarget } from "./workflow-target.ts";
 
@@ -84,7 +83,6 @@ export async function executeWorkflowTool(
   const resolution = await resolveWorkflow(name, workflowWarningSink(ctx));
   if (resolution.listingChanged) registerWorkflowTool(getPiInstance());
   if (resolution.kind === "not-found") throw new Error(unknownWorkflowMessage(name, resolution.available));
-  if (resolution.kind === "missing-dependency") throw new Error(missingDependencyMessage(resolution));
   if (resolution.kind === "cycle") throw new Error(cycleMessage(resolution.path));
 
   const workflows = getStore().workflows;
@@ -173,15 +171,6 @@ export function renderWorkflowCall(args: Record<string, unknown>, theme: Theme):
 function unknownWorkflowMessage(name: string, available: string[]): string {
   if (available.length === 0) return `Unknown workflow "${name}". ${noWorkflowsHint()}`;
   return `Unknown workflow "${name}". ${availableList(available)}`;
-}
-
-/** A call the listing cannot honour: name both sides, and what is actually installed now. */
-function missingDependencyMessage(resolution: Extract<WorkflowResolution, { kind: "missing-dependency" }>): string {
-  const hint = resolution.available.length === 0 ? noWorkflowsHint() : availableList(resolution.available);
-  return (
-    `Workflow "${resolution.workflow}" calls workflow "${resolution.dependency}", which is not one of ` +
-    `the available workflows. ${hint}`
-  );
 }
 
 function cycleMessage(path: string[]): string {

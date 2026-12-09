@@ -1813,17 +1813,38 @@ describe("composed workflow submission", () => {
     expect(namedByDependency.requests, "only the root's endpoint selector routes the run").toEqual([]);
   });
 
-  it("refuses a missing called definition before anything is sent", async () => {
-    const remote = await server();
+  it("submits a root with a dependency it cannot find and reports the endpoint's refusal", async () => {
+    // The endpoint reads a name the request does not carry from its own folders, so a name this
+    // client cannot find is omitted rather than refused here: the endpoint's answer is the refusal.
+    const remote = await server({
+      createAnswer: {
+        status: 422,
+        body: JSON.stringify({
+          error: "refused",
+          errors: [
+            {
+              code: "missing_workflow_reference",
+              field: "workflow_config.nodes[0].workflow",
+              message: 'node "call-0" calls workflow "simple_builder", which this graph does not carry',
+            },
+          ],
+        }),
+      },
+    });
     write(join(ws.agentDir, "workflows", "build-issue.yaml"), caller("build_issue", ["simple_builder"]));
     configure(ws, remote.url);
     const tool = executable(await start());
 
     const report = await outcome(tool, { workflow: "build_issue", prompt: "Build the issue" });
 
+    const request = createRequest(remote);
+    expect(
+      JSON.parse(request.body).workflow_definitions,
+      "the client sends only the definitions it resolved",
+    ).toBeUndefined();
     expect(report.isError).toBe(true);
     expect(report.text).toContain("simple_builder");
-    expect(remote.requests, "a graph that cannot be complete is never submitted").toEqual([]);
+    expect(report.text).toContain("missing_workflow_reference");
   });
 
   it("refuses a dependency cycle before anything is sent", async () => {

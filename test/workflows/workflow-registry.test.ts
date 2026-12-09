@@ -269,22 +269,24 @@ describe("Workflow dependency composition", () => {
     expect(scans).toHaveBeenCalledTimes(3);
   });
 
-  it("refuses a workflow that calls a definition no folder declares", async () => {
+  it("leaves a dependency no folder declares out of the bundle", async () => {
     write("global", "build-issue.yaml", caller("build_issue", ["simple_builder"]));
     await scanWorkflows(warn);
 
     const resolution = await resolveWorkflow("build_issue", warn);
 
+    // The endpoint resolves a name the request does not carry from its own
+    // folders, so an unknown name is omitted rather than a refused run.
     expect(resolution).toMatchObject({
-      kind: "missing-dependency",
-      workflow: "build_issue",
-      dependency: "simple_builder",
-      available: ["build_issue"],
+      kind: "resolved",
+      definition: { name: "build_issue" },
+      dependencies: {},
       listingChanged: false,
     });
+    expect(warnings).toEqual([]);
   });
 
-  it("refuses a dependency whose file stopped declaring its name", async () => {
+  it("leaves a dependency whose file stopped declaring its name out of the bundle", async () => {
     write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
     const dependency = write("global", "helper.yaml", leaf("helper"));
     await scanWorkflows(warn);
@@ -293,12 +295,21 @@ describe("Workflow dependency composition", () => {
     const resolution = await resolveWorkflow("build_issue", warn);
 
     expect(resolution).toMatchObject({
-      kind: "missing-dependency",
-      workflow: "build_issue",
-      dependency: "helper",
-      available: ["build_issue", "renamed-helper"],
+      kind: "resolved",
+      definition: { name: "build_issue" },
+      dependencies: {},
       listingChanged: true,
     });
+  });
+
+  it("still bundles a dependency that resolves when another is missing", async () => {
+    write("global", "build-issue.yaml", caller("build_issue", ["helper", "absent"]));
+    write("global", "helper.yaml", leaf("helper"));
+    await scanWorkflows(warn);
+
+    const reached = bundleOf(await resolveWorkflow("build_issue", warn));
+
+    expect(Object.keys(reached)).toEqual(["helper"]);
   });
 
   it("refuses a dependency cycle that comes back to the selected workflow", async () => {
