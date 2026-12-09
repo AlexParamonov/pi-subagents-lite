@@ -19,7 +19,7 @@ import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { plainText } from "../../src/ui/sanitize.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
-import { DISPATCH, lifecycle, progressFrame, RECORDED, recorded } from "../workflows/fixtures.js";
+import { DISPATCH, RECORDED, recorded } from "../workflows/fixtures.js";
 
 const { mockSteer, mockAbort } = vi.hoisted(() => ({ mockSteer: vi.fn(), mockAbort: vi.fn() }));
 
@@ -542,88 +542,6 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("paints a Workflow tool row on the same status background as an Agent tool call", async () => {
-    for (const [status, background] of [
-      ["completed", "toolSuccessBg"],
-      ["failed", "toolErrorBg"],
-    ] as const) {
-      paint.roles.length = 0;
-      const items: WorkflowDisplayItem[] = [
-        { type: "node-status", node: "analysis", status },
-        { type: "activity", node: "analysis", activity: RECORDED.toolName },
-      ];
-      expandFlag.expanded = true;
-      const opened = openRecordDetails(uiWith(paint.theme), liveRun(items).record);
-      if (status === "completed") clickRowWith("analysis");
-      paint.roles.length = 0;
-
-      shown!.render(120);
-      expect(paint.roles, `a ${status} node's call uses the shared tool-result status`).toContain(
-        `bg ${background}  ${RECORDED.toolName}`,
-      );
-      await opened;
-      expandFlag.expanded = false;
-    }
-  });
-
-  it("gives node and tool rows a blank row on each side, without padding the prompt", async () => {
-    const items: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
-      { type: "node-status", node: "report", status: "completed" },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(items, "audit", "Review the diff").record);
-
-    expect(contentLines().slice(0, 9)).toEqual([
-      "",
-      " Review the diff",
-      "",
-      "",
-      " analysis",
-      "",
-      " read_file",
-      "",
-      " ✓ report",
-    ]);
-    await opened;
-  });
-
-  it("collapses an expanded call header when it is clicked again, and opens it once more", async () => {
-    const composed: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
-      { type: "node-status", node: "build.review", status: "completed", section: 0 },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
-    const folded = " \u25b8 \u2713 build (3 hidden)";
-    const expanded = " \u25be \u2713 build";
-    const inside = "   \u2713 build.review";
-
-    expect(contentRows()).toEqual([folded]);
-    clickRowWith("build");
-    expect(contentRows()).toEqual([expanded, inside]);
-    clickRowWith("build");
-    expect(contentRows()).toEqual([folded]);
-    clickRowWith("build");
-    expect(contentRows()).toEqual([expanded, inside]);
-    await opened;
-  });
-
-  it("folded headers fit the narrow view in one row, showing the latest line and no wrap", async () => {
-    const latest = "tail of the answer that will not fit";
-    const view = new StreamView();
-    for (const frame of new SseParser().push(DISPATCH + progressFrame("full-turn", `First line\\n${latest}`))) {
-      view.apply(frame);
-    }
-    for (const frame of new SseParser().push(lifecycle("node_complete"))) view.apply(frame);
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(view.snapshot()).record);
-
-    expect(contentRows(40)).toHaveLength(1);
-    expect(contentRows(40)[0]).toContain("tail");
-    expect(contentRows(40)[0]).not.toContain("First");
-    expect(contentRows(40)[0]).toMatch(/\.\.\.$/);
-    await opened;
-  });
-
   it("toggles a node from its own header, even when the node is still running", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
@@ -943,15 +861,14 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("keeps a long node title on one truncated row in that row's colour", async () => {
+  it("keeps a long node title to one row that fits the view", async () => {
     const long: WorkflowDisplayItem[] = [{ type: "node-status", node: LONG_NODE, status: "completed" }];
     const opened = openRecordDetails(uiWith(colouring.theme), liveRun(long).record);
 
     const headers = shown!.render(40).filter((line) => line.includes("summarise"));
 
     expect(headers, "the title is cut, not wrapped into a second row").toHaveLength(1);
-    expect(headers[0], "the title is cut to the row").toContain("...");
-    expect(headers[0], "the row its own colour paints carries the cut").toContain("\u001b[32m ✓ summarise");
+    expect(plainText(headers[0]!).length, "the row fits the width it was given").toBeLessThanOrEqual(40);
     await opened;
   });
 

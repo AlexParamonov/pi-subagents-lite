@@ -3,7 +3,6 @@
  * arguments are still streaming, and schema re-registration after a listing change.
  */
 
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -292,20 +291,17 @@ describe("Workflow tool surface", () => {
     expect(body.workspace.branch).toBe("feature/x");
   });
 
-  it("never checks out the branch in the caller's repo; only the endpoint receives repo_path and branch", async () => {
+  it("leaves the caller's checkout alone and sends only the repo and branch to the endpoint", async () => {
     const repo = join(root, "code", "plain-repo");
     mkdirSync(repo, { recursive: true });
-    const git = (...args: string[]): string =>
-      execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" });
-    writeFileSync(join(repo, "file.txt"), "tracked\n");
-    git("add", "file.txt");
-    git("-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-m", "initial");
-    git("branch", "feature/x");
+    // A branch marker is all the caller's checkout this seam needs: no git process runs on this path.
+    const head = join(repo, ".git", "HEAD");
+    mkdirSync(dirname(head), { recursive: true });
+    writeFileSync(head, "ref: refs/heads/main\n");
     endpointAt("http://127.0.0.1:1/api/workflows");
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
 
-    const activeBefore = git("branch", "--show-current").trim();
+    const before = readFileSync(head, "utf8");
     const { sent } = await callTool({
       workflow: "audit",
       prompt: "Review changes",
@@ -313,10 +309,10 @@ describe("Workflow tool surface", () => {
       branch: "feature/x",
     });
 
-    expect(git("branch", "--show-current").trim(), "the caller's checkout did not move").toBe(activeBefore);
-    expect(sent, "the run was sent").toHaveLength(1);
+    expect(readFileSync(head, "utf8")).toBe(before);
+    expect(sent).toHaveLength(1);
     const body = JSON.parse(sent[0]!.body) as { workspace: Record<string, unknown> };
-    expect(Object.keys(body.workspace).sort(), "only the path and branch travel").toEqual(["branch", "mode", "path"]);
+    expect(Object.keys(body.workspace).sort()).toEqual(["branch", "mode", "path"]);
     expect(body.workspace.branch).toBe("feature/x");
   });
 

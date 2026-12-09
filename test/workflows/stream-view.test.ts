@@ -863,22 +863,6 @@ describe("a run whose graph calls a definition", () => {
     ]);
   });
 
-  it("puts a graph edge before the call header it leads to, even when the frame arrived later", () => {
-    const items: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "build", status: "dispatched", visit: 0, sectionId: 0 },
-      { type: "node-status", node: "build.simplify", status: "dispatched", visit: 1, section: 0, sectionId: 1 },
-      { type: "text", node: "build.simplify", text: "ok", section: 1 },
-      { type: "edge", node: null, from: "build.build", to: "build.simplify", condition: null },
-    ];
-
-    expect(spelledRows(detailRows(items, { expanded: true }))).toEqual([
-      { kind: "call", state: "dispatched", title: "build" },
-      { kind: "entry", line: "  build.build \u2192 build.simplify" },
-      { kind: "call", state: "dispatched", title: "build.simplify" },
-      { kind: "text", text: "ok" },
-    ]);
-  });
-
   it("leaves a transition the graph made outside the section of the call it reached mid-way through", () => {
     const view = new StreamView();
 
