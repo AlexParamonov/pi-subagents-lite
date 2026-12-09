@@ -113,12 +113,11 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
 function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
   const entries = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
   const prompt = record.workflow?.prompt;
-  const hasPrompt = typeof prompt === "string" && prompt.trim() !== "";
   // The run has no session, so the frozen prompt is its first user message, painted as a session's is.
   // A blank one is no message: an entry that paints nothing would still silence the waiting line.
   const rows: TranscriptEntry[] = [];
-  if (hasPrompt && prompt !== undefined) rows.push({ role: "user", content: prompt, timestamp: 0 });
-  rows.push(...withBreathingRoom(entries, hasPrompt));
+  if (prompt?.trim()) rows.push({ role: "user", content: prompt, timestamp: 0 });
+  rows.push(...withBreathingRoom(entries, rows.length > 0));
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {

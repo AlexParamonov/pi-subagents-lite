@@ -153,17 +153,9 @@ class NodeLines {
 
   /** The last line this visit said something on, for the folded header of a run or a node. */
   summary(): string | undefined {
-    const items = this.items();
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      const item = items[index]!;
-      if (item.type !== "text") continue;
-      const lines = item.text.split("\n");
-      for (let line = lines.length - 1; line >= 0; line -= 1) {
-        const text = lines[line]!.trim();
-        if (text !== "") return text.replace(/\s+/g, " ");
-      }
-    }
-    return undefined;
+    const lines = this.items().flatMap((item) => (item.type === "text" ? item.text.split("\n") : []));
+    const last = lines.reverse().find((line) => line.trim() !== "");
+    return last === undefined ? undefined : last.trim().replace(/\s+/g, " ");
   }
 
   append(channel: Channel, text: string): boolean {
@@ -472,27 +464,21 @@ function compactionNote(detail: Record<string, unknown> | null): string | undefi
   return `compacted ${compacted} messages${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
 }
 
-/** The mark and word each node lifecycle state is shown with on the run's stored line. */
-const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string }> = {
-  dispatched: { mark: "", word: "dispatched" },
-  retry: { mark: "", word: "retrying" },
-  completed: { mark: "\u2713", word: "completed" },
-  failed: { mark: "\u2717", word: "failed" },
-};
-
-/** A header names the node and lets its state colour and tick or cross carry the outcome. */
-const HEADER_WORD: Record<WorkflowNodeStatus, string> = {
-  dispatched: "",
-  retry: "retrying",
-  completed: "",
-  failed: "failed",
+/**
+ * The mark and words of each node lifecycle state: a stored line spells the state out, while a header
+ * leaves a dispatched or settled state to its mark and colour.
+ */
+const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string; header: string }> = {
+  dispatched: { mark: "", word: "dispatched", header: "" },
+  retry: { mark: "", word: "retrying", header: "retrying" },
+  completed: { mark: "\u2713", word: "completed", header: "" },
+  failed: { mark: "\u2717", word: "failed", header: "failed" },
 };
 
 function headerTitle(node: string, status: WorkflowNodeStatus, attempt?: number): string {
-  const { mark } = NODE_STATUS[status];
-  const word = HEADER_WORD[status];
+  const { mark, header } = NODE_STATUS[status];
   const suffix = attempt === undefined ? "" : ` (attempt ${attempt})`;
-  return `${mark ? `${mark} ` : ""}${plainText(node)}${word ? ` ${word}` : ""}${suffix}`;
+  return `${mark ? `${mark} ` : ""}${plainText(node)}${header ? ` ${header}` : ""}${suffix}`;
 }
 
 function lineFor(item: WorkflowDisplayItem): string {
@@ -712,9 +698,9 @@ export function detailRows(
   const callNodes = new Set(
     [...sections.values()].flatMap((section) => (section.callNode === undefined ? [] : [section.callNode])),
   );
-  const pending = new Map<string, EdgeEntry[]>();
+  const pending = new Map<string, WorkflowDetailRow[]>();
   const ordered = placeEdges(root, callNodes, pending);
-  for (const waiting of pending.values()) ordered.push(...waiting.map((edge) => edge.row));
+  for (const waiting of pending.values()) ordered.push(...waiting);
 
   const rows: WorkflowDetailRow[] = [];
   const emit = (entries: readonly Entry[], owner?: string): void => {
@@ -761,14 +747,12 @@ export function detailRows(
 function placeEdges(
   entries: readonly Entry[],
   callNodes: ReadonlySet<string>,
-  pending: Map<string, EdgeEntry[]>,
+  pending: Map<string, WorkflowDetailRow[]>,
 ): Entry[] {
-  const held = new Map<string, EdgeEntry[]>();
   for (const entry of entries) {
     if (!isEdge(entry) || !callNodes.has(entry.to)) continue;
-    held.set(entry.to, [...(held.get(entry.to) ?? []), entry]);
+    pending.set(entry.to, [...(pending.get(entry.to) ?? []), entry.row]);
   }
-  for (const [to, edges] of held) pending.set(to, [...(pending.get(to) ?? []), ...edges]);
 
   const placed: Entry[] = [];
   for (const entry of entries) {
