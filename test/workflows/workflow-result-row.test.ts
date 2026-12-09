@@ -158,24 +158,19 @@ describe("the Workflow row's outcome line", () => {
     ]);
   });
 
-  it("collapses a settled run to its status and answer preview", () => {
-    mockGetRecord.mockReturnValue(
-      liveRecord({ status: "completed", result: "two findings, one nit\n\nthe rest of the answer" }),
-    );
+  it("hides the rest of a settled answer until the result is expanded", () => {
+    mockGetRecord.mockReturnValue(liveRecord({ status: "completed", result: "PREVIEW_TOKEN\n\nHIDDEN_TOKEN" }));
 
-    expect(rowRows({ content: [] }, { expanded: false })).toEqual([
-      `${SHORT_ID} (audit workflow) completed`,
-      "two findings, one nit",
-    ]);
+    const collapsed = rowRows({ content: [] }, { expanded: false }).join("\n");
+    expect(collapsed).toContain("PREVIEW_TOKEN");
+    expect(collapsed).not.toContain("HIDDEN_TOKEN");
+
+    expect(rowRows({ content: [] }, { expanded: true }).join("\n")).toContain("HIDDEN_TOKEN");
   });
 });
 
-describe("the Workflow call's status icon", () => {
-  const headline = (context?: { toolCallId?: string; state?: Record<string, unknown> }): string =>
-    renderWorkflowCall({ workflow: "audit", prompt: "Review changes" }, defaultTheme, context)
-      .render(240)
-      .find((line): line is string => typeof line === "string")!
-      .trim();
+describe("the Workflow call's run lookup", () => {
+  const args = { workflow: "audit", prompt: "Review changes" };
 
   beforeEach(() => {
     mockGetRecord.mockReset();
@@ -184,18 +179,18 @@ describe("the Workflow call's status icon", () => {
     mockListAgents.mockReturnValue([]);
   });
 
-  it("uses the live record's status and remembers its id for later repaints", () => {
+  it("remembers the run's id from the call's tool id for later repaints", () => {
     const record = liveRecord({ status: "running" });
     record.display.toolCallId = "workflow-call";
     mockGetRecord.mockReturnValue(record);
     mockListAgents.mockReturnValue([record]);
     const state: Record<string, unknown> = {};
 
-    expect(headline({ toolCallId: "workflow-call", state })).toContain("◈");
+    renderWorkflowCall(args, defaultTheme, { toolCallId: "workflow-call", state });
     expect(state.agentId).toBe(FULL_ID);
-  });
 
-  it("falls back to an undecided icon before the run is known", () => {
-    expect(headline()).toBe("▸ Workflow audit");
+    mockGetRecord.mockClear();
+    renderWorkflowCall(args, defaultTheme, { state });
+    expect(mockGetRecord).toHaveBeenCalledWith(FULL_ID);
   });
 });

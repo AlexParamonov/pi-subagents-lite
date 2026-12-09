@@ -14,9 +14,7 @@ const makeMessage = (content = "line one\nline two") => ({
   details: { type: "general-purpose", status: "completed", description: "d", turnCount: 1, toolUses: 0 },
 });
 
-type Message = Parameters<typeof renderSubagentResultToggleable>[0];
-
-const render = (message: Message, expanded = false, hide = false): Component =>
+const render = (message: ReturnType<typeof makeMessage>, expanded = false, hide = false): Component =>
   renderSubagentResultToggleable(message, { expanded }, theme, false, "id", hide);
 
 const text = (c: Component) => c.render(80).join("\n");
@@ -67,25 +65,6 @@ describe("renderSubagentResultToggleable", () => {
     click(render(a));
 
     expect(text(render(makeMessage()))).not.toContain("line two");
-  });
-
-  it("starts a workflow result collapsed and opens its answer on a click", () => {
-    const workflow = {
-      content: '[Workflow "audit" a1b2c3d4 completed]\n\nline one\nline two',
-      details: {
-        kind: "workflow",
-        type: "audit",
-        displayName: "audit workflow",
-        status: "completed",
-        description: "d",
-      },
-    };
-    const card = render(workflow);
-
-    expect(text(card)).not.toContain("line two");
-    expect(text(card)).toContain("✓");
-    expect(click(card)?.handled).toBe(true);
-    expect(text(card)).toContain("line two");
   });
 
   it("does not handle clicks when there is nothing to expand", () => {

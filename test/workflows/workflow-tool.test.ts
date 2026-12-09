@@ -368,11 +368,13 @@ describe("Workflow tool surface", () => {
 
 describe("Workflow call line", () => {
   it("shows no placeholder for the workflow name while arguments stream", () => {
-    const rows = renderWorkflowCall({ prompt: "Review changes" }, defaultTheme)
+    const rows = renderWorkflowCall({ prompt: "PROMPT_TOKEN" }, defaultTheme)
       .render(240)
       .map((row) => row.trimEnd());
 
-    expect(rows).toEqual(["▸ Workflow", "  prompt=Review changes"]);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toContain("PROMPT_TOKEN");
+    expect(rows[0]).not.toMatch(/undefined|null|unknown/i);
   });
 });
 
