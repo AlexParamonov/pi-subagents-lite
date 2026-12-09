@@ -58,17 +58,18 @@ read here would pin the client to a contract the server has not agreed to. That 
 
 A transition the graph recorded (`edge_evaluated`) is never re-parented into a section. Its `from_node` and
 `to_node` are addresses, so inside a call they do say which graph was walked, but the frame names no call of
-its own and the view keeps no address-to-section lookup for a row that belongs to no visit, so it keeps
-today's row among the run's own rows. The cost is small and real: a step a child's graph took renders after
-the whole enclosing section, so it reads detached from the child that took it.
+its own and the view keeps no address-to-section lookup for a row that belongs to no visit. The row stays a
+root row of the run, but it is placed in front of the call header its `to_node` opens: a step a child's graph
+took reads before the call it led to, never underneath that call's section even when the frame arrived after
+the call's own frames.
 
-Collapsing a section reuses pi's tool-output flag (`ctrl+o`), which the run's details view already wires.
-Per-section expansion would need the shared `ConversationViewer` to hold expansion state for rows that are
-no tool call, and that renderer is the Agent's own; the fold a reader already knows is the smaller machine
-for the same question. The call's own answer — the value its completion frame carries — is the call's row,
-not a row of the child run, so folding hides the visits inside and keeps that answer. That fold is pi's
-default state for tool output, so a folded header says how many rows are behind it: its mark is the call's
-node state, and nothing else distinguished a call that ran a child from one that ran nothing.
+Collapsing a section is local to that visit: clicking its header or pressing the viewer's expansion key
+folds it again, and either action opens it once more. The shared viewer keeps one expansion bit per node
+header, so a section folds independently of pi's global tool-output flag, which still governs the agent's
+own tool rows and a run's tool calls. Opening a call opens the visits nested inside it; folding it hides
+their rows and their spacing together. The call's own answer — the value its completion frame carries — is
+the call's row, not a row of the child run, so folding hides the visits inside and keeps that answer. A
+folded header names how many rows are behind it.
 
 ## Considered options
 

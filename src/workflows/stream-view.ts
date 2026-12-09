@@ -68,7 +68,7 @@ export type WorkflowDisplayItem =
       visit?: number;
       /** The server's own elapsed time for this visit, when its lifecycle frame reported one. */
       durationMs?: number;
-      /** The first line of this visit's result, for the header of a folded node. */
+      /** The last line of this visit's result, for the header of a folded node. */
       summary?: string;
     } & WorkflowItemPlacement)
   | (ToolActivity & { node: string | null } & WorkflowItemPlacement)
@@ -151,14 +151,11 @@ class NodeLines {
     return open === "" ? [...this.produced] : [...this.produced, { type: "text", text: open }];
   }
 
-  /** The first line the visit answered with, whether it streamed it or only reported it on completion. */
+  /** The last line this visit said something on, for the folded header of a run or a node. */
   summary(): string | undefined {
-    for (const item of this.items()) {
-      if (item.type !== "text") continue;
-      const first = item.text.split("\n").find((line) => line.trim() !== "");
-      if (first !== undefined) return first.trim().replace(/\s+/g, " ");
-    }
-    return undefined;
+    const lines = this.items().flatMap((item) => (item.type === "text" ? item.text.split("\n") : []));
+    const last = lines.reverse().find((line) => line.trim() !== "");
+    return last === undefined ? undefined : last.trim().replace(/\s+/g, " ");
   }
 
   append(channel: Channel, text: string): boolean {
@@ -467,13 +464,22 @@ function compactionNote(detail: Record<string, unknown> | null): string | undefi
   return `compacted ${compacted} messages${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
 }
 
-/** The mark and word each node lifecycle state is shown with. */
-const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string }> = {
-  dispatched: { mark: "", word: "dispatched" },
-  retry: { mark: "", word: "retrying" },
-  completed: { mark: "\u2713", word: "completed" },
-  failed: { mark: "\u2717", word: "failed" },
+/**
+ * The mark and words of each node lifecycle state: a stored line spells the state out, while a header
+ * leaves a dispatched or settled state to its mark and colour.
+ */
+const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string; header: string }> = {
+  dispatched: { mark: "", word: "dispatched", header: "" },
+  retry: { mark: "", word: "retrying", header: "retrying" },
+  completed: { mark: "\u2713", word: "completed", header: "" },
+  failed: { mark: "\u2717", word: "failed", header: "failed" },
 };
+
+function headerTitle(node: string, status: WorkflowNodeStatus, attempt?: number): string {
+  const { mark, header } = NODE_STATUS[status];
+  const suffix = attempt === undefined ? "" : ` (attempt ${attempt})`;
+  return `${mark ? `${mark} ` : ""}${plainText(node)}${header ? ` ${header}` : ""}${suffix}`;
+}
 
 function lineFor(item: WorkflowDisplayItem): string {
   const node = item.node === null ? "" : `${item.node} `;
@@ -618,10 +624,14 @@ type Entry = WorkflowDetailRow | Section;
 interface Section {
   /** The call's own state row, spelled as the header of its section. */
   header?: Extract<WorkflowDetailRow, { kind: "call" }>;
+  /** The address the frames named for the call this section opens. */
+  callNode?: string;
   /** What the call itself produced: the answer it came back with, which is no part of the child run. */
   readonly own: WorkflowDetailRow[];
   /** The rows of the visits made inside this call, in the order they arrived. */
   readonly inner: Entry[];
+  /** The row list holding this section, so an edge aimed at it can be placed ahead of the header. */
+  readonly among: Entry[];
 }
 
 const isSection = (entry: Entry): entry is Section => "inner" in entry;
@@ -644,12 +654,13 @@ export function detailRows(
   const headed = new Set<string>();
   const sections = new Map<number, Section>();
   const root: Entry[] = [];
+  const edges: { row: WorkflowDetailRow; to: string }[] = [];
 
   /** The section a visit opens, placed among the rows of the section that encloses it. */
   const sectionFor = (key: number, among: Entry[]): Section => {
     const known = sections.get(key);
     if (known !== undefined) return known;
-    const opened: Section = { own: [], inner: [] };
+    const opened: Section = { own: [], inner: [], among };
     sections.set(key, opened);
     among.push(opened);
     return opened;
@@ -664,6 +675,7 @@ export function detailRows(
     // among the rows it reached this connection between, as it always did.
     if (item.type === "edge") {
       root.push(row);
+      edges.push({ row, to: item.to });
       return;
     }
     if (item.sectionId === undefined) {
@@ -674,9 +686,24 @@ export function detailRows(
     // A call's own state row is the section's header, wherever its frame reached this connection; a call
     // that reported no state still shows what ran inside it and what it answered with, under no header.
     // A later status for the same visit updates its header; only another call's row belongs in the body.
-    if (row.kind === "call" && (section.header === undefined || section.header.id === row.id)) section.header = row;
-    else section.own.push(row);
+    if (row.kind === "call" && (section.header === undefined || section.header.id === row.id)) {
+      section.header = row;
+      section.callNode = item.node ?? undefined;
+    } else section.own.push(row);
   });
+
+  // A transition can arrive after the call it leads to. Move it just ahead of that call's header,
+  // at whatever level the section sits; a transition naming no call stays where it arrived.
+  const firstFor = new Map<string, Section>();
+  for (const section of sections.values()) {
+    if (section.callNode !== undefined && !firstFor.has(section.callNode)) firstFor.set(section.callNode, section);
+  }
+  for (const edge of edges) {
+    const section = firstFor.get(edge.to);
+    if (section === undefined) continue;
+    root.splice(root.indexOf(edge.row), 1);
+    section.among.splice(section.among.indexOf(section), 0, edge.row);
+  }
 
   const rows: WorkflowDetailRow[] = [];
   const emit = (entries: readonly Entry[], owner?: string): void => {
@@ -725,8 +752,7 @@ function rowCount(entries: readonly Entry[]): number {
 
 /**
  * One entry as the details view spells it. A visit that opens a call section spells its own state row as
- * that section's header: the reader is looking at a call, and a row saying only `build dispatched` would
- * not say so.
+ * that section's header: the reader is looking at a call, and the name and state mark say so.
  */
 function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: number): WorkflowDetailRow {
   if (item.type === "node-status") {
@@ -738,16 +764,19 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
       ...(item.summary === undefined ? {} : { summary: plainText(item.summary) }),
     };
     if (item.sectionId !== undefined && item.node !== null) {
-      const status = NODE_STATUS[item.status];
-      const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
       return {
         kind: "call",
         state: item.status,
-        title: `${status.mark ? `${status.mark} ` : ""}call ${plainText(item.node)} ${status.word}${attempt}`,
+        title: headerTitle(item.node, item.status, item.attempt),
         ...fold,
       };
     }
-    return { kind: "node", state: item.status, title: plainText(displayLineFor(item)), ...fold };
+    return {
+      kind: "node",
+      state: item.status,
+      title: item.node === null ? plainText(displayLineFor(item)) : headerTitle(item.node, item.status, item.attempt),
+      ...fold,
+    };
   }
   const grouped = item.node !== null && headed.has(item.node);
   if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };

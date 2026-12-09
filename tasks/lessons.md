@@ -64,6 +64,9 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - Group a composed run's rows by the address its frames carry, never by adjacency, and show no traffic you cannot name once more than one scope could own it: guessing from the nearest row labels a child's words as its caller's, and showing it unattributed prints the same reply twice when the producer also delivers it by name. A section forms only from the frames carrying that identity, so a fixture needs the enclosing call's own frame and each inner node's dispatch frame, or the test quietly asserts against flat rows.
 - A folded group must say what it hides when folding is the surface's default state. A mark borrowed from the row's own subject (a node's state) is not a fold affordance, and a group that opens onto nothing reads as an empty row: put the hidden count in the header the reader sees before unfolding.
 - An entry that renders no text still counts as a message to the viewer, so an empty first user message suppresses its waiting line. Prepend a prompt only when it has visible text, and keep the frozen text verbatim rather than the trimmed probe.
+- Derive a run's tool-row status from the node that carried the turn and feed it through the viewer's existing tool-result colour path; a second state-to-colour table drifts the first time Agent rows change. Fold summaries show the latest meaningful line and the whole header is cut to the render width, never wrapped into a tall block.
+- Blank rows added for spacing belong to the row's owner, so folding a group hides them with its body. The viewer already ends a call block in a blank row: do not add another one after a tool call.
+- Guard the "no local git checkout" contract with a real temporary repo and a current-branch assertion; a body-only assertion cannot catch a checkout added on the target-resolution path.
 
 ## Pi and dependency contracts
 

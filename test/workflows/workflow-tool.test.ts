@@ -270,9 +270,13 @@ describe("Workflow tool surface", () => {
     expect(parameterDescription("branch")).toContain("requires_workspace");
   });
 
-  it("derives the workspace path from repo_path and branch and sends the branch", async () => {
+  it("derives the workspace from repo_path and branch without touching the caller's checkout", async () => {
     const repo = join(root, "code", "agentic-engineering", "mine", "pi-subagents-lite");
     mkdirSync(repo, { recursive: true });
+    const head = join(repo, ".git", "HEAD");
+    mkdirSync(dirname(head), { recursive: true });
+    writeFileSync(head, "ref: refs/heads/main\n");
+    const before = readFileSync(head, "utf8");
     endpointAt("http://127.0.0.1:1/api/workflows");
     await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
 
@@ -288,7 +292,9 @@ describe("Workflow tool surface", () => {
     const prefix = join(root, "workspace", "agentic-engineering", "mine", "pi-subagents-lite", "feature-x-");
     expect(body.workspace.path.startsWith(prefix)).toBe(true);
     expect(body.workspace.path).toMatch(/[0-9a-f]{8}$/);
+    expect(Object.keys(body.workspace).sort()).toEqual(["branch", "mode", "path"]);
     expect(body.workspace.branch).toBe("feature/x");
+    expect(readFileSync(head, "utf8"), "the run never checks out a branch in the caller's repo").toBe(before);
   });
 
   it("refuses repo_path without a branch for a workspace workflow, sending nothing", async () => {

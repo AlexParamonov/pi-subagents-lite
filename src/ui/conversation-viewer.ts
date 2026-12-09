@@ -50,8 +50,6 @@ const TOOL_TIMER_TICK_MS = 1000;
 
 /** Result lines shown under a collapsed tool call; the reader expands it for the rest. */
 const COLLAPSED_RESULT_LINES = 3;
-/** Width of the result summary on a folded node's one-line header. */
-const NODE_SUMMARY_WIDTH = 60;
 
 /**
  * What a tool result contributes to rendering: whether the call errored (the
@@ -155,7 +153,7 @@ export interface TranscriptNode {
   state: TranscriptNodeState;
   /** The server's own elapsed time for this visit, when it reported one. */
   durationMs?: number;
-  /** The first line of what the node answered with, when it answered. */
+  /** The last line of what the node answered with, when it answered. */
   summary?: string;
   /** A call section folds the visits made inside it; an ordinary node's body does not. */
   foldable?: boolean;
@@ -181,18 +179,21 @@ interface ToolBlock {
   run?: true;
 }
 
-/** The background a node's row gets: the same three a call row is painted on. */
-const NODE_STATE_BG: Record<TranscriptNodeState, ToolBg> = {
-  running: "toolPendingBg",
-  done: "toolSuccessBg",
-  failed: "toolErrorBg",
-};
-
 /** A tool call as the viewer paints it: the id links its result and clicks, name and args fill the row. */
 interface ToolCall {
   id?: string;
   name: string;
   args?: Record<string, unknown>;
+  /** The node whose turn carried this call, when the source has no toolResult message of its own. */
+  state?: TranscriptNodeState;
+}
+
+/** The result a call's colour comes from: a session's own message, or the node that carried a run's call. */
+function resultFor(call: ToolCall, results: ReadonlyMap<string, ToolResultStatus>): ToolResultStatus | undefined {
+  const result = call.id === undefined ? undefined : results.get(call.id);
+  if (result !== undefined) return result;
+  if (call.state === undefined || call.state === "running") return undefined;
+  return { isError: call.state === "failed" };
 }
 
 type CodemodeCallStatus = "running" | "ok" | "error" | "cancelled";
@@ -282,18 +283,24 @@ function entryOwner(entry: TranscriptEntry): string | undefined {
 }
 
 /** The turn's tool calls, in the order the viewer paints them: a session's message and a bare turn alike. */
-function callsOfMessage(msg: any): ToolCall[] {
+function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeState>): ToolCall[] {
   if ((msg?.role !== "assistant" && msg?.role !== "turn") || !Array.isArray(msg.content)) return [];
+  const state = states === undefined ? undefined : states.get(msg.nodeId);
   const calls: ToolCall[] = [];
   for (const c of msg.content) {
-    if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments });
+    if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments, state });
   }
   return calls;
 }
 
-/** The status background of one call. */
+/** The background a settled tool call's result gets: the one palette Agent and Workflow calls share. */
 function callBg(result: ToolResultStatus | undefined): ToolBg {
   return result ? (result.isError ? "toolErrorBg" : "toolSuccessBg") : "toolPendingBg";
+}
+
+/** The background a node header gets from the same status path as a tool call's result. */
+function nodeBg(state: TranscriptNodeState): ToolBg {
+  return callBg(state === "running" ? undefined : { isError: state === "failed" });
 }
 
 /** The blank rows a body's trailing newlines wrap into are no lines to show. */
@@ -649,7 +656,7 @@ export class ConversationViewer implements Component {
     const blocks: ToolBlock[] = [];
     const rows = this.insetRows(this.renderMessage(msg, width - inset, toolResults, blocks), inset);
     const calls = this.compactToolCalls
-      ? callsOfMessage(msg).map((call) =>
+      ? callsOfMessage(msg, this.nodeStates).map((call) =>
           this.ungroupedTools.has(call.name)
             ? this.insetRows(this.renderToolCall(call, width - inset, toolResults), inset)
             : undefined,
@@ -668,7 +675,7 @@ export class ConversationViewer implements Component {
 
   /**
    * One node's header on the background its state gets. A finished node starts folded to this one
-   * row, carrying its name, state, elapsed time and first answer line; the header toggles its body.
+   * row, carrying its name, state, elapsed time and last answer line; the header toggles its body.
    */
   private renderNodeRow(node: TranscriptNode, width: number, blocks: ToolBlock[]): string[] {
     const expanded = this.isNodeExpandedById(node.id);
@@ -677,14 +684,11 @@ export class ConversationViewer implements Component {
     const duration = node.durationMs === undefined ? undefined : formatToolDuration(node.durationMs);
     if (duration) parts.push(duration);
     const summary = node.summary === undefined ? undefined : plainText(node.summary).replace(/\s+/g, " ").trim();
-    if (summary) parts.push(truncateToWidth(summary, NODE_SUMMARY_WIDTH));
+    if (summary) parts.push(summary);
     const note = hidden > 0 ? ` (${hidden} hidden)` : "";
     const marker = node.foldable ? `${expanded ? "\u25be" : "\u25b8"} ` : "";
-    const rows = this.callRows(
-      ` ${marker}${expanded ? node.title : parts.join(" · ")}${note} `,
-      NODE_STATE_BG[node.state],
-      width,
-    );
+    const header = ` ${marker}${expanded ? node.title : parts.join(" · ")}${note} `;
+    const rows = this.callRows(truncateToWidth(header, Math.max(0, width - 2)), nodeBg(node.state), width);
     blocks.push({ id: node.id, start: 0, end: rows.length, node: true });
     return rows;
   }
@@ -1185,7 +1189,7 @@ export class ConversationViewer implements Component {
     // Tool calls. In compact mode the assembly paints them per frame, and cacheMessage keeps the
     // blocks of the calls that layout keeps whole beside these rows rather than inside them.
     if (this.compactToolCalls) return lines;
-    for (const tc of callsOfMessage(msg)) {
+    for (const tc of callsOfMessage(msg, this.nodeStates)) {
       this.appendCallBlock(tc, width, toolResults, lines, blocks);
     }
     return lines;
@@ -1216,7 +1220,7 @@ export class ConversationViewer implements Component {
   private renderToolCall(tc: ToolCall, width: number, toolResults: Map<string, ToolResultStatus>): string[] {
     const th = this.theme;
     const expanded = this.isCallExpanded(tc.id);
-    const result = tc.id ? toolResults.get(tc.id) : undefined;
+    const result = resultFor(tc, toolResults);
     const bg = callBg(result);
     const timing = this.toolTimingText(tc.id, result);
     // Collapsed: timing sits on the title line. Expanded: at the end, like pi's muted footer line.
@@ -1330,7 +1334,7 @@ export class ConversationViewer implements Component {
       const cached = this.messageCache.get(msgIndex) ?? this.cacheMessage(msgIndex, msg, width, toolResults, indent);
       entries.push({ kind: "rows", rows: cached.rows, blocks: cached.blocks });
       if (cached.rows.length > 0) openRun = undefined;
-      for (const [position, call] of callsOfMessage(msg).entries()) {
+      for (const [position, call] of callsOfMessage(msg, this.nodeStates).entries()) {
         const keepWhole = call.name === "codemode" || this.ungroupedTools.has(call.name);
         if (this.toolsExpanded || keepWhole) {
           entries.push({
@@ -1421,7 +1425,7 @@ export class ConversationViewer implements Component {
     indent = 0,
   ): void {
     const start = lines.length;
-    const result = call.id ? toolResults.get(call.id) : undefined;
+    const result = resultFor(call, toolResults);
     const timing = this.toolTimingText(call.id, result);
     const inset = Math.min(indent, Math.max(0, width - 8));
     lines.push(
