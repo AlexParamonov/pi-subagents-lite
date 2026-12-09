@@ -48,14 +48,21 @@ export function registerWorkflowTool(pi: ExtensionAPI): void {
     label: "Workflow",
     description:
       "Run a Workflow file from the local workflow library on its configured Workflow endpoint and wait " +
-      "for the result. A repo_path and branch give the run its own checked-out branch; omit them to run " +
-      "without a workspace.",
+      "for the result. A workflow that requires a workspace needs a branch; repo_path defaults to cwd. " +
+      "Omit both only for workflows that need no workspace.",
     parameters: Type.Object(
       {
         workflow,
         prompt: Type.String({ description: "The task to hand the workflow." }),
-        repo_path: Type.Optional(Type.String()),
-        branch: Type.Optional(Type.String()),
+        repo_path: Type.Optional(
+          Type.String({ description: "Repository to run in; supply branch with it. Omit both for no workspace." }),
+        ),
+        branch: Type.Optional(
+          Type.String({
+            description:
+              "Branch to check out in repo_path, or in cwd when repo_path is omitted; required for a workflow that declares requires_workspace.",
+          }),
+        ),
         run_in_background: Type.Optional(
           Type.Boolean({
             description:
@@ -90,12 +97,9 @@ export async function executeWorkflowTool(
   if (!endpoint.ok) throw new Error(endpoint.error);
 
   const targetResult =
-    resolution.definition.requires_workspace !== true ||
-    params.branch === undefined ||
-    params.branch === null ||
-    params.branch === ""
-      ? undefined
-      : resolveWorkflowTarget(ctx.cwd, params.repo_path, params.branch);
+    resolution.definition.requires_workspace === true
+      ? resolveWorkflowTarget(ctx.cwd, params.repo_path, params.branch)
+      : undefined;
   if (targetResult && !targetResult.ok) throw new Error(targetResult.error);
 
   const manager = getManager();

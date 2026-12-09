@@ -267,7 +267,7 @@ describe("Workflow tool surface", () => {
     expect(Object.keys(properties)).toContain("branch");
     expect(Object.keys(properties)).not.toContain("path");
     expect(Object.keys(properties)).not.toContain("repo");
-    expect(parameterDescription("branch")).toBe("");
+    expect(parameterDescription("branch")).toContain("requires_workspace");
   });
 
   it("derives the workspace path from repo_path and branch and sends the branch", async () => {
@@ -289,6 +289,22 @@ describe("Workflow tool surface", () => {
     expect(body.workspace.path.startsWith(prefix)).toBe(true);
     expect(body.workspace.path).toMatch(/[0-9a-f]{8}$/);
     expect(body.workspace.branch).toBe("feature/x");
+  });
+
+  it("refuses repo_path without a branch for a workspace workflow, sending nothing", async () => {
+    const repo = join(root, "code", "plain-repo");
+    mkdirSync(repo, { recursive: true });
+    endpointAt("http://127.0.0.1:1/api/workflows");
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
+
+    const { sent, refusal } = await callTool({
+      workflow: "audit",
+      prompt: "Review changes",
+      repo_path: repo,
+    });
+
+    expect(sent).toEqual([]);
+    expect(refusal).toMatch(/branch/i);
   });
 
   it("ignores repo_path and branch for a workflow that declares no workspace", async () => {
