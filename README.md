@@ -18,6 +18,7 @@ pi install npm:pi-subagents-lite
 pi install -l npm:pi-subagents-lite   # project-local
 pi -e npm:pi-subagents-lite           # try without installing
 ```
+`vp` is the project's test and check runner.
 
 ## Usage
 
