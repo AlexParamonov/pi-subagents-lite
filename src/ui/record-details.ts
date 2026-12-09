@@ -34,6 +34,9 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
     const manager = getManager();
     const wiring: ConversationViewerOptions = record.workflow
       ? {
+          // A run's calls are always a run: its reader gets the compact group, while pi's global flag
+          // still decides whether that group is summarized or shown as individual calls.
+          compactToolCalls: true,
           toolDisplay: expand,
           ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
         }

@@ -3,21 +3,30 @@
  */
 import { describe, expect, it } from "vite-plus/test";
 import type { TUI } from "@earendil-works/pi-tui";
-import { ConversationViewer, type TranscriptEntry, type TranscriptSource } from "../../src/ui/conversation-viewer.js";
+import {
+  ConversationViewer,
+  type ConversationViewerOptions,
+  type TranscriptEntry,
+  type TranscriptSource,
+} from "../../src/ui/conversation-viewer.js";
 import type { Theme } from "../../src/ui/types.js";
 import { plainText } from "../../src/ui/sanitize.js";
 import { asAgentSession, asTui } from "../pi-boundaries.js";
 import { makeAgentRecord } from "../fixtures.js";
 import { defaultTheme } from "../mock-utils.js";
 
-const open = (messages: TranscriptEntry[], theme: Theme = defaultTheme): ConversationViewer =>
+const open = (
+  messages: TranscriptEntry[],
+  theme: Theme = defaultTheme,
+  options: ConversationViewerOptions = {},
+): ConversationViewer =>
   new ConversationViewer(
     asTui({ terminal: { rows: 40, cols: 120 }, requestRender: () => {} }) as TUI,
     { messages, subscribe: () => () => {} } satisfies TranscriptSource,
     makeAgentRecord(),
     theme,
     () => {},
-    { compactToolCalls: false },
+    { compactToolCalls: false, ...options },
   );
 
 const frame = (viewer: ConversationViewer, width = 80): string => plainText(viewer.render(width).join("\n"));
@@ -82,6 +91,47 @@ describe("a call section in the shared viewer", () => {
     ]);
     expect(viewer.render(40).filter((line) => plainText(line).includes("NODE"))).toHaveLength(1);
     expect(frame(viewer, 40)).toContain("latest line");
+  });
+});
+
+describe("a compact tool run between replies", () => {
+  const turns: TranscriptEntry[] = [
+    { role: "turn", content: [{ type: "text", text: "FIRST_REPLY" }] },
+    { role: "turn", content: [{ type: "toolCall", name: "read" }] },
+    { role: "turn", content: [{ type: "toolCall", name: "grep" }] },
+    { role: "turn", content: [{ type: "text", text: "SECOND_REPLY" }] },
+  ];
+
+  it("keeps one compact group ahead of the reply and opens it by click or tool toggle", () => {
+    const flag = { expanded: false };
+    const viewer = open(turns, defaultTheme, {
+      compactToolCalls: true,
+      toolDisplay: {
+        isExpanded: () => flag.expanded,
+        toggleExpanded: () => {
+          flag.expanded = !flag.expanded;
+        },
+      },
+    });
+    const shown = () => frame(viewer);
+    const before = shown();
+    expect(before).toContain("FIRST_REPLY");
+    expect(before).toContain("2 tools (read, grep)");
+    expect(before.indexOf("2 tools (read, grep)")).toBeLessThan(before.indexOf("SECOND_REPLY"));
+
+    click(viewer, "2 tools");
+    expect(shown()).not.toContain("2 tools (read, grep)");
+    expect(shown()).toContain("read");
+    expect(shown()).toContain("grep");
+
+    viewer.handleInput("\u000f");
+    expect(flag.expanded).toBe(true);
+    expect(shown()).not.toContain("2 tools (read, grep)");
+    expect(shown()).toContain("read");
+    expect(shown()).toContain("grep");
+
+    flag.expanded = false;
+    expect(shown()).toContain("2 tools (read, grep)");
   });
 });
 

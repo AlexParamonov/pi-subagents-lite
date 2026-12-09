@@ -38,4 +38,14 @@ describe("detailRows", () => {
     expect(headers.map((row) => row.state)).toEqual(statuses);
     expect(headers.every((row) => !/\b(call|completed|dispatched)\b/.test(row.title))).toBe(true);
   });
+
+  it("says the attempt only when the run retried", () => {
+    const titles = detailRows([
+      { type: "node-status", node: "build", status: "completed", attempt: 1 },
+      { type: "node-status", node: "build", status: "retry", attempt: 2 },
+      { type: "node-status", node: "build", status: "completed", attempt: 3 },
+    ]).flatMap((row) => (row.kind === "node" ? [row.title] : []));
+
+    expect(titles).toEqual(["✓ build", "build retrying (attempt 2)", "✓ build (attempt 3)"]);
+  });
 });

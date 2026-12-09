@@ -535,7 +535,7 @@ describe("the same node observed twice", () => {
     },
   );
 
-  it("labels each visit with the attempt the server reported", () => {
+  it("labels a retry with the attempt the server reported", () => {
     const view = new StreamView();
 
     deliver(
@@ -548,15 +548,15 @@ describe("the same node observed twice", () => {
     );
 
     expect(progressLines(view.snapshot())).toEqual([
-      "build dispatched (attempt 1)",
-      "build retrying (attempt 1)",
+      "build dispatched",
+      "build retrying",
       "build dispatched (attempt 2)",
       "build retrying (attempt 2)",
       "build dispatched (attempt 3)",
     ]);
     expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "node", state: "dispatched", title: "build (attempt 1)" },
-      { kind: "node", state: "retry", title: "build retrying (attempt 1)" },
+      { kind: "node", state: "dispatched", title: "build" },
+      { kind: "node", state: "retry", title: "build retrying" },
       { kind: "node", state: "dispatched", title: "build (attempt 2)" },
       { kind: "node", state: "retry", title: "build retrying (attempt 2)" },
       { kind: "node", state: "dispatched", title: "build (attempt 3)" },
@@ -831,8 +831,8 @@ describe("a run whose graph calls a definition", () => {
     );
 
     expect(spelledRows(detailRows(view.snapshot(), { expanded: true }))).toEqual([
-      { kind: "node", state: "dispatched", title: "build (attempt 1)" },
-      { kind: "node", state: "retry", title: "build retrying (attempt 1)" },
+      { kind: "node", state: "dispatched", title: "build" },
+      { kind: "node", state: "retry", title: "build retrying" },
       { kind: "call", state: "dispatched", title: "build (attempt 2)" },
       { kind: "node", state: "dispatched", title: "build.review (attempt 2)" },
     ]);
