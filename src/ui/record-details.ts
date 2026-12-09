@@ -173,7 +173,7 @@ function isBlank(entry: TranscriptEntry | undefined): boolean {
 }
 
 function blankRow(nodeId?: string): TranscriptRow {
-  return { role: "row", text: "", ...(nodeId === undefined ? {} : { nodeId }) };
+  return { role: "row", text: "", nodeId };
 }
 
 /**

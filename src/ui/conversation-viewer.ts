@@ -283,13 +283,12 @@ function entryOwner(entry: TranscriptEntry): string | undefined {
 }
 
 /** The turn's tool calls, in the order the viewer paints them: a session's message and a bare turn alike. */
-function callsOfMessage(msg: any, state?: TranscriptNodeState): ToolCall[] {
+function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeState>): ToolCall[] {
   if ((msg?.role !== "assistant" && msg?.role !== "turn") || !Array.isArray(msg.content)) return [];
+  const state = states === undefined ? undefined : states.get(msg.nodeId);
   const calls: ToolCall[] = [];
   for (const c of msg.content) {
-    if (c?.type === "toolCall") {
-      calls.push({ id: c.id, name: c.name, args: c.arguments, ...(state === undefined ? {} : { state }) });
-    }
+    if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments, state });
   }
   return calls;
 }
@@ -657,7 +656,7 @@ export class ConversationViewer implements Component {
     const blocks: ToolBlock[] = [];
     const rows = this.insetRows(this.renderMessage(msg, width - inset, toolResults, blocks), inset);
     const calls = this.compactToolCalls
-      ? callsOfMessage(msg, this.callStateOf(msg)).map((call) =>
+      ? callsOfMessage(msg, this.nodeStates).map((call) =>
           this.ungroupedTools.has(call.name)
             ? this.insetRows(this.renderToolCall(call, width - inset, toolResults), inset)
             : undefined,
@@ -1190,7 +1189,7 @@ export class ConversationViewer implements Component {
     // Tool calls. In compact mode the assembly paints them per frame, and cacheMessage keeps the
     // blocks of the calls that layout keeps whole beside these rows rather than inside them.
     if (this.compactToolCalls) return lines;
-    for (const tc of callsOfMessage(msg, this.callStateOf(msg))) {
+    for (const tc of callsOfMessage(msg, this.nodeStates)) {
       this.appendCallBlock(tc, width, toolResults, lines, blocks);
     }
     return lines;
@@ -1335,7 +1334,7 @@ export class ConversationViewer implements Component {
       const cached = this.messageCache.get(msgIndex) ?? this.cacheMessage(msgIndex, msg, width, toolResults, indent);
       entries.push({ kind: "rows", rows: cached.rows, blocks: cached.blocks });
       if (cached.rows.length > 0) openRun = undefined;
-      for (const [position, call] of callsOfMessage(msg, this.callStateOf(msg)).entries()) {
+      for (const [position, call] of callsOfMessage(msg, this.nodeStates).entries()) {
         const keepWhole = call.name === "codemode" || this.ungroupedTools.has(call.name);
         if (this.toolsExpanded || keepWhole) {
           entries.push({
@@ -1467,12 +1466,6 @@ export class ConversationViewer implements Component {
       (key ? ` ${th.fg("dim", key)}${th.fg("muted", " to expand")}` : "") +
       th.fg("muted", ")")
     );
-  }
-
-  /** The state of a turn's owning node, when the source paints runs rather than a session. */
-  private callStateOf(msg: any): TranscriptNodeState | undefined {
-    const owner = entryOwner(msg as TranscriptEntry);
-    return owner === undefined ? undefined : this.nodeStates.get(owner);
   }
 
   /** A clicked call's own state, else pi's global flag. */

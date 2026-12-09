@@ -618,13 +618,7 @@ export interface WorkflowDetailOptions {
 }
 
 /** The rows of one entry of the display order, and the sections nested among them. */
-type Entry = WorkflowDetailRow | Section | EdgeEntry;
-
-/** A graph transition kept aside until the call it leads to is placed, so it never lands under that call. */
-interface EdgeEntry {
-  row: WorkflowDetailRow;
-  to: string;
-}
+type Entry = WorkflowDetailRow | Section;
 
 /** One call visit: its own header and answer, and everything the visits inside it produced. */
 interface Section {
@@ -636,10 +630,11 @@ interface Section {
   readonly own: WorkflowDetailRow[];
   /** The rows of the visits made inside this call, in the order they arrived. */
   readonly inner: Entry[];
+  /** The row list holding this section, so an edge aimed at it can be placed ahead of the header. */
+  readonly among: Entry[];
 }
 
 const isSection = (entry: Entry): entry is Section => "inner" in entry;
-const isEdge = (entry: Entry): entry is EdgeEntry => "row" in entry;
 
 /**
  * The rows a run's details view shows: one per visit to a node that reported a state, then the replies
@@ -659,12 +654,13 @@ export function detailRows(
   const headed = new Set<string>();
   const sections = new Map<number, Section>();
   const root: Entry[] = [];
+  const edges: { row: WorkflowDetailRow; to: string }[] = [];
 
   /** The section a visit opens, placed among the rows of the section that encloses it. */
   const sectionFor = (key: number, among: Entry[]): Section => {
     const known = sections.get(key);
     if (known !== undefined) return known;
-    const opened: Section = { own: [], inner: [] };
+    const opened: Section = { own: [], inner: [], among };
     sections.set(key, opened);
     among.push(opened);
     return opened;
@@ -678,7 +674,8 @@ export function detailRows(
     // A transition the graph made names no node, so it sits in no visit and in no call's section: it shows
     // among the rows it reached this connection between, as it always did.
     if (item.type === "edge") {
-      root.push({ row, to: item.to });
+      root.push(row);
+      edges.push({ row, to: item.to });
       return;
     }
     if (item.sectionId === undefined) {
@@ -695,21 +692,23 @@ export function detailRows(
     } else section.own.push(row);
   });
 
-  const callNodes = new Set(
-    [...sections.values()].flatMap((section) => (section.callNode === undefined ? [] : [section.callNode])),
-  );
-  const pending = new Map<string, WorkflowDetailRow[]>();
-  const ordered = placeEdges(root, callNodes, pending);
-  for (const waiting of pending.values()) ordered.push(...waiting);
+  // A transition can arrive after the call it leads to. Move it just ahead of that call's header,
+  // at whatever level the section sits; a transition naming no call stays where it arrived.
+  const firstFor = new Map<string, Section>();
+  for (const section of sections.values()) {
+    if (section.callNode !== undefined && !firstFor.has(section.callNode)) firstFor.set(section.callNode, section);
+  }
+  for (const edge of edges) {
+    const section = firstFor.get(edge.to);
+    if (section === undefined) continue;
+    root.splice(root.indexOf(edge.row), 1);
+    section.among.splice(section.among.indexOf(section), 0, edge.row);
+  }
 
   const rows: WorkflowDetailRow[] = [];
   const emit = (entries: readonly Entry[], owner?: string): void => {
     let current = owner;
     for (const entry of entries) {
-      if (isEdge(entry)) {
-        rows.push(entry.row);
-        continue;
-      }
       if (!isSection(entry)) {
         if (entry.kind === "node" || entry.kind === "call") {
           rows.push(owner === undefined ? entry : { ...entry, parentId: owner });
@@ -736,39 +735,8 @@ export function detailRows(
       current = owner;
     }
   };
-  emit(ordered);
+  emit(root);
   return rows;
-}
-
-/**
- * Move each graph transition in front of the call header it leads to. The frame names no call and can
- * arrive after the call's own frames, so placement is by the destination address, not by arrival.
- */
-function placeEdges(
-  entries: readonly Entry[],
-  callNodes: ReadonlySet<string>,
-  pending: Map<string, WorkflowDetailRow[]>,
-): Entry[] {
-  for (const entry of entries) {
-    if (!isEdge(entry) || !callNodes.has(entry.to)) continue;
-    pending.set(entry.to, [...(pending.get(entry.to) ?? []), entry.row]);
-  }
-
-  const placed: Entry[] = [];
-  for (const entry of entries) {
-    if (isEdge(entry)) {
-      if (!callNodes.has(entry.to)) placed.push(entry);
-      continue;
-    }
-    if (isSection(entry)) {
-      const waiting = entry.callNode === undefined ? [] : (pending.get(entry.callNode) ?? []);
-      if (entry.callNode !== undefined) pending.delete(entry.callNode);
-      placed.push(...waiting, { ...entry, inner: placeEdges(entry.inner, callNodes, pending) });
-      continue;
-    }
-    placed.push(entry);
-  }
-  return placed;
 }
 
 /** How many rows folding a section takes away: every row expanding it would have emitted. */

@@ -24,6 +24,18 @@ describe("detailRows", () => {
     expect(headers.every((row) => !/\b(call|completed|dispatched)\b/.test(row.title))).toBe(true);
   });
 
+  it("moves a late edge ahead of a root-level call header too", () => {
+    const rows = detailRows(
+      [
+        { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+        { type: "edge", node: null, from: "prepare", to: "build", condition: null },
+      ],
+      { expanded: true },
+    );
+
+    expect(rows.map((row) => row.kind)).toEqual(["entry", "call"]);
+  });
+
   it("carries the latest meaningful line into a folded header's metadata", () => {
     const view = new StreamView();
     view.apply({ event: "node_dispatched", data: JSON.stringify({ node_id: "analysis" }) });
