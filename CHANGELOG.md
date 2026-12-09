@@ -7,15 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `AgentStatus` lists each agent on its own line with its `description` and, when it runs in a worktree, its `worktree_path`. `MessageAgent`'s unknown-agent report uses the same list.
+
 ### Changed
 
-- Completed nodes in Workflow run details start folded to one line with the node name, status, duration and a short result summary; click a header or press Ctrl+O to unfold the current node. Running and failed nodes stay open.
 - Expanded `Agent` tool result cards render the final answer as Markdown.
-
-### Fixed
-
-- Workflow node visits now show the server's attempt number, so retries of one node no longer read as repeated initial dispatches.
-- Failed and interrupted Workflow runs now name the endpoint's `workflow_id`, the handle a caller can query.
 
 ## [1.21.0] - 2026-12-04
 
