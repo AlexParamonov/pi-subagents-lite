@@ -2,15 +2,16 @@
  * record-details.ts — The one "open this record's details" entry point every surface calls.
  *
  * Both surfaces reach the same viewer, shown the same way: a wide overlay over whatever opened it. A
- * session's own transcript, or a Workflow run's display snapshot as rows. A run is read-only — nothing
- * here steers it or aborts it — and it never gets a session, so no session-keyed capability switches on
- * for it.
+ * session's own transcript, or a Workflow run's replies and calls as the conversation they are, with a
+ * marker row for each visit to a node, each call's own visits gathered under the call, and a row for each
+ * transition its graph made. A run is read-only — nothing here steers it or aborts it — and it never gets
+ * a session, so no session-keyed capability switches on for it.
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { getManager, getStore } from "../shell.ts";
 import { isActiveRecord, SHORT_ID_LENGTH, type AgentRecord } from "../types.ts";
-import { detailRows, type WorkflowNodeStatus } from "../workflows/stream-view.ts";
+import { detailRows, type WorkflowDetailRow, type WorkflowNodeStatus } from "../workflows/stream-view.ts";
 import {
   ConversationViewer,
   type ConversationViewerOptions,
@@ -27,9 +28,10 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
   const session = record.execution.session;
   if (record.workflow || (!session && !!record.error)) {
     // A run has no session; neither does a record that failed before one was created. Both are shown
-    // from the record's own rows, and only a run is folded by the reader's tool-output flag.
-    const wiring: ConversationViewerOptions = record.workflow ? { toolDisplay: viewerExpandFlag({ ui }) } : {};
-    return showTranscript(ui, record, (theme) => recordTranscript(record, theme), wiring);
+    // from the record's own rows, and only a run is folded by the reader's own tool-output flag.
+    const expand = viewerExpandFlag({ ui });
+    const wiring: ConversationViewerOptions = record.workflow ? { toolDisplay: expand } : {};
+    return showTranscript(ui, record, (theme) => recordTranscript(record, theme, expand.isExpanded), wiring);
   }
   if (!session) {
     throw new Error(`agent ${record.id.slice(0, SHORT_ID_LENGTH)} has nothing to show`);
@@ -70,21 +72,26 @@ function sessionWiring(ui: ExtensionUIContext, record: AgentRecord): Conversatio
 }
 
 /**
- * The record's own rows as a transcript: one row per node, its entries folded under it, and its
- * failure reason last. A new snapshot replaces the rows whole, so a reconnect replaces what is shown
+ * The record's own rows as a transcript: one row per visit to a node, its entries folded under it, and
+ * its failure reason last. A new snapshot replaces the rows whole, so a reconnect replaces what is shown
  * rather than appending to it; the run's publish path is what says a snapshot arrived, and what the
- * record holds now is what is rebuilt then.
+ * record holds now is what is rebuilt then. A call's section is folded by pi's tool-output flag, which is
+ * pi's to hold, so the rows follow it every time a render asks for them.
  */
-function recordTranscript(record: AgentRecord, theme: Theme): TranscriptSource {
-  let rows = rowsOf(record, theme);
+function recordTranscript(record: AgentRecord, theme: Theme, unfolded: () => boolean): TranscriptSource {
+  let expand = unfolded();
+  let rows = rowsOf(record, theme, expand);
   return {
     get messages() {
+      if (expand === unfolded()) return rows;
+      expand = unfolded();
+      rows = rowsOf(record, theme, expand);
       return rows;
     },
     // A record left by a session that ended has no run left to watch it.
     subscribe: (listener) =>
       record.execution.watchSnapshot?.(() => {
-        rows = rowsOf(record, theme);
+        rows = rowsOf(record, theme, expand);
         listener();
       }) ?? (() => {}),
   };
@@ -98,12 +105,10 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
   failed: "failed",
 };
 
-/** What the record has to show: one row per node, one for every entry nothing groups, and its reason. */
-function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row): TranscriptEntry =>
-    row.kind === "entry"
-      ? { role: "row", text: theme.fg("toolOutput", row.line) }
-      : { role: "node", title: row.title, state: NODE_STATE[row.state], body: row.body },
+/** What the record has to show: the run's rows as the conversation they are, and its failure reason last. */
+function rowsOf(record: AgentRecord, theme: Theme, unfolded: boolean): TranscriptEntry[] {
+  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? [], { expanded: unfolded }).map((row) =>
+    entryOf(row, theme),
   );
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
@@ -114,4 +119,44 @@ function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
   if (rows.length > 0 || isActiveRecord(record)) return rows;
   // A settled run is waiting for nothing, so its empty view says so in the record's own words.
   return [{ role: "row", text: theme.fg("dim", "(this run delivered no entries)") }];
+}
+
+/**
+ * One row as the viewer shows its kind: the node as the marker of the state it reported, the call whose
+ * section follows it as the same marker of the same state, and its reply and its call as the turn that
+ * delivered them. A tool call carries the name and any arguments the run reported, so the viewer can
+ * render it with the same conversation settings as a session call.
+ */
+function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
+  switch (row.kind) {
+    case "node":
+    case "call":
+      return {
+        role: "node",
+        id: row.id,
+        ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
+        title: row.title,
+        state: NODE_STATE[row.state],
+        ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
+        ...(row.summary === undefined ? {} : { summary: row.summary }),
+      };
+    case "text":
+      return {
+        role: "turn",
+        ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
+        content: [{ type: "text", text: row.text }],
+      };
+    case "tool":
+      return {
+        role: "turn",
+        ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
+        content: [{ type: "toolCall", name: row.tool, arguments: row.args }],
+      };
+    default:
+      return {
+        role: "row",
+        ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
+        text: theme.fg("toolOutput", row.line),
+      };
+  }
 }

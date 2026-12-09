@@ -33,6 +33,25 @@ field with no default, and `dry_run` previews the same body. What this decision
 settled - push the whole parsed file per run, no server-side registry - is
 unchanged.
 
+## Amendment (2026-12-07)
+
+A Workflow file may now call other definitions (`nodes[].workflow: <name>`).
+Pi resolves the reachable named dependencies through the same listing,
+whole-file precedence and trust rules as the root, and sends them on the same
+create body as `workflow_definitions`: a map keyed by reference name holding
+each reached parsed definition, present only when the graph calls something.
+Every definition, root included, travels with its `endpoint` key removed: that
+key selects an endpoint on the client at any depth, and the host reads no such
+graph key, so a called file keeps its own selection for its own standalone
+runs without it reaching the wire. The root still goes as `workflow_config`; no
+path, URL or server-side registry follows the wire, and one launch resolves each
+name once and answers missing, renamed and cyclic references before anything is
+sent.
+The same resolution is carried by the preview of that invocation. What this
+decision settled is unchanged: what runs is what the local folders hold, and
+the server still holds no registry - it receives definitions, it never
+fetches them.
+
 ## Trade-off
 
 The definition is re-sent on every run — bytes on the wire, irrelevant at

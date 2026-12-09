@@ -175,21 +175,6 @@ export function getAvailableTypes(): string[] {
   return getVisibleAgentInfos().map((info) => info.name);
 }
 
-/**
- * Enabled-mode listing for the Agent tool's `agent` parameter: an
- * "Available agent types:" header plus one `name: description` line per
- * agent. Descriptions are trimmed; an empty/whitespace description degrades
- * to the bare name (no dangling colon). Callers with no visible agents must
- * not reach for this — registration keeps the no-description path instead.
- */
-export function formatAgentTypeDescriptions(infos: VisibleAgentInfo[]): string {
-  const lines = infos.map(({ name, description }) => {
-    const trimmed = description.trim();
-    return trimmed ? `${name}: ${trimmed}` : name;
-  });
-  return ["Available agent types:", ...lines].join("\n");
-}
-
 /** Get all type names including hidden (for UI listing). */
 export function getAllTypes(): string[] {
   return [...agents.keys()];

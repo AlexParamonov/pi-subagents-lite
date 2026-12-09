@@ -12,7 +12,7 @@
  * proof belongs to the wave's live tmux gate.
  */
 
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -73,8 +73,8 @@ import {
   type TestEndpoint,
   type Workspace,
 } from "./fixtures.js";
-import { rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
-import { SCRATCH_CHECK_YAML, SCRATCH_PATH, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
+import { journalText, rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
+import { SCRATCH_CHECK_YAML, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
 
 let ws: Workspace;
 let api: MockExtensionAPI | undefined;
@@ -159,6 +159,37 @@ async function server(options?: EndpointOptions): Promise<TestEndpoint> {
   return instance;
 }
 
+/** The recorded capture's scratch workspace, now derived from the repo and branch the caller supplies. */
+const SCRATCH_BRANCH = "scratch";
+const SCRATCH_WORKSPACE_PATH = "/srv/local-ci/workspace/scratch-checkout/scratch-5a9cb6b5";
+
+const WORKSPACE_YAML = "requires_workspace: true\n";
+
+function scratchRepoParams(): Record<string, unknown> {
+  const repo = join(ws.root, "code", "scratch-checkout");
+  mkdirSync(repo, { recursive: true });
+  return { repo_path: repo, branch: SCRATCH_BRANCH };
+}
+
+function scratchCreateRequest(): Record<string, unknown> {
+  const captured = wireRequest("create");
+  return {
+    ...captured,
+    workspace: { mode: "path", path: SCRATCH_WORKSPACE_PATH, branch: SCRATCH_BRANCH },
+    workflow_config: { ...captured.workflow_config, requires_workspace: true },
+  };
+}
+
+/** Turn on the shared schema setting that makes workflow descriptions visible to the agent. */
+function exposeWorkflowDescriptions(): void {
+  const path = join(ws.agentDir, "subagents-lite.json");
+  const stored = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : {};
+  const agent =
+    stored.agent && typeof stored.agent === "object" && !Array.isArray(stored.agent)
+      ? (stored.agent as Record<string, unknown>)
+      : {};
+  writeFileSync(path, JSON.stringify({ ...stored, agent: { ...agent, exposeDescriptions: true } }));
+}
 /** The default workflow file on disk plus the config that sends a run to this endpoint. */
 function install(remote: TestEndpoint, apiKey?: string): void {
   write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
@@ -273,18 +304,21 @@ function selectionDescription(api: MockExtensionAPI): string {
 }
 
 /**
- * The live view of a run, painted the way the tool call paints it. Every snapshot of one run shares
- * `args` and one render state: partial renders must reuse it, or the rows an earlier update
- * delivered are not the rows the call shows.
+ * One run's two display trails: the card it shows (status, then final result) and the journal
+ * snapshot the same updates publish for the details view. Parsing tests read the snapshot; the card
+ * is checked separately for the absence of that live text.
  */
 function liveViews(tool: ExecutableTool, args: Record<string, unknown>) {
   const views: string[] = [];
+  const snapshots: string[] = [];
   const state: Record<string, unknown> = {};
   return {
     views,
+    snapshots,
     paint(update: WorkflowResult): string {
       const view = resultView(tool, update, args, { state });
       views.push(view);
+      snapshots.push(journalText(update));
       return view;
     },
   };
@@ -382,7 +416,7 @@ describe("foreground workflow execution", () => {
     const selected = await server();
     write(
       join(ws.agentDir, "workflows", "audit.yaml"),
-      `${workflow()}endpoint: release\nprompt_vars:\n  branch: stable\n`,
+      `${workflow()}${WORKSPACE_YAML}endpoint: release\nprompt_vars:\n  branch: stable\n`,
     );
     write(
       join(ws.agentDir, "subagents-lite.json"),
@@ -395,7 +429,14 @@ describe("foreground workflow execution", () => {
     );
     const tool = executable(await start());
 
-    const result = await run(tool, { workflow: "audit", prompt: "Review release", path: "/srv/checkout" });
+    const repo = join(ws.root, "code", "checkout");
+    mkdirSync(repo, { recursive: true });
+    const result = await run(tool, {
+      workflow: "audit",
+      prompt: "Review release",
+      repo_path: repo,
+      branch: "review",
+    });
 
     expect(text(result)).toContain("The declared output");
     const request = createRequest(selected);
@@ -403,7 +444,11 @@ describe("foreground workflow execution", () => {
     expect(fallback.requests).toEqual([]);
     expect(JSON.parse(request.body)).toEqual({
       prompt: "Review release",
-      workspace: { mode: "path", path: "/srv/checkout" },
+      workspace: {
+        mode: "path",
+        path: "/srv/local-ci/workspace/checkout/review-c97ace4c",
+        branch: "review",
+      },
       workflow_config: {
         name: "audit",
         description: "Inspect a repository",
@@ -411,6 +456,7 @@ describe("foreground workflow execution", () => {
         edges: [],
         entry_node: "analysis",
         prompt_vars: { branch: "stable" },
+        requires_workspace: true,
       },
     });
   });
@@ -569,21 +615,21 @@ describe("foreground workflow execution", () => {
     install(remote);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
 
-    // No text or activity frame is in this stream: every node name on screen came from a
+    // No text or activity frame is in this stream: every node name in the snapshot came from a
     // lifecycle event, and each node carries its own state.
     const live = await viewMatching(
-      views,
+      snapshots,
       (view) => ["analysis", "report", "review"].every((node) => view.includes(node)),
       "each of the three nodes has a status line",
       pending,
     );
     const lineFor = (node: string): string => {
       const line = live.split("\n").find((entry) => entry.includes(node));
-      expect(line, `the live view must show a status line for the ${node} node`).toBeDefined();
+      expect(line, `the journal snapshot must show a status line for the ${node} node`).toBeDefined();
       return line!;
     };
     expect(lineFor("analysis")).toMatch(/complete|finish|done|✓/i);
@@ -614,25 +660,30 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
     try {
-      await viewMatching(views, (view) => view.includes("Reading the"), "the first chunk is on screen", pending);
+      await viewMatching(
+        snapshots,
+        (view) => view.includes("Reading the"),
+        "the first chunk is in the snapshot",
+        pending,
+      );
       push(textFrame("changed files "));
       // A later chunk is not lost: the view grows instead of restarting.
       const accumulated = await viewMatching(
-        views,
+        snapshots,
         (view) => /Reading\s+the\s+changed\s+files/.test(view),
-        "both chunks are on screen in order",
+        "both chunks are in the snapshot in order",
         pending,
       );
       expect(accumulated).not.toContain(tail);
 
       push(progressFrame("full-turn", fullTurn));
       // The full turn arrives whole, and replaces the streamed text rather than doubling it.
-      await viewMatching(views, (view) => view.includes(tail), "the full turn's text is on screen", pending);
-      for (const snapshot of views) {
+      await viewMatching(snapshots, (view) => view.includes(tail), "the full turn's text is in the snapshot", pending);
+      for (const snapshot of snapshots) {
         expect(snapshot.split("changed").length - 1).toBeLessThanOrEqual(1);
       }
 
@@ -662,14 +713,14 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
     try {
       const streamed = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes(streamedChunk),
-        "the streamed chunk is on screen",
+        "the streamed chunk is in the snapshot",
         pending,
       );
       expect(streamed).not.toContain(closedTurn);
@@ -678,9 +729,9 @@ describe("foreground workflow execution", () => {
       // it replaces is that turn's chunks, not the whole node's.
       push(progressFrame("assistant-turn", closedTurn) + progressFrame("tool-call"));
       const closed = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes(closedTurn) && view.includes(RECORDED.toolName),
-        "the closed turn and its tool call are on screen",
+        "the closed turn and its tool call are in the snapshot",
         pending,
       );
       expect(closed).not.toContain(streamedChunk);
@@ -688,14 +739,14 @@ describe("foreground workflow execution", () => {
 
       push(progressFrame("text-delta", nextTurn));
       const later = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes(nextTurn),
-        "the turn after the tool is on screen",
+        "the turn after the tool is in the snapshot",
         pending,
       );
       // Neither turn is replaced by the next one, and none of them shows twice in one view.
       expect(later).toContain(closedTurn);
-      for (const snapshot of views) {
+      for (const snapshot of snapshots) {
         expect(snapshot.split(nextTurn).length - 1).toBeLessThanOrEqual(1);
         expect(snapshot.split(closedTurn).length - 1).toBeLessThanOrEqual(1);
       }
@@ -734,14 +785,19 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
     const rows = (view: string): number => view.split(turn).length - 1;
 
     const pending = run(tool, args, undefined, paint);
     try {
-      const both = await viewMatching(views, (view) => rows(view) === 2, "both delivered turns are on screen", pending);
+      const both = await viewMatching(
+        snapshots,
+        (view) => rows(view) === 2,
+        "both delivered turns are in the snapshot",
+        pending,
+      );
       expect(both).toContain(RECORDED.toolName);
-      for (const snapshot of views) {
+      for (const snapshot of snapshots) {
         expect(rows(snapshot), "a delivered turn never doubles into extra rows on its own").toBeLessThanOrEqual(2);
       }
 
@@ -768,13 +824,13 @@ describe("foreground workflow execution", () => {
     install(remote);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const result = await run(tool, args, undefined, paint);
 
     expect(text(result)).toContain(RECORDED.answer);
-    const all = views.join("\n");
-    // Named event split across lines: the rejoined payload parsed, so its tool line is on screen.
+    const all = snapshots.join("\n");
+    // Named event split across lines: the rejoined payload parsed, so its tool line is in the snapshot.
     expect(all).toContain("read");
     // Unnamed chunk: both captured lines, in order, with no framing text or empty field leaking in.
     expect(all).toContain(RECORDED.chunkText);
@@ -806,17 +862,17 @@ describe("foreground workflow execution", () => {
     vi.stubGlobal("fetch", remote.fetch);
     const tool = executable(await start());
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const pending = run(tool, args, undefined, paint);
     try {
-      // A CRLF-framed named event parsed: the node's status line is on screen.
-      await viewMatching(views, (view) => view.includes("analysis"), "the CRLF-framed dispatch rendered", pending);
+      // A CRLF-framed named event parsed: the node's status line is in the snapshot.
+      await viewMatching(snapshots, (view) => view.includes("analysis"), "the CRLF-framed dispatch rendered", pending);
       push(chunk.slice(0, cut));
       push(chunk.slice(cut) + crlf(TERMINAL));
 
       const live = await viewMatching(
-        views,
+        snapshots,
         (view) => view.includes("Progress on the run"),
         "the CRLF-framed text chunk rendered",
         pending,
@@ -828,9 +884,12 @@ describe("foreground workflow execution", () => {
     }
   });
 
-  it("rebuilds the live view after a nonterminal disconnect", async () => {
+  it("keeps the journal snapshot across a nonterminal disconnect", async () => {
     const remote = await server({
-      streams: [DISPATCH + textFrame("old-only text"), DISPATCH + textFrame("new-only text") + TERMINAL],
+      streams: [
+        DISPATCH + textFrame("old-only text") + progressFrame("tool-call"),
+        DISPATCH + textFrame("new-only text") + TERMINAL,
+      ],
       states: [
         readState({ status: "running" }),
         readState({
@@ -847,14 +906,17 @@ describe("foreground workflow execution", () => {
     clockedLoopback();
     expect(tool.renderResult, "Workflow must render its live result").toBeTypeOf("function");
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const result = await clocked(run(tool, args, undefined, paint), "the run whose stream reconnected");
 
     expect(text(result)).toContain("Final answer");
-    expect(views.some((view) => view.includes("old-only text"))).toBe(true);
-    expect(views.some((view) => view.includes("new-only text") && !view.includes("old-only text"))).toBe(true);
-    expect(views.join("\n")).not.toContain("never-seen");
+    expect(snapshots.some((view) => view.includes("old-only text"))).toBe(true);
+    expect(snapshots.at(-1), "the view carried the first connection's progress into the second").toContain(
+      "new-only text",
+    );
+    expect(snapshots.at(-1)).toContain("old-only text");
+    expect(snapshots.join("\n")).not.toContain("never-seen");
     const streams = streamRequests(remote);
     expect(streams).toHaveLength(2);
     expect(streams.map((request) => request.lastEventId)).toEqual([undefined, undefined]);
@@ -915,22 +977,21 @@ describe("foreground workflow execution", () => {
   });
 
   it("shows one status line per node however often the journal is replayed", async () => {
-    // The next connection replays the journal from the start and carries what the run did after the
-    // first one ended: the call paints that connection's snapshot whole, never the lines it has
-    // seen so far.
+    // The next connection replays the durable frames and carries what the run did after the first
+    // one ended. The raw chunk is ephemeral, so it belongs only to the first connection.
     const dispatch = lifecycle("node_dispatched", "analysis");
+    // The captured terminal frame also carries id 3; give this new completion its own journal id so
+    // the replay rule can tell it apart from the terminal the first connection already showed.
+    const completion = lifecycle("node_complete", "analysis").replace("id: 3\n", "id: 6\n");
     const remote = await server({
-      streams: [
-        `${dispatch}${textFrame("Visible progress")}${TERMINAL}`,
-        `${dispatch}${lifecycle("node_complete", "analysis")}${textFrame("Visible progress")}${TERMINAL}`,
-      ],
+      streams: [`${dispatch}${textFrame("Visible progress")}${TERMINAL}`, `${dispatch}${completion}${TERMINAL}`],
       states: [readState({ status: "running" }), readState({ result: DEFAULT_RESULT })],
     });
     install(remote);
     const tool = executable(await start());
     clockedLoopback();
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { snapshots, paint } = liveViews(tool, args);
 
     const result = await clocked(run(tool, args, undefined, paint), "the run that replayed its journal");
     paint(result);
@@ -941,19 +1002,14 @@ describe("foreground workflow execution", () => {
     // status line.
     const statusRows = (view: string): string[] =>
       view.split("\n").filter((row) => /analysis (dispatched|retrying|completed|failed)$/.test(row));
-    for (const view of views) {
+    for (const view of snapshots) {
       expect(statusRows(view), "the view shows one status line for the node").toHaveLength(1);
       expect(view.split("Visible progress").length - 1, "the view shows the node's text once").toBe(1);
     }
-    expect(statusRows(views[0]!)).toEqual(["  \u25b6 analysis dispatched"]);
-    expect(views.at(-1)!.split("\n")).toEqual([
-      "  \u2713 analysis completed",
-      "    analysis  Inspected 12 files",
-      "    analysis  Visible progress",
-      "  The declared output",
-    ]);
-    // The replayed lifecycle frame carries the node's stored result: it is the node's own text, never
-    // the run's answer, so it never reaches the text this call returns.
+    expect(statusRows(snapshots[0]!)).toEqual(["\u25b6 analysis dispatched"]);
+    expect(snapshots.at(-1)!.split("\n")).toEqual(["\u2713 analysis completed", "  Visible progress"]);
+    // The node already streamed its text on the first connection, so its completion result adds no
+    // second row; what it carried still never reaches the text this call returns.
     expect(text(result)).not.toContain(RECORDED.nodeResult);
     expect(text(result)).toContain("The declared output");
   });
@@ -1167,8 +1223,8 @@ describe("workflow selection", () => {
         properties: {
           workflow: expect.objectContaining({ type: "string" }),
           prompt: expect.objectContaining({ type: "string" }),
-          path: expect.objectContaining({ type: "string" }),
-          preview: expect.objectContaining({ type: "boolean" }),
+          repo_path: expect.objectContaining({ type: "string" }),
+          branch: expect.objectContaining({ type: "string" }),
           run_in_background: expect.objectContaining({ type: "boolean" }),
         },
       },
@@ -1176,9 +1232,9 @@ describe("workflow selection", () => {
     expect(workflowTool(api)?.description).toMatch(/workflow/i);
     expect(workflowTool(api)?.parameters.required?.slice().sort()).toEqual(["prompt", "workflow"]);
     expect(Object.keys(workflowTool(api)!.parameters.properties).sort()).toEqual([
-      "path",
-      "preview",
+      "branch",
       "prompt",
+      "repo_path",
       "run_in_background",
       "workflow",
     ]);
@@ -1188,6 +1244,7 @@ describe("workflow selection", () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Inspect repository changes"));
     write(join(ws.project, ".agents", "workflows", "release.yml"), workflow("release-review", "Review a release"));
     write(join(ws.project, ".agents", "workflows", "security.yaml"), workflow("security-review", "Examine security"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     for (const needle of [
@@ -1205,6 +1262,7 @@ describe("workflow selection", () => {
   it("uses the project description when definitions share a name in the global and project folders", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
     write(join(ws.project, ".agents", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("Project audit");
@@ -1214,6 +1272,7 @@ describe("workflow selection", () => {
   it("prefers the shared definition over the global one", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
     write(join(ws.project, ".agents", "workflows", "audit.yml"), workflow("audit", "Shared audit"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("Shared audit");
@@ -1262,6 +1321,7 @@ describe("workflow selection", () => {
     const dir = join(ws.agentDir, "workflows");
     write(join(dir, "a-audit.yaml"), workflow("audit", "Earlier definition"));
     write(join(dir, "z-audit.yml"), workflow("audit", "Later definition"));
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("Later definition");
@@ -1271,6 +1331,7 @@ describe("workflow selection", () => {
   it("discovers a workflow added after the session started", async () => {
     const remote = await server();
     install(remote);
+    exposeWorkflowDescriptions();
     const capture = await start();
     const tool = executable(capture);
     write(
@@ -1369,6 +1430,7 @@ describe("workflow selection", () => {
     write(join(dir, "missing.yaml"), "description: Missing a name\nnodes: []\nedges: []\n");
     write(join(dir, "empty.yaml"), 'name: ""\ndescription: Empty name\n');
     write(join(dir, "number.yaml"), "name: 42\ndescription: Numeric name\n");
+    exposeWorkflowDescriptions();
     const description = selectionDescription(await start());
 
     expect(description).toContain("valid-review");
@@ -1575,41 +1637,19 @@ describe("workflow preview", () => {
   // The captured 200 preview is answered on the same route a create uses, so what a pass proves is
   // the whole preview contract: the captured request went out, the captured plan came back, and no
   // run, stream, read or notification was created behind it.
-  it("previews the selected graph and creates no run", async () => {
-    const remote = await server({ createAnswer: wireResponse("preview") });
-    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
-    configure(ws, remote.url);
-    const capture = await start();
-    const tool = executable(capture);
-
-    const result = await run(tool, {
-      workflow: "scratch-check",
-      prompt: "Check the scratch checkout",
-      path: SCRATCH_PATH,
-      preview: true,
-    });
-
-    expect(JSON.parse(createRequest(remote).body)).toEqual(wireRequest("preview"));
-    expect(result.isError ?? false).toBe(false);
-    expect(text(result)).toContain("docker_command");
-    expect(text(result)).toContain(SCRATCH_PATH);
-    expect(text(result)).toMatch(/no run/i);
-    expect(result.details).toEqual({});
-    expect(wire(remote), "no run route, no SSE, no GET").toEqual(["POST /api/workflows"]);
-    expect(text(await run(executable(capture, "AgentStatus"), {}))).toMatch(/no agents running or completed/i);
-  });
 
   // Two selected definitions, two authored graphs: the graph-level strategy the fixture inherits and
   // the per-node strategy the second file names (authored here, not captured) both reach the endpoint
   // as the file says them, beside the same workspace and no `dry_run`.
   it("sends each selected definition its own authored graph", async () => {
     const remote = await server();
-    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), WORKSPACE_YAML + SCRATCH_CHECK_YAML);
     write(
       join(ws.agentDir, "workflows", "check-then-report.yml"),
       [
         "name: check-then-report",
         "description: Check, then report with a model",
+        WORKSPACE_YAML.trimEnd(),
         "strategy: docker_command",
         "entry_node: check",
         "nodes:",
@@ -1629,19 +1669,20 @@ describe("workflow preview", () => {
     configure(ws, remote.url);
     const tool = executable(await start());
 
-    await run(tool, { workflow: "scratch-check", prompt: "Check the scratch checkout", path: SCRATCH_PATH });
-    await run(tool, { workflow: "check-then-report", prompt: "Check and report", path: SCRATCH_PATH });
+    await run(tool, { workflow: "scratch-check", prompt: "Check the scratch checkout", ...scratchRepoParams() });
+    await run(tool, { workflow: "check-then-report", prompt: "Check and report", ...scratchRepoParams() });
 
     const bodies = createRequests(remote).map((entry) => JSON.parse(entry.body) as Record<string, unknown>);
-    expect(bodies[0]).toEqual(wireRequest("create"));
+    expect(bodies[0]).toEqual(scratchCreateRequest());
     expect(bodies[1]).toEqual({
       prompt: "Check and report",
-      workspace: { mode: "path", path: SCRATCH_PATH },
+      workspace: { mode: "path", path: SCRATCH_WORKSPACE_PATH, branch: SCRATCH_BRANCH },
       workflow_config: {
         name: "check-then-report",
         description: "Check, then report with a model",
         strategy: "docker_command",
         entry_node: "check",
+        requires_workspace: true,
         nodes: [
           { id: "check", params: { cmd: ["git", "status", "--porcelain"] } },
           { id: "report", params: { strategy: "react_docker", tools: [] } },
@@ -1654,7 +1695,7 @@ describe("workflow preview", () => {
   // run is shown behind it, and nothing the run was asked to do is written to the log.
   it("shows the server's structured refusal and no successful run", async () => {
     const remote = await server({ createAnswer: wireResponse("malformed") });
-    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), SCRATCH_CHECK_YAML);
+    write(join(ws.agentDir, "workflows", "scratch-check.yaml"), WORKSPACE_YAML + SCRATCH_CHECK_YAML);
     configure(ws, remote.url);
     const capture = await start();
     const logged = captureConsole();
@@ -1662,7 +1703,7 @@ describe("workflow preview", () => {
     const result = await run(executable(capture), {
       workflow: "scratch-check",
       prompt: "Check the scratch checkout",
-      path: SCRATCH_PATH,
+      ...scratchRepoParams(),
     });
 
     const refusal = text(result);
@@ -1678,6 +1719,126 @@ describe("workflow preview", () => {
     expect(logged.join("\n"), "no diagnostic repeats the task the run was handed").not.toContain(
       "Check the scratch checkout",
     );
+  });
+});
+
+describe("composed workflow submission", () => {
+  /** A root whose nodes only call other definitions, as the composition contract authors them. */
+  function caller(name: string, calls: readonly string[]): string {
+    const nodes = calls.map((called, index) => `  - id: call-${index}\n    workflow: ${called}\n`).join("");
+    return `name: ${name}\ndescription: Composed root\nnodes:\n${nodes}edges: []\nentry_node: call-0\n`;
+  }
+
+  const ROOT_CONFIG = {
+    name: "build_issue",
+    description: "Composed root",
+    nodes: [
+      { id: "call-0", workflow: "simple_builder" },
+      { id: "call-1", workflow: "simple_builder" },
+    ],
+    edges: [],
+    entry_node: "call-0",
+  };
+  const CALLED_CONFIG = {
+    name: "simple_builder",
+    description: "Build with TDD",
+    nodes: [{ id: "implement", params: { task_description: "{{task_description}}" } }],
+    edges: [],
+    entry_node: "implement",
+  };
+
+  /**
+   * The root calls `simple_builder` from two nodes: repeated use of one definition is legal. Each
+   * file selects its own endpoint so it stays independently runnable, and the exact bodies asserted
+   * below pin that this client-only key never reaches the wire at any depth.
+   */
+  function compose(): void {
+    write(
+      join(ws.agentDir, "workflows", "build-issue.yaml"),
+      `${caller("build_issue", ["simple_builder", "simple_builder"])}endpoint: local\n`,
+    );
+    write(
+      join(ws.agentDir, "workflows", "simple-builder.yaml"),
+      `${workflow("simple_builder", "Build with TDD", "implement")}endpoint: local\n`,
+    );
+  }
+
+  it("submits the reached definitions beside the root, keyed by reference name", async () => {
+    const remote = await server();
+    compose();
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const result = await run(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(text(result)).toContain("The declared output");
+    const request = createRequest(remote);
+    expect(JSON.parse(request.body)).toEqual({
+      prompt: "Build the issue",
+      workflow_config: ROOT_CONFIG,
+      workflow_definitions: { simple_builder: CALLED_CONFIG },
+    });
+    expect(request.body, "definitions travel by reference name; no file location follows the wire").not.toContain(
+      ws.root,
+    );
+  });
+
+  it("sends no endpoint selector and stays on the endpoint the root chose", async () => {
+    const chosen = await server();
+    const namedByDependency = await server();
+    write(
+      join(ws.agentDir, "workflows", "build-issue.yaml"),
+      `${caller("build_issue", ["simple_builder"])}endpoint: local\n`,
+    );
+    write(
+      join(ws.agentDir, "workflows", "simple-builder.yaml"),
+      `${workflow("simple_builder", "Build with TDD", "implement")}endpoint: elsewhere\n`,
+    );
+    write(
+      join(ws.agentDir, "subagents-lite.json"),
+      JSON.stringify({
+        workflows: {
+          endpoints: { local: { url: chosen.url }, elsewhere: { url: namedByDependency.url } },
+          defaultEndpoint: "local",
+        },
+      }),
+    );
+    const tool = executable(await start());
+
+    const result = await run(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(text(result)).toContain("The declared output");
+    const request = createRequest(chosen);
+    expect(request.body, "a called definition's endpoint selector travels at no depth").not.toContain('"endpoint"');
+    expect(namedByDependency.requests, "only the root's endpoint selector routes the run").toEqual([]);
+  });
+
+  it("refuses a missing called definition before anything is sent", async () => {
+    const remote = await server();
+    write(join(ws.agentDir, "workflows", "build-issue.yaml"), caller("build_issue", ["simple_builder"]));
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const report = await outcome(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(report.isError).toBe(true);
+    expect(report.text).toContain("simple_builder");
+    expect(remote.requests, "a graph that cannot be complete is never submitted").toEqual([]);
+  });
+
+  it("refuses a dependency cycle before anything is sent", async () => {
+    const remote = await server();
+    write(join(ws.agentDir, "workflows", "build-issue.yaml"), caller("build_issue", ["helper"]));
+    write(join(ws.agentDir, "workflows", "helper.yaml"), caller("helper", ["build_issue"]));
+    configure(ws, remote.url);
+    const tool = executable(await start());
+
+    const report = await outcome(tool, { workflow: "build_issue", prompt: "Build the issue" });
+
+    expect(report.isError).toBe(true);
+    expect(report.text).toMatch(/cycle/i);
+    expect(report.text).toContain("helper");
+    expect(remote.requests, "a cyclic graph is refused, not run until it recurses").toEqual([]);
   });
 });
 
@@ -1852,8 +2013,9 @@ describe("workflow cancellation and shutdown", () => {
       return view;
     }
     const pending = run(tool, args, abort.signal, (update) => {
-      const view = paint(update);
-      if (view.includes("Inspecting the repository")) live.resolve(view);
+      paint(update);
+      const snapshot = journalText(update);
+      if (snapshot.includes("Inspecting the repository")) live.resolve(snapshot);
     }).then(
       (result) => text(result),
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
@@ -1875,7 +2037,8 @@ describe("workflow cancellation and shutdown", () => {
     expect(text(status)).toMatch(/stopped/i);
     expect(text(status)).not.toMatch(/\berror\b/i);
     expect(partial).toContain("Inspecting the repository");
-    expect(stoppedView).toContain("Inspecting the repository");
+    expect(stoppedView).toMatch(/stopped/i);
+    expect(stoppedView).not.toContain("Inspecting the repository");
   });
 
   it("settles an already-finished stop from GET rather than a stopped label", async () => {
@@ -2257,7 +2420,13 @@ describe("workflow call display", () => {
     const tool = workflowTool(await start());
     const prompt = "Investigate all relevant changes. ".repeat(5);
     const call = tool?.renderCall?.(
-      { workflow: "audit", prompt, path: "/srv/project", preview: true, run_in_background: false },
+      {
+        workflow: "audit",
+        prompt,
+        repo_path: "/srv/project",
+        branch: "main",
+        run_in_background: false,
+      },
       defaultTheme,
     );
 
@@ -2265,8 +2434,8 @@ describe("workflow call display", () => {
       "Workflow audit",
       // pi-tui pads each row to the full width, so the prompt's own trailing space is padding here.
       `  prompt=${prompt.trimEnd()}`,
-      "  path=/srv/project",
-      "  preview=true",
+      "  repo_path=/srv/project",
+      "  branch=main",
       "  run_in_background=false",
     ]);
   });
@@ -2282,13 +2451,14 @@ describe("workflow call display", () => {
     const tool = executable(await start());
     expect(tool.renderResult, "Workflow must render its result").toBeTypeOf("function");
     const args = { workflow: "audit", prompt: "Review changes" };
-    const { views, paint } = liveViews(tool, args);
+    const { views, snapshots, paint } = liveViews(tool, args);
 
     const result = await run(tool, args, undefined, paint);
     paint(result);
 
-    expect(views.some((view) => view.includes("Visible progress"))).toBe(true);
-    expect(views.some((view) => view.includes("Visible answer"))).toBe(true);
+    expect(snapshots.some((row) => row.includes("Visible progress"))).toBe(true);
+    expect(views.at(-1)).toContain("Visible answer");
+    expect(snapshots.join("\n")).not.toContain(escape);
     expect(views.join("\n")).not.toContain(escape);
   });
 

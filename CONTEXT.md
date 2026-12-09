@@ -86,6 +86,17 @@ _Avoid_: Workflow registration, deployment
 The client discipline for Workflow runs: `GET /api/workflows/:id` is the authority for run state; SSE is a display-only push channel, reconciled after a silence window or any reconnect, and SSE event ids are never trusted.
 _Avoid_: SSE-driven state, stream trust
 
+**Workflow call**:
+One graph node that runs another Workflow definition inside the same run: same workspace, journal and terminal, no second run and no second identity. Its inner nodes are named on the wire by their `.`-joined address (`build.review`), and a progress frame made inside a call names its enclosing call in `scope`.
+_Avoid_: Child run, sub-workflow, nested workflow
+
+**Workflow card**:
+The `Workflow` tool's transcript row. Like the Agent tool card, it shows the run's execution status while it is live and the final result as Markdown once it settles; streamed node output never appears on it. That output stays in the run's details view.
+_Avoid_: Live workflow row, streaming result card
+**Call section**:
+One **Workflow call**'s section of a run's details view: a header row written `▶ call build dispatched`, holding every visit made inside that call visit, gathered by address rather than by where the rows happened to land, and folded by pi's tool-output flag. Two calls of one definition, and each round of a loop over one call, get one section each. A composed run shows no text it cannot name: the nameless chunk channel is neither routed to a node nor shown beside one. A flat run has no call and shows no section.
+_Avoid_: Scope box, child panel, call group
+
 ### Worktrees
 
 **Worktree**:
@@ -155,6 +166,10 @@ _Avoid_: ResultViewer, snapshot viewer
 **Call run**:
 Two or more consecutive eligible tool calls in the **ConversationViewer overlay**'s display order, counted across turns. Visible text, revealed thinking, or an **Ungrouped tools** name ends it; tool-result messages and rows that paint nothing do not, and a run of one is not a run. Under **Compact tool calls** a run shows as one summary row on the pending background, written `N tools (name, name, …)` with its call count and its unique names in first-seen order, with no timing.
 _Avoid_: Tool group, tool batch, call cluster, merged calls, assistant turn
+
+**Node fold**:
+The per-visit presentation of a Workflow run's **ConversationViewer overlay**. A completed visit starts as one status-coloured header naming the node and its state, its server-reported duration and the first line of its answer, capped at 60 columns; running and failed visits start open with their replies and calls shown. Clicking any node header folds or unfolds that visit; Ctrl+O does the same for the current node (the last one clicked, else the last header on screen) while the viewer owns the key, without touching pi's global tool-output flag or folding other visits. Unfolding restores the visit's original details; fold choices live only in the open viewer and are never persisted.
+_Avoid_: Collapse all, global tool fold
 
 **Call row**:
 One tool call on one row of the **ConversationViewer overlay**, in either presentation and either expansion state, written the way pi writes that tool: `$ <command>` / `PS> <command>` with a `timeout` argument kept as the ` (timeout Ns)` suffix, `read <path>` with the line range its `offset`/`limit` give, `write <path>` and `edit <path>` with their content-line and edit counts (pi shows the written content and the diff themselves, which takes more than one row), `grep /<pattern>/ in <path>`, `find <pattern> in <path>`, `ls <path>`, and for a tool pi has no renderer for, its own name followed by muted `key=value` argument pairs, with no parentheses, brackets or JSON wrapper. A path under the home directory shows as `~`. pi's own forms are never cut, so a long command or path wraps onto more rows; only the generic argument text carries pi's 100-character collapsed preview, whole once expanded. pi's compact `read` classifications (`read docs`, `read skill`, `read resource`) and its key hints stay out of the row. pi keeps its formatters in internal modules the package entry point does not publish, so the viewer mirrors the form; the `name(args)` summary of **summarizeToolArgs** stays the form of transcript logs.

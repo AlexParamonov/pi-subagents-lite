@@ -142,6 +142,7 @@ export const RECORDED = {
   fullTurnText: "Inspecting the repository and reporting three findings.",
   deltaText: "Inspecting the repository and reporting thr",
   toolName: "read_file",
+  toolPath: "src/index.ts",
   /** Text a tool-activity or spend step carries: agent-internal, never the run's answer. */
   internalText: "Let me read the file",
   spendModel: "producer-model",
@@ -206,13 +207,47 @@ export const REPLAY_DECLARED_STREAM = REPLAY_DECLARED;
 export const REPLAY_FAILED_STREAM = REPLAY_FAILED;
 
 /**
- * A captured journal frame for one lifecycle event, with only the node it names changed. Journal
+ * A captured journal frame for one lifecycle event, with the node it names changed. Journal
  * frames carry the producer's own payload fields (`result`, `error` and `reason`, `attempts`,
  * `duration_ms`) and the run id they were captured under — which the client never reads.
  */
 export function lifecycle(event: string, node = "analysis"): string {
   const source = event === "node_failed" ? REPLAY_FAILED : REPLAY_COMPLETED;
   return renameNode(frameOf(source, event), node);
+}
+
+/** The captured `edge_evaluated` frame: the one graph transition of the captured run. */
+export const EDGE_FRAME = frameOf(REPLAY_COMPLETED, "edge_evaluated");
+
+/** The edge object of that frame, which is where a graph authors a condition. */
+const EDGE_OBJECT = '"edge":{"to":"report","from":"analysis"}';
+
+/**
+ * The `edge.condition` object as `Graph.Condition` carries it: `type` is the predicate the graph
+ * authored (`gate_passed`, `gate_failed`, the legacy `expression`), `gate` the node whose recorded
+ * verdict that predicate reads, `expr` the text of an `expression` predicate. A key left out here is a
+ * key the frame does not carry, which is how a frame predating `type` arrives.
+ */
+export interface EdgeCondition {
+  type?: string;
+  gate?: string;
+  expr?: string;
+}
+
+/**
+ * The captured `edge_evaluated` frame, with the condition a graph authors on a gated edge when the
+ * caller names one. No captured run authored a condition (every captured graph is `edges: []` around
+ * two hand-seeded nodes), so only the `edge.condition` key is contract-confirmed rather than captured;
+ * `condition_result` and every other byte stay the captured ones.
+ */
+export function edgeFrame(condition?: EdgeCondition): string {
+  if (!EDGE_FRAME.includes(EDGE_OBJECT)) throw new Error("the captured edge frame lost its condition slot");
+  if (condition === undefined) return EDGE_FRAME;
+  const authored = Object.fromEntries(Object.entries(condition).filter(([, value]) => value !== undefined));
+  return EDGE_FRAME.replace(
+    EDGE_OBJECT,
+    `"edge":{"to":"report","from":"analysis","condition":${JSON.stringify(authored)}}`,
+  );
 }
 
 /**
@@ -259,6 +294,41 @@ export function progressFrame(name: ProgressStep, subject?: string, node = "anal
 function renameNode(frame: string, node: string): string {
   if (!frame.includes('"node_id":"analysis"')) throw new Error("the captured frame names no node to rename");
   return frame.replaceAll('"node_id":"analysis"', `"node_id":"${node}"`);
+}
+
+/**
+ * The identity a composed run stamps beside the node a frame names. `scope` is the address of the call
+ * whose visit the frame was made inside, and `dispatch` the visit's own dispatch number.
+ */
+export interface FrameVisit {
+  /** The enclosing call's address. Absent at root, exactly as the engine omits it there. */
+  scope?: string;
+  /** The visit's dispatch number, run-monotone. */
+  dispatch?: number;
+}
+
+/**
+ * A captured frame as a composed run sends it: `node_id` carries the node's `.`-joined address, and
+ * `visit` adds the identity keys a scoped run stamps. No captured run called a definition, so the
+ * address separator and both keys are contract-confirmed from
+ * `tasks/composable-workflows/engine-resolution.md` (§Identity, §Interface) the way `edgeFrame`'s
+ * condition is; every other byte of the frame stays the captured one.
+ */
+export function addressed(frame: string, address: string, visit: FrameVisit = {}): string {
+  const lines = frame.split("\n").filter((line) => line.startsWith("data:"));
+  if (lines.length !== 1) throw new Error(`a frame to address needs one data line, this has ${lines.length}`);
+  const line = lines[0]!;
+  const payload = JSON.parse(line.replace(/^data: ?/, "")) as unknown;
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("the captured frame's payload is no object to address");
+  }
+  const stamped = {
+    ...payload,
+    node_id: address,
+    ...(visit.scope === undefined ? {} : { scope: visit.scope }),
+    ...(visit.dispatch === undefined ? {} : { dispatch: visit.dispatch }),
+  };
+  return frame.replace(line, () => `data: ${JSON.stringify(stamped)}`);
 }
 
 /**

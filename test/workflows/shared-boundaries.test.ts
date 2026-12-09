@@ -36,7 +36,7 @@ import {
   type TestEndpoint,
   type Workspace,
 } from "./fixtures.js";
-import { mockAgentDir, renderedRows, report, runId, setWorkflowsEnabled, text, tool } from "./session.js";
+import { journalText, mockAgentDir, renderedRows, report, runId, setWorkflowsEnabled, text, tool } from "./session.js";
 
 const TARGET = "release-gateway";
 const KEY = "fixture-api-token";
@@ -420,19 +420,20 @@ describe("workflow credentials", () => {
     install(remote.url, `${padding}${KEY}${padding}`);
     const capture = await start();
     const row = resultRow(capture);
-    const live = deferred<{ display: string; update: Result }>();
+    const live = deferred<{ snapshot: string; update: Result }>();
 
     const pending = run(capture, undefined, (update) => {
-      const display = row.paint(update);
-      if (display.includes("Progress received")) live.resolve({ display, update });
+      row.paint(update);
+      const snapshot = journalText(update);
+      if (snapshot.includes("Progress received")) live.resolve({ snapshot, update });
     });
     await beforeEnd(live.promise, pending, "the authorization echoed in streamed progress");
-    const { display, update } = await live.promise;
+    const { snapshot, update } = await live.promise;
     remote.releaseStream();
     const result = await pending;
 
     authenticates(remote, KEY);
-    publishes(display, "Progress received Bearer [redacted]", KEY, "rendered progress");
+    publishes(snapshot, "Progress received Bearer [redacted]", KEY, "the journal snapshot");
     publishes(JSON.stringify(update), "Progress received Bearer [redacted]", KEY, "Pi's partial result");
     publishes(text(result), "Audit received Bearer [redacted]", KEY, "the inline result");
     publishes(row.repaints.join("\n"), "Audit received Bearer [redacted]", KEY, "the record's result on repaint");
@@ -872,15 +873,14 @@ describe("workflow stream event admission", () => {
     install(remote.url);
     const capture = await start();
     const exchanges = clockedLoopback();
-    const row = resultRow(capture);
     const first = deferred<string>();
     const followup = deferred<string>();
-    const views: string[] = [];
+    const snapshots: string[] = [];
     const pending = run(capture, undefined, (update) => {
-      const view = row.paint(update);
-      views.push(view);
-      if (view.includes("Inspecting the")) first.resolve(view);
-      if (view.includes("diff.") && view.includes("read_file")) followup.resolve(view);
+      const snapshot = journalText(update);
+      snapshots.push(snapshot);
+      if (snapshot.includes("Inspecting the")) first.resolve(snapshot);
+      if (snapshot.includes("diff.") && snapshot.includes("read_file")) followup.resolve(snapshot);
     });
     await beforeEnd(first.promise, pending, "the original text appeared on screen");
     await vi.advanceTimersByTimeAsync(45_000);
@@ -896,15 +896,12 @@ describe("workflow stream event admission", () => {
     await beforeEnd(followup.promise, remote.streamSocketClosed(), "a later chunk rendered on the same open stream");
     const later = await followup.promise;
 
-    const rows = later.split("\n");
-    // The run's own row closes the view: the row reads the record, so it names the run and its state.
-    expect(rows.slice(0, -1)).toEqual([
-      "▶ analysis dispatched",
-      "analysis tool read_file",
-      "analysis  Inspecting the diff.",
+    expect(later.split("\n")).toEqual([
+      "\u25b6 analysis dispatched",
+      "  Inspecting the diff.",
+      "  analysis tool read_file",
     ]);
-    expect(rows.at(-1)).toMatch(/^[0-9a-f]{8} \(audit workflow\) running$/);
-    expect(views.every((view) => !view.includes("foreign-node"))).toBe(true);
+    expect(snapshots.every((snapshot) => !snapshot.includes("foreign-node"))).toBe(true);
     expect(remote.streamSocketsOpen()).toBe(1);
 
     // The full turn's repaint proves the later bytes were consumed before we advance the clock.
@@ -936,7 +933,7 @@ describe("workflow stream event admission", () => {
 
     const result = await pending;
     expect(text(result)).toBe(ANSWER);
-    expect(row.repaints).toEqual([`\u25b6 analysis dispatched\nanalysis  Inspecting the\n${ANSWER}`]);
+    expect(row.repaints).toEqual([ANSWER]);
   });
 
   it("uses GET at the original silence deadline when no recognized events arrive", async () => {
@@ -1019,7 +1016,7 @@ describe("workflow monitor continuity", () => {
     expect(streamRequests(remote)).toHaveLength(1);
   });
 
-  it("repaints the handed-back row from the recovered run", async () => {
+  it("keeps the hand-back note until the authoritative read clears it", async () => {
     const remote = await server({
       streams: [
         DISPATCH + textFrame("Progress before the outage"),
@@ -1059,16 +1056,10 @@ describe("workflow monitor continuity", () => {
       `${liveRow} Workflow run ${id}: its state is unknown after 5 ` +
       `observations; nothing was stopped, and observation was handed back. ` +
       `Check it later with AgentStatus using id ${id}.`;
-    expect(before, "the paint the hand-back leaves behind carries the note on the run's own row").toBe(
-      `▶ analysis dispatched\nanalysis  Progress before the outage\n${notedRow}`,
-    );
-    // The cleared note and the new connection's progress each repaint on their own, before the
-    // settlement does.
-    expect(row.repaints).toEqual([
-      `▶ analysis dispatched\nanalysis  Progress before the outage\n${liveRow}`,
-      `▶ recovery dispatched\nrecovery  Progress on the new connection\n${liveRow}`,
-      `▶ recovery dispatched\nrecovery  Progress on the new connection\n${ANSWER}`,
-    ]);
+    expect(before, "the paint the hand-back leaves behind carries the note on the run's own row").toBe(notedRow);
+    // The card carries status only while the run is live: clearing the note repaints the bare row,
+    // and settlement replaces it with the final result.
+    expect(row.repaints).toEqual([liveRow, liveRow, ANSWER]);
   });
 
   it.for([{ code: 500 }, { code: 503 }])(
@@ -1264,7 +1255,7 @@ describe("workflow stop arbitration", () => {
     ]);
     expect(await status(capture)).toMatch(/audit workflow\) stopped/);
     expect(text(stopped)).toMatch(/acknowledged the stop/i);
-    expect(row.repaints).toEqual([`▶ analysis dispatched\n${text(stopped)}`]);
+    expect(row.repaints).toEqual([text(stopped)]);
     expect(row.repaints.join("\n")).not.toContain("terminated");
   });
 
@@ -1283,7 +1274,7 @@ describe("workflow stop arbitration", () => {
     expect(stopped).toMatch(/already completed/i);
     expect(await status(capture)).toBe(applied);
     expect(text(result)).toBe(ANSWER);
-    expect(row.repaints).toEqual([`▶ analysis dispatched\n${ANSWER}`]);
+    expect(row.repaints).toEqual([ANSWER]);
     expect(wire(remote)).toEqual(sent);
   });
 

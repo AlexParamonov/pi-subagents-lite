@@ -50,6 +50,8 @@ const TOOL_TIMER_TICK_MS = 1000;
 
 /** Result lines shown under a collapsed tool call; the reader expands it for the rest. */
 const COLLAPSED_RESULT_LINES = 3;
+/** Width of the result summary on a folded node's one-line header. */
+const NODE_SUMMARY_WIDTH = 60;
 
 /**
  * What a tool result contributes to rendering: whether the call errored (the
@@ -114,25 +116,47 @@ export interface ConversationViewerOptions {
 export interface TranscriptRow {
   role: "row";
   text: string;
+  /** The node whose body this row belongs to, so a folded header can hide it. */
+  nodeId?: string;
 }
 
 /** What the viewer shows: a conversation message, or one entry a source contributes itself. */
-export type TranscriptEntry = AgentSession["messages"][number] | TranscriptRow | TranscriptNode;
+export type TranscriptEntry = AgentSession["messages"][number] | TranscriptRow | TranscriptNode | TranscriptTurn;
 
 /** What a node's own row reports about the node: in flight, done, or failed. */
 export type TranscriptNodeState = "running" | "done" | "failed";
 
 /**
- * One node of a source with no session behind it, shown as a tool call's row is shown: its own line
- * on the state's background, then its body under it, folded by the same collapse a result is.
+ * One turn of a source that has no session behind it, shown exactly as a session's assistant message
+ * is: its text as Markdown, its calls grouped or listed by the reader's own tool-display settings. It
+ * carries only the content reported by its source, including tool arguments when present. It has no
+ * model, usage, timings or call ids.
+ */
+export interface TranscriptTurn {
+  role: "turn";
+  content: ({ type: "text"; text: string } | { type: "toolCall"; name: string; arguments?: Record<string, unknown> })[];
+  /** The node whose body this turn belongs to, so a folded header can hide it. */
+  nodeId?: string;
+}
+
+/**
+ * One node of a source with no session behind it: the marker of the node and of the state it reported,
+ * on the background a call in that state gets. It holds no content — what a node produced arrives as
+ * the turns of the conversation it belongs to.
  */
 export interface TranscriptNode {
   role: "node";
+  /** The visit's own key, so one occurrence can be folded without touching the others. */
+  id: string;
+  /** The call whose section this visit was made inside, when there is one. */
+  parentId?: string;
   /** The row's own text, naming the node and the state it reported. */
   title: string;
   state: TranscriptNodeState;
-  /** The node's lines, in order, already safe to show. */
-  body: string[];
+  /** The server's own elapsed time for this visit, when it reported one. */
+  durationMs?: number;
+  /** The first line of what the node answered with, when it answered. */
+  summary?: string;
 }
 
 /**
@@ -145,11 +169,13 @@ export interface TranscriptSource extends Partial<SessionLike> {
   subscribe(listener: (event?: AgentSessionEvent) => void): () => void;
 }
 
-/** A settled tool call's rows: lines [start, end) of a message or of the content. */
+/** A settled tool call's or a node header's rows: lines [start, end) of the content. */
 interface ToolBlock {
   id: string;
   start: number;
   end: number;
+  /** A node header folds its own body; a tool call expands only its result. */
+  node?: true;
 }
 
 /** The background a node's row gets: the same three a call row is painted on. */
@@ -228,7 +254,7 @@ function codemodeDuration(ms: number | undefined): string {
  * A normal call carries the whole block its message was cached with, wherever the cache holds one.
  */
 type CompactEntry =
-  | { kind: "rows"; rows: string[] }
+  | { kind: "rows"; rows: string[]; blocks: ToolBlock[] }
   | { kind: "normal-call" | "compact-call"; call: ToolCall; cachedBlock?: string[] }
   | { kind: "run"; calls: ToolCall[] };
 
@@ -245,9 +271,9 @@ interface CachedMessage {
   calls: (string[] | undefined)[];
 }
 
-/** The message's tool calls, in the order the viewer paints them. */
+/** The turn's tool calls, in the order the viewer paints them: a session's message and a bare turn alike. */
 function callsOfMessage(msg: any): ToolCall[] {
-  if (msg?.role !== "assistant" || !Array.isArray(msg.content)) return [];
+  if ((msg?.role !== "assistant" && msg?.role !== "turn") || !Array.isArray(msg.content)) return [];
   const calls: ToolCall[] = [];
   for (const c of msg.content) {
     if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments });
@@ -258,6 +284,12 @@ function callsOfMessage(msg: any): ToolCall[] {
 /** The status background of one call. */
 function callBg(result: ToolResultStatus | undefined): ToolBg {
   return result ? (result.isError ? "toolErrorBg" : "toolSuccessBg") : "toolPendingBg";
+}
+
+/** The blank rows a body's trailing newlines wrap into are no lines to show. */
+function dropTrailingBlankRows(rows: string[]): string[] {
+  while (rows.length > 0 && plainText(rows[rows.length - 1]!).trim() === "") rows.pop();
+  return rows;
 }
 
 export class ConversationViewer implements Component {
@@ -307,8 +339,16 @@ export class ConversationViewer implements Component {
   private toolsExpanded = false;
   /** Per-call state set by clicking a call; wins over the global flag until that flag flips (as in pi). */
   private expandedByCall = new Map<string, boolean>();
-  /** Clickable (settled) tool blocks in `cachedHistoryLines` coordinates. */
+  /** Per-node state set by clicking a header or pressing the toggle; finished starts folded. */
+  private expandedByNode = new Map<string, boolean>();
+  /** The node whose header the reader last clicked, for the keyboard toggle. */
+  private focusedNodeId: string | undefined;
+  /** State of the nodes in the current transcript, needed to know a fold's default. */
+  private nodeStates = new Map<string, TranscriptNodeState>();
+  /** Clickable (settled) tool blocks and node headers in `cachedHistoryLines` coordinates. */
   private toolBlocks: ToolBlock[] = [];
+  /** The node headers among `toolBlocks`, for the keyboard toggle's current node. */
+  private nodeBlocks: ToolBlock[] = [];
   /**
    * Content area of the last rendered frame: the viewer row the content starts
    * at, the first content line shown, and the number of rows. Mouse rows are
@@ -601,18 +641,19 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * One node as a tool call's row is painted: its own line on the state's background, then its body
-   * on that background and folded the same way. A node has no tool call, so its row has no click
-   * target, no duration and no expansion of its own: the reader's tool-output flag folds them all.
+   * One node's header on the background its state gets. A finished node starts folded to this one
+   * row, carrying its name, state, elapsed time and first answer line; the header toggles its body.
    */
-  private renderNodeRow(node: TranscriptNode, width: number): string[] {
-    const bg = NODE_STATE_BG[node.state];
-    // compactToolCalls deliberately does not fold a node's body: a run's view holds no call to summarise,
-    // so the only fold it offers is the tool-output one its own hint names.
-    return [
-      ...this.callRows(` ${node.title} `, bg, width),
-      ...this.bodyRows(this.bodyLines(node.body.join("\n"), width - 2, this.toolsExpanded), bg, width),
-    ];
+  private renderNodeRow(node: TranscriptNode, width: number, blocks: ToolBlock[]): string[] {
+    const expanded = this.isNodeExpandedById(node.id);
+    const parts = [node.title];
+    const duration = node.durationMs === undefined ? undefined : formatToolDuration(node.durationMs);
+    if (duration) parts.push(duration);
+    const summary = node.summary === undefined ? undefined : plainText(node.summary).replace(/\s+/g, " ").trim();
+    if (summary) parts.push(truncateToWidth(summary, NODE_SUMMARY_WIDTH));
+    const rows = this.callRows(` ${expanded ? node.title : parts.join(" · ")} `, NODE_STATE_BG[node.state], width);
+    blocks.push({ id: node.id, start: 0, end: rows.length, node: true });
+    return rows;
   }
 
   /** Render one message's lines, recording the tool blocks it paints; shared by the rebuild paths. */
@@ -628,8 +669,10 @@ export class ConversationViewer implements Component {
       case "row":
         return wrapTextWithAnsi(msg.text, width);
       case "node":
-        return this.renderNodeRow(msg, width);
+        return this.renderNodeRow(msg, width, blocks);
       case "assistant":
+      case "turn":
+        // A source's own turn is an assistant message's content, with no model metadata attached to it.
         return this.renderAssistantMessage(msg, width, toolResults, blocks);
       case "toolResult":
         // A standalone result message paints nothing: its text reaches the frame inside its call's
@@ -681,11 +724,12 @@ export class ConversationViewer implements Component {
     }
     if (this.stopArmed) this.stopArmed = false;
 
-    // pi's tool-output toggle (ctrl+o by default). The viewer has focus, so pi's
-    // own handler never sees the key; flip pi's global flag through its API so
-    // the chat behind the overlay updates too. render() picks up the new state.
+    // The viewer owns the key while it has focus. A run's node headers fold one visit at a
+    // time; a session's transcript has no nodes, so the key stays pi's tool-output toggle.
     if (this.keys.toggleExpand(data)) {
-      this.toolDisplay.toggleExpanded?.();
+      const node = this.currentNodeId();
+      if (node === undefined) this.toolDisplay.toggleExpanded?.();
+      else this.toggleNode(node);
       this.tui.requestRender();
       return;
     }
@@ -732,7 +776,7 @@ export class ConversationViewer implements Component {
     return { handled: true };
   }
 
-  /** Clicking a settled tool call expands/collapses just that call, like clicking a tool row in pi. */
+  /** Clicking a node header folds that visit; clicking a settled tool call opens just that call. */
   private toggleCallAt(row: number): TuiMouseEventResult | undefined {
     const origin = this.clickOrigin;
     if (!origin) return undefined;
@@ -742,10 +786,37 @@ export class ConversationViewer implements Component {
     const block = this.toolBlocks.find((b) => line >= b.start && line < b.end);
     if (!block) return undefined;
 
-    this.expandedByCall.set(block.id, !this.isCallExpanded(block.id));
+    if (block.node) {
+      this.focusedNodeId = block.id;
+      this.toggleNode(block.id);
+    } else {
+      this.expandedByCall.set(block.id, !this.isCallExpanded(block.id));
+      this.messageCache.clear();
+      this.cachedHistoryLines = undefined;
+    }
+    return { handled: true };
+  }
+
+  /** The node the keyboard toggle answers: the one last clicked, else the last header on screen. */
+  private currentNodeId(): string | undefined {
+    if (this.focusedNodeId !== undefined && this.nodeStates.has(this.focusedNodeId)) return this.focusedNodeId;
+    const origin = this.clickOrigin;
+    const onScreen = this.nodeBlocks.filter(
+      (block) =>
+        origin === undefined || (block.start >= origin.firstLine && block.start < origin.firstLine + origin.rows),
+    );
+    return (onScreen.length > 0 ? onScreen : this.nodeBlocks).at(-1)?.id;
+  }
+
+  /** Fold or unfold one visit; the map holds only choices that differ from its state's default. */
+  private toggleNode(id: string): void {
+    this.expandedByNode.set(id, !this.isNodeExpandedById(id));
     this.messageCache.clear();
     this.cachedHistoryLines = undefined;
-    return { handled: true };
+  }
+
+  private isNodeExpandedById(id: string): boolean {
+    return this.expandedByNode.get(id) ?? this.nodeStates.get(id) !== "done";
   }
 
   /** Scroll by `delta` lines (negative = up), clamped; re-engages auto-scroll when at the bottom. */
@@ -865,10 +936,11 @@ export class ConversationViewer implements Component {
       const sessionBacked = this.sessionBacked();
       const thinkingKey = sessionBacked ? this.keys.thinkingHint() : undefined;
       if (thinkingKey !== undefined) actions.push(th.fg("dim", `${keyLabel(thinkingKey)} thinking`));
-      // The expand key's verb names what it unfolds here: a session's call results, a run's node text.
+      // The fold is the reader's tool-output flag, whichever kind of record this is: a run's turns have
+      // no result bodies, but its calls group and ungroup the same way.
       const expandKey = this.keys.expandHint();
       if (expandKey !== undefined) {
-        actions.push(th.fg("dim", `${keyLabel(expandKey)} ${sessionBacked ? "tools" : "text"}`));
+        actions.push(th.fg("dim", `${keyLabel(expandKey)} ${this.nodeBlocks.length > 0 ? "node" : "tools"}`));
       }
       const footerRight = th.fg("dim", "↑↓ scroll · g/G top/bottom · PgUp/PgDn · Esc/q close");
 
@@ -927,6 +999,7 @@ export class ConversationViewer implements Component {
     this.messageCache.clear();
     this.cachedHistoryLines = undefined;
     this.clickOrigin = undefined; // no frame on screen, so the rows its blocks were mapped to are gone
+    this.nodeBlocks = [];
     this.cacheMeta = { count: 0, width: 0, messagesRef: undefined };
   }
 
@@ -1187,15 +1260,19 @@ export class ConversationViewer implements Component {
    * and any excluded call, ends the open run. pi's expanded flag shows every
    * call itself, so no run forms at all.
    */
-  private compactEntries(messages: any[], width: number, toolResults: Map<string, ToolResultStatus>): CompactEntry[] {
+  private compactEntries(
+    visible: readonly { entry: TranscriptEntry; index: number }[],
+    width: number,
+    toolResults: Map<string, ToolResultStatus>,
+  ): CompactEntry[] {
     const entries: CompactEntry[] = [];
     let openRun: { kind: "run"; calls: ToolCall[] } | undefined;
-    messages.forEach((msg: any, msgIndex: number) => {
+    visible.forEach(({ entry: msg, index: msgIndex }) => {
       // In compact mode a cached message's rows hold no call rows, so they are the one answer to
       // "does this message paint visible content?": blank text and blank turns paint nothing, so they
       // do not end the open run. The same entry holds the blocks the layout keeps whole, by position.
       const cached = this.messageCache.get(msgIndex) ?? this.cacheMessage(msgIndex, msg, width, toolResults);
-      entries.push({ kind: "rows", rows: cached.rows });
+      entries.push({ kind: "rows", rows: cached.rows, blocks: cached.blocks });
       if (cached.rows.length > 0) openRun = undefined;
       for (const [position, call] of callsOfMessage(msg).entries()) {
         const keepWhole = call.name === "codemode" || this.ungroupedTools.has(call.name);
@@ -1229,15 +1306,19 @@ export class ConversationViewer implements Component {
    * content and an excluded call's block carry their own spacing and get nothing added around them.
    */
   private appendCompactRows(
-    messages: any[],
+    visible: readonly { entry: TranscriptEntry; index: number }[],
     width: number,
     toolResults: Map<string, ToolResultStatus>,
     lines: string[],
     toolBlocks: ToolBlock[],
   ): void {
-    for (const entry of this.compactEntries(messages, width, toolResults)) {
+    for (const entry of this.compactEntries(visible, width, toolResults)) {
       if (entry.kind === "rows") {
+        const base = lines.length;
         lines.push(...entry.rows);
+        for (const block of entry.blocks) {
+          toolBlocks.push({ ...block, start: base + block.start, end: base + block.end });
+        }
         continue;
       }
       if (entry.kind === "normal-call") {
@@ -1284,9 +1365,7 @@ export class ConversationViewer implements Component {
    * the end), the rest keep the head.
    */
   private bodyLines(text: string, width: number, expanded: boolean, keepTail = false): string[] {
-    // Trailing newlines in a body are no lines to show: wrapping them leaves blank rows after it.
-    const all = wrapTextWithAnsi(text, width);
-    while (all.length > 0 && all[all.length - 1].trim() === "") all.pop();
+    const all = dropTrailingBlankRows(wrapTextWithAnsi(text, width));
     if (expanded || all.length <= COLLAPSED_RESULT_LINES) return all;
     const hidden = all.length - COLLAPSED_RESULT_LINES;
     if (keepTail) return [this.expandHintLine(`${hidden} earlier lines`), ...all.slice(-COLLAPSED_RESULT_LINES)];
@@ -1318,12 +1397,28 @@ export class ConversationViewer implements Component {
     return (id !== undefined ? this.expandedByCall.get(id) : undefined) ?? this.toolsExpanded;
   }
 
+  /** Whether any header on this entry's chain of enclosing nodes is folded. */
+  private hiddenByFold(
+    entry: TranscriptEntry,
+    nodes: Map<string, TranscriptNode>,
+    parents: Map<string, string | undefined>,
+  ): boolean {
+    const owner =
+      entry.role === "node" ? entry.parentId : entry.role === "row" || entry.role === "turn" ? entry.nodeId : undefined;
+    for (let id = owner; id !== undefined; id = parents.get(id)) {
+      if (nodes.has(id) && !this.isNodeExpandedById(id)) return true;
+    }
+    return false;
+  }
+
   private buildHistoryLines(width: number): readonly string[] {
     const messages = this.source.messages;
 
     if (messages.length === 0) {
       this.cachedHistoryLines = undefined;
       this.toolBlocks = []; // no calls on screen, so nothing to hit
+      this.nodeBlocks = [];
+      this.nodeStates.clear();
       return [this.theme.fg("dim", "(waiting for first message...)")];
     }
 
@@ -1348,22 +1443,33 @@ export class ConversationViewer implements Component {
       }
     }
 
+    const nodes = new Map<string, TranscriptNode>();
+    for (const entry of messages) {
+      if (entry.role === "node") nodes.set(entry.id, entry);
+    }
+    this.nodeStates = new Map([...nodes].map(([id, node]) => [id, node.state]));
+    const parents = new Map([...nodes].map(([id, node]) => [id, node.parentId]));
+    const visible = messages
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => !this.hiddenByFold(entry, nodes, parents));
+
     const lines: string[] = [];
     const toolBlocks: ToolBlock[] = [];
 
     if (this.compactToolCalls) {
-      this.appendCompactRows(messages, width, toolResults, lines, toolBlocks);
+      this.appendCompactRows(visible, width, toolResults, lines, toolBlocks);
     } else {
-      for (let i = 0; i < messages.length; i++) {
+      for (const { entry, index } of visible) {
         const base = lines.length;
-        const cached = this.messageCache.get(i) ?? this.cacheMessage(i, messages[i], width, toolResults);
+        const cached = this.messageCache.get(index) ?? this.cacheMessage(index, entry, width, toolResults);
         lines.push(...cached.rows);
         for (const b of cached.blocks) {
-          toolBlocks.push({ id: b.id, start: base + b.start, end: base + b.end });
+          toolBlocks.push({ ...b, start: base + b.start, end: base + b.end });
         }
       }
     }
     this.toolBlocks = toolBlocks;
+    this.nodeBlocks = toolBlocks.filter((block) => block.node);
 
     this.cachedHistoryLines = lines;
 

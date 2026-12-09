@@ -302,7 +302,7 @@ describe("the settlement notification", () => {
     const receipt = await run(session, args);
     const [nudge] = await settled(session);
 
-    const reason = "Workflow run failed: analysis timed out";
+    const reason = `Workflow run failed: analysis timed out (workflow_id ${remote.run})`;
     expect(resultRow(session, args).paint(receipt)).toContain(reason);
     expect(nudge.message.content).toBe(`[Workflow "audit" ${runId(await session.status())} error]\n\n${reason}`);
   });
@@ -366,29 +366,20 @@ describe("the settlement notification", () => {
 });
 
 describe("the settled background run's card", () => {
-  it("keeps the rows it painted before this issue, and gains one row per node's delivered text", async () => {
-    // The captured live connection: a chunk naming no node, then a node that completes without ever
-    // streaming. Everything but that node's delivered-text row is the card this issue started from -
-    // same rows, same words, same order, same sanitising.
+  it("shows only the run's final answer, not the journal it streamed", async () => {
     const remote = await server();
     installWorkflow(ws, remote);
     const { session } = await start();
     clockedLoopback();
     const row = resultRow(session, { workflow: "audit", prompt: "Review changes", run_in_background: true });
 
-    row.paint(await launch(session));
+    const launched = await launch(session);
+    const live = row.paint(launched);
     await settled(session);
 
-    expect(row.repaints.at(-1)).toBe(
-      [
-        "    Inspecting the repository",
-        "",
-        "Reporting three findings after a blank line",
-        "  \u2713 analysis completed",
-        "    analysis  Inspected 12 files",
-        "  The declared output",
-      ].join("\n"),
-    );
+    expect(live).toMatch(/running/i);
+    expect(live).not.toContain("Inspecting the repository");
+    expect(row.repaints.at(-1)).toBe(`  ${ANSWER}`);
   });
 });
 

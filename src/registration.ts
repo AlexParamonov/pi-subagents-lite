@@ -1,6 +1,7 @@
 import { Type, type TSchema } from "typebox";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { formatAgentTypeDescriptions, getVisibleAgentInfos } from "./agents/agent-types.ts";
+import { getVisibleAgentInfos } from "./agents/agent-types.ts";
+import { formatSelectorDescription, AGENT_SELECTOR_HEADER } from "./selector-descriptions.ts";
 import { executeAgentTool, executeMessageAgentTool, executeStopAgentTool } from "./agents/tool-execution.ts";
 import { executeAgentStatusTool } from "./agents/agent-status.ts";
 import { sendParentMessage, type SubagentMessageDetails } from "./agents/parent-message.ts";
@@ -30,18 +31,15 @@ const CONSTRAINED_SAMPLING = { type: "json_schema", strict: "prefer" } as const;
 export function registerAgentTool(pi: ExtensionAPI): void {
   const settings = getStore().agent;
   const visible = getVisibleAgentInfos();
-  const types = visible.map((info) => info.name);
   const useConstrained = settings.agentToolStrictMode;
 
-  // Plain string (not anyOf) keeps the prompt concise; types listed in
-  // description for discoverability. With exposeDescriptions on, each visible
-  // agent's Markdown description joins the listing (read at registration
-  // time — re-registered at session_start, so it applies to the next
-  // session). No visible types → no description at all, in either mode.
+  // Plain string (not anyOf) keeps the prompt concise. The listing is read at registration time —
+  // re-registered at session_start, so a setting change applies to the next session. No visible
+  // types get no description at all, in either mode.
   const agentType =
-    types.length > 0
+    visible.length > 0
       ? Type.String({
-          description: settings.exposeDescriptions ? formatAgentTypeDescriptions(visible) : types.join(","),
+          description: formatSelectorDescription(visible, AGENT_SELECTOR_HEADER, settings.exposeDescriptions),
         })
       : Type.String();
 

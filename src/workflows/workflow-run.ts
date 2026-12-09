@@ -12,7 +12,8 @@
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentManager } from "../agents/agent-manager.ts";
 import { SHORT_ID_LENGTH, type WorkflowRunInfo, type WorkflowSettlementStatus } from "../types.ts";
-import { createPublicText } from "./public-text.ts";
+import { createPublicText, type PublicText } from "./public-text.ts";
+import { record as objectRecord } from "./payload.ts";
 import { formatTerminalResult } from "./terminal-result.ts";
 import { progressLines } from "./stream-view.ts";
 import type { WorkflowDisplayItem } from "./stream-view.ts";
@@ -26,6 +27,11 @@ export interface WorkflowRunArgs {
   /** Resolved and frozen before the first request. */
   endpoint: WorkflowEndpoint;
   definition: Record<string, unknown>;
+  /**
+   * The definitions the root's `workflow:` calls reached in the same resolution, keyed by reference
+   * name; empty when the graph calls nothing. Preview and create of one call send it identically.
+   */
+  definitions: Record<string, Record<string, unknown>>;
   prompt: string;
   /** The workspace the caller chose: the tool's `path` supplied verbatim, absent when it was omitted. */
   workspace?: unknown;
@@ -70,6 +76,24 @@ type NoteKind = "unknown" | "interrupted" | "stop-failed";
 
 const NOTE_RANK: Record<NoteKind, number> = { unknown: 1, interrupted: 2, "stop-failed": 3 };
 
+function shownArgs(args: Record<string, unknown>, shown: PublicText["shown"]): Record<string, unknown> {
+  const object = (fields: Record<string, unknown>, depth: number): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(fields).map(([key, value]) => [shown(key), clean(value, depth)]));
+
+  function clean(value: unknown, depth: number): unknown {
+    // Bound the nesting of untrusted values before the viewer formats them.
+    if (depth === 32) return "…";
+    if (Array.isArray(value)) return value.map((child) => clean(child, depth + 1));
+    const fields = objectRecord(value);
+    if (fields !== null) return object(fields, depth + 1);
+    const text = String(value);
+    const safe = shown(text);
+    return safe === text ? value : safe;
+  }
+
+  return object(args, 0);
+}
+
 export async function runWorkflow(
   args: WorkflowRunArgs,
   ports: WorkflowRunPorts,
@@ -87,7 +111,12 @@ export async function runWorkflow(
     return failure("The workflow run was cancelled before it was sent; nothing reached the endpoint.");
   }
 
-  const request = { prompt: args.prompt, definition: args.definition, workspace: args.workspace };
+  const request = {
+    prompt: args.prompt,
+    definition: args.definition,
+    definitions: args.definitions,
+    workspace: args.workspace,
+  };
 
   // A preview is the one request that must leave no trace here: it claims no run, so it opens no
   // record, no watch, and no notification, and the caller reads the plan the endpoint answered with.
@@ -208,7 +237,7 @@ export async function runWorkflow(
         handBack(readBudget(outcome.observations), "unknown");
         continue;
       }
-      const [status, text] = settlementOf(outcome);
+      const [status, text] = settlementOf(outcome, workflow.remoteId);
       settle(status, text);
       return;
     }
@@ -303,8 +332,29 @@ export async function runWorkflow(
   function shownItems(items: readonly WorkflowDisplayItem[]): WorkflowDisplayItem[] {
     return items.map((item) => {
       const node = item.node === null ? null : published.shown(item.node);
-      if (item.type === "node-status") return { ...item, node };
-      if (item.type === "activity") return { ...item, node, activity: published.shown(item.activity) };
+      if (item.type === "node-status") {
+        return { ...item, node, ...(item.summary === undefined ? {} : { summary: published.shown(item.summary) }) };
+      }
+      if (item.type === "activity") {
+        return {
+          ...item,
+          node,
+          activity: published.shown(item.activity),
+          ...(item.args === undefined ? {} : { args: shownArgs(item.args, published.shown) }),
+        };
+      }
+      if (item.type === "edge") {
+        const { from, to } = item;
+        const condition =
+          item.condition === null
+            ? null
+            : {
+                predicate: item.condition.predicate === null ? null : published.shown(item.condition.predicate),
+                gate: published.shown(item.condition.gate),
+                matched: item.condition.matched,
+              };
+        return { ...item, from: published.shown(from), to: published.shown(to), condition };
+      }
       return { ...item, node, text: published.shown(item.text) };
     });
   }
@@ -398,14 +448,17 @@ function unwatched(): AgentToolResult<Record<string, unknown>> {
 }
 
 /** What a followed outcome leaves the record: the status it settles in and the one text it answers with. */
-function settlementOf(outcome: Exclude<WorkflowOutcome, { status: "degraded" }>): [WorkflowSettlementStatus, string] {
+function settlementOf(
+  outcome: Exclude<WorkflowOutcome, { status: "degraded" }>,
+  remoteId: string,
+): [WorkflowSettlementStatus, string] {
   switch (outcome.status) {
     case "completed":
       return ["completed", formatTerminalResult(outcome.result)];
     case "failed":
-      return ["error", `Workflow run failed: ${reasonOf(outcome.error)}`];
+      return ["error", `Workflow run failed: ${reasonOf(outcome.error)} (workflow_id ${remoteId})`];
     case "interrupted":
-      return ["error", `Workflow run was interrupted: ${reasonOf(outcome.error)}`];
+      return ["error", `Workflow run was interrupted: ${reasonOf(outcome.error)} (workflow_id ${remoteId})`];
     case "error":
       // Already named: the endpoint, the URL and the behaviour it failed to deliver.
       return ["error", outcome.error];

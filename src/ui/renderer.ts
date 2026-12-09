@@ -19,6 +19,7 @@ import {
   statusIcon,
 } from "./format.ts";
 import { plainText } from "./sanitize.ts";
+import { makeMarkdownTheme } from "./markdown-theme.ts";
 import { getManager } from "../shell.ts";
 
 // --- Stats rendering helpers ---
@@ -84,12 +85,18 @@ export function cleanupInvalidations(): void {
 
 // --- Agent tool renderers ---
 
-/** The expanded reply body, indented to sit under the row that heads it. Shared by both result surfaces. */
+/** The expanded reply body, indented to sit under the card heading. */
 function indentedBody(text: string): string {
   return text
     .split("\n")
     .map((l) => `  ${l}`)
     .join("\n");
+}
+
+/** The final answer body, shared by the Agent and Workflow tool cards. The text is untrusted, so
+ * terminal control sequences are removed before Markdown parses it. */
+export function renderFinalResultBody(text: string, theme: Theme): Component {
+  return new Markdown(plainText(text), 2, 0, makeMarkdownTheme(theme));
 }
 
 /** The collapsed reply-preview row, rendered from the field the producer wrote. Undefined for a message
@@ -150,12 +157,9 @@ export function renderAgentToolResult(
     const statsLine = buildStatsLine(d, theme, showCost);
     const tag = modelTag(d, theme, modelDisplayStyle);
     const modelPart = tag ? `${theme.fg("dim", tag)}·` : "";
-    let lines = `  ${modelPart}${statsLine}\n  ${theme.fg("text", desc)}`;
-    if (expanded && text) {
-      lines += `\n${indentedBody(text)}`;
-    }
     const rows = new Container();
-    rows.addChild(new Text(lines, 0, 0));
+    rows.addChild(new Text(`  ${modelPart}${statsLine}\n  ${theme.fg("text", desc)}`, 0, 0));
+    if (expanded && text) rows.addChild(renderFinalResultBody(text, theme));
     if (!expanded) {
       const reply = replyRow(d, theme);
       if (reply) rows.addChild(reply);

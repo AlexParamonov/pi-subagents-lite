@@ -115,11 +115,15 @@ interface TestMessage {
   durationMs?: number;
 }
 
-/** One assistant message carrying these tool calls, in this order. */
+/**
+ * One assistant message carrying these tool calls, in this order. pi's own `ToolCall` always carries
+ * an argument object, so a call whose arguments a test does not name gets the empty one the model's
+ * empty call gets, not an absent key.
+ */
 function callsOf(...calls: Array<{ id: string; name: string; args?: Record<string, unknown> }>): TestMessage {
   return {
     role: "assistant",
-    content: calls.map((c) => ({ type: "toolCall", id: c.id, name: c.name, arguments: c.args })),
+    content: calls.map((c) => ({ type: "toolCall", id: c.id, name: c.name, arguments: c.args ?? {} })),
   };
 }
 function resultOf(
@@ -404,7 +408,7 @@ describe("ConversationViewer compact tool calls", () => {
       {
         role: "assistant",
         content: [
-          { type: "toolCall", id: "t1", name: "read" },
+          { type: "toolCall", id: "t1", name: "read", arguments: {} },
           { type: "text", text: "answer" },
         ],
       },

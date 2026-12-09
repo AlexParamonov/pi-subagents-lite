@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { poll } from "../fixtures.js";
 import {
+  addressed,
   beforeEnd,
   clocked,
   clockedLoopback,
@@ -54,6 +55,7 @@ import {
   textFrame,
   THINKING_MULTILINE,
   type EndpointOptions,
+  type FrameVisit,
   type RecordedResponse,
   type TestEndpoint,
 } from "./fixtures.js";
@@ -64,6 +66,7 @@ import type {
   WorkflowRunRequest,
   WorkflowView,
 } from "../../src/workflows/workflow-client.js";
+import { detailRows } from "../../src/workflows/stream-view.js";
 import type { WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import {
   CAPTURED_RUN,
@@ -907,6 +910,12 @@ function watcher(signal?: AbortSignal): Watcher {
   };
 }
 
+/** A snapshot with fold-only metadata removed; the metadata is pinned by its own tests. */
+function spelled(snapshot: readonly WorkflowDisplayItem[] | undefined): unknown[] {
+  const foldOnly = new Set(["visit", "durationMs", "summary"]);
+  return (snapshot ?? []).map((item) => Object.fromEntries(Object.entries(item).filter(([key]) => !foldOnly.has(key))));
+}
+
 function texts(snapshots: WorkflowDisplayItem[][]): string[] {
   return snapshots.flatMap((snapshot) => snapshot.flatMap((item) => (item.type === "text" ? [item.text] : [])));
 }
@@ -943,7 +952,7 @@ describe("monitor display", () => {
 
     // The captured `node_complete` payload carries the node's own text next to its status, and a node
     // that streamed nothing has that text to show.
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "text", node: "analysis", text: "Inspected 12 files" },
       { type: "node-status", node: "report", status: "failed" },
@@ -963,10 +972,10 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: "Visible progress" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ]);
   });
 
@@ -1072,10 +1081,10 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: RECORDED.internalText },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: secondTurn },
     ]);
   });
@@ -1091,7 +1100,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Reading the diff" },
       { type: "text", node: "analysis", text: "The repository has three findings." },
@@ -1152,10 +1161,10 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
       { type: "text", node: "analysis", text: turn },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: turn },
     ]);
   });
@@ -1178,7 +1187,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: turn },
       { type: "text", node: "analysis", text: turn },
@@ -1230,19 +1239,21 @@ describe("monitor display", () => {
     expect(textLines(watch.snapshots.at(-1)!)).toEqual([turn]);
   });
 
-  it("starts a node's text over when the endpoint dispatches it again", async () => {
-    // A second dispatch is a new attempt: what the previous one streamed is not this attempt's
-    // prefix, and the two attempts' chunks must not fuse into one turn.
+  it("keeps a re-dispatched node's text in the visit that streamed it", async () => {
+    // A second dispatch is a new visit: what the previous one streamed is not this visit's prefix, so
+    // the two visits' chunks never fuse into one turn, and neither one's text is dropped for the other.
     const frames = DISPATCH + textFrame("Reading the ") + DISPATCH + textFrame("Reading the release notes ");
     const server = await remote({ streams: [frames], holdStream: true });
     const run = await client(server.url);
 
     const { snapshots, settled, until } = await follow(run, server);
-    await until((s) => textLines(s).includes("Reading the release notes "), settled, "the new attempt streams");
+    await until((s) => textLines(s).includes("Reading the release notes "), settled, "the new visit streams");
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "Reading the " },
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Reading the release notes " },
     ]);
@@ -1269,7 +1280,7 @@ describe("monitor display", () => {
     server.releaseStream();
     await settled;
 
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: RECORDED.internalText },
       { type: "text", node: "analysis", text: secondTurn },
@@ -1288,9 +1299,9 @@ describe("monitor display", () => {
     const { snapshots, settled } = await follow(run, server);
     await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
 
-    expect(snapshots.at(-1)).toEqual([
-      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "text", node: "analysis", text: RECORDED.internalText },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { type: "text", node: "analysis", text: RECORDED.fullTurnText },
     ]);
   });
@@ -1310,14 +1321,14 @@ describe("monitor display", () => {
     const outcome = await settled;
 
     expect(outcome).toEqual({ status: "completed", result: DEFAULT_RESULT });
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: "read" },
       {
         type: "text",
         node: "analysis",
         text: "Inspecting the repository\n\nReporting three findings after a blank line",
       },
+      { type: "activity", node: "analysis", activity: "read", args: { path: RECORDED.toolPath } },
     ]);
   });
 
@@ -1346,15 +1357,19 @@ describe("monitor display", () => {
     expect(texts(watch.snapshots)).toContain("Progress on the run");
   });
 
-  it("rebuilds the view for each connection instead of appending to the last one", async () => {
+  it("keeps progress from an earlier connection when the run reconnects", async () => {
     // The pause the client owes before reopening a stream a running read points at is application
-    // time, so the test owns that clock; the endpoint stays a real loopback socket.
+    // time, so the test owns that clock; the endpoint stays a real loopback socket. The second
+    // connection replays the journal's dispatch, but the first connection's chunk is not in it.
     clockedLoopback();
     const server = await remote({
-      streams: [DISPATCH + textFrame("old-only text"), DISPATCH + textFrame("new-only text") + TERMINAL],
+      streams: [
+        DISPATCH + textFrame("old-only text") + progressFrame("tool-call"),
+        DISPATCH + textFrame("new-only text") + TERMINAL,
+      ],
       states: [
         readState({ status: "running" }),
-        // A journal entry this connection never delivered is not a second source.
+        // A journal entry no connection delivered is not a second source.
         readState({
           result: DEFAULT_RESULT,
           events: [{ event: "node_retry", data: { node_id: "never-seen" } }],
@@ -1369,14 +1384,94 @@ describe("monitor display", () => {
       result: DEFAULT_RESULT,
     });
 
-    expect(texts(snapshots)).toEqual(["old-only text", "new-only text"]);
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "text", node: "analysis", text: "old-only text" },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+      },
       { type: "text", node: "analysis", text: "new-only text" },
     ]);
     expect(JSON.stringify(snapshots)).not.toContain("never-seen");
     expect(streamRequests(server)).toHaveLength(2);
     expect(streamRequests(server).map((entry) => entry.lastEventId)).toEqual([undefined, undefined]);
+  });
+
+  it("sends the definitions a composed run calls, and shows its child visits inside that call", async () => {
+    // The one seam the two halves of composition meet at: the graph that travels with what it calls
+    // creates the run whose frames name the call address they were made inside. Sent and answered over
+    // one socket, so a pass means the bundle the run went out with is the run whose rows get grouped.
+    const caller = {
+      name: "build_issue",
+      description: "Composed root",
+      entry_node: "call-0",
+      nodes: [{ id: "call-0", workflow: "simple_builder" }],
+      edges: [],
+      endpoint: "release",
+    };
+    const called = {
+      name: "simple_builder",
+      description: "Build with TDD",
+      entry_node: "implement",
+      nodes: [{ id: "implement", params: { task_description: "{{task_description}}" } }],
+      edges: [],
+      endpoint: "release",
+    };
+    // The child's address is the call node's own id joined to the child node's, and its frames name the
+    // call as their scope; the root's name no scope, exactly as the engine stamps them. One visit
+    // identity per node the run named, carried by every frame of that visit.
+    const callVisit: FrameVisit = { dispatch: 6 };
+    const childVisit: FrameVisit = { scope: "call-0", dispatch: 7 };
+    const stream =
+      addressed(lifecycle("node_dispatched", "call-0"), "call-0", callVisit) +
+      addressed(lifecycle("node_dispatched", "call-0.implement"), "call-0.implement", childVisit) +
+      addressed(progressFrame("tool-call", undefined, "call-0.implement"), "call-0.implement", childVisit) +
+      addressed(lifecycle("node_complete", "call-0.implement"), "call-0.implement", childVisit) +
+      addressed(lifecycle("node_complete", "call-0"), "call-0", callVisit) +
+      TERMINAL;
+    const server = await remote({ streams: [stream] });
+    const run = await client(server.url);
+    const watch = watcher();
+
+    await run.create({ prompt: "Build the issue", definition: caller, definitions: { simple_builder: called } });
+    const settled = run.monitor(server.run, watch.view);
+
+    await expect(settled).resolves.toEqual({ status: "completed", result: DEFAULT_RESULT });
+    // Each definition travels as authored, and neither one's endpoint selector follows the run: only the
+    // root's selects an endpoint, and it was already resolved to this socket.
+    const { endpoint: _callerSelector, ...callerGraph } = caller;
+    const { endpoint: _calledSelector, ...calledGraph } = called;
+    expect(createBody(server)).toEqual({
+      prompt: "Build the issue",
+      workflow_config: callerGraph,
+      workflow_definitions: { simple_builder: calledGraph },
+    });
+
+    const items = watch.snapshots.at(-1)!;
+    // The call's own visit is the section the visits made inside it name, and each visit keeps its own
+    // answer: the captured `node_complete` payload carries its node's stored result, so the call's reply
+    // and its child's are the same words landing in two different places. Placement comes from the
+    // identity each frame carried, not from the rows sitting next to each other.
+    expect(spelled(items)).toEqual([
+      { type: "node-status", node: "call-0", status: "completed", sectionId: 0 },
+      { type: "text", node: "call-0", text: RECORDED.nodeResult, sectionId: 0 },
+      { type: "node-status", node: "call-0.implement", status: "completed", section: 0 },
+      {
+        type: "activity",
+        node: "call-0.implement",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+        section: 0,
+      },
+      { type: "text", node: "call-0.implement", text: RECORDED.nodeResult, section: 0 },
+    ]);
+    // The details view's rows for those entries: the call opens a section (a `call` row, not a node's),
+    // its child's visit is shown inside it, and the call's own answer closes the section. Wording and
+    // colour are the rows' own tests' to pin; which rows group is this one's.
+    expect(detailRows(items).map((row) => row.kind)).toEqual(["call", "node", "tool", "text", "text"]);
   });
 });
 
@@ -1408,12 +1503,13 @@ describe("monitor reconcile", () => {
   });
 
   it("settles once and shows one status line per node however often the frames are delivered", async () => {
-    // One journal, delivered twice: the terminal frame arrives live on the first connection, GET
-    // answers `running`, and the next connection replays the whole journal, terminal included.
-    const journal = DISPATCH + textFrame("Visible progress") + TERMINAL;
+    // The durable frames, delivered twice: the terminal frame arrives live on the first connection,
+    // GET answers `running`, and the next connection replays the journal, terminal included. The raw
+    // chunk is ephemeral, so only the first connection carries it.
+    const journal = DISPATCH + TERMINAL;
     clockedLoopback();
     const server = await remote({
-      streams: [journal, journal],
+      streams: [DISPATCH + textFrame("Visible progress") + TERMINAL, journal],
       states: [readState({ status: "running" }), readState({ result: DEFAULT_RESULT })],
     });
     const run = await client(server.url);
@@ -1428,11 +1524,11 @@ describe("monitor reconcile", () => {
     expect(readRequests(server)).toHaveLength(2);
     // A replayed frame rebuilds the lines of its own connection; none of them is a second one.
     for (const snapshot of snapshots) {
-      expect(snapshot.filter((item) => item.type === "node-status")).toEqual([
+      expect(spelled(snapshot.filter((item) => item.type === "node-status"))).toEqual([
         { type: "node-status", node: "analysis", status: "dispatched" },
       ]);
     }
-    expect(snapshots.at(-1)).toEqual([
+    expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "Visible progress" },
     ]);

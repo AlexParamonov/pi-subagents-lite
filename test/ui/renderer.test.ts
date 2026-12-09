@@ -7,6 +7,7 @@ import { defaultTheme } from "../mock-utils.js";
 /* ------------------------------------------------------------------ */
 
 const renderedTextRows: string[] = [];
+const markdownSources: string[] = [];
 
 vi.mock("@earendil-works/pi-tui", () => ({
   Container: class {
@@ -29,6 +30,11 @@ vi.mock("@earendil-works/pi-tui", () => ({
       renderedTextRows.push(text);
     }
   },
+  Markdown: class {
+    constructor(text: string) {
+      markdownSources.push(text);
+    }
+  },
   Box: class {
     constructor(_paddingX?: number, _paddingY?: number) {}
     children: Component[] = [];
@@ -41,6 +47,7 @@ vi.mock("@earendil-works/pi-tui", () => ({
 
 beforeEach(() => {
   renderedTextRows.length = 0;
+  markdownSources.length = 0;
 });
 
 vi.mock("../../src/shell.js", () => ({
@@ -296,6 +303,22 @@ describe("renderSubagentResult — a run with no usage accounting", () => {
     renderSubagentResult(workflowNudge("completed"), { expanded: false }, defaultTheme, SHOW_COST);
 
     expect(renderedText()).toContain("two findings, one nit");
+  });
+});
+
+describe("renderAgentToolResult — final answer", () => {
+  it("strips terminal control sequences before markdown parses the expanded foreground answer", () => {
+    renderAgentToolResult(
+      {
+        content: [{ type: "text", text: "**bold**\u001b[31m finding" }],
+        details: { description: "Review the diff", turnCount: 2 },
+      },
+      { expanded: true },
+      defaultTheme,
+      SHOW_COST,
+    );
+
+    expect(markdownSources).toEqual(["**bold** finding"]);
   });
 });
 

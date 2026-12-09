@@ -177,6 +177,7 @@ function run(
       name: "audit",
       endpoint: ENDPOINT,
       definition: { name: "audit", nodes: [] },
+      definitions: {},
       prompt: "Review changes",
       workspace: "/srv/checkout",
       toolCallId: "call-1",
@@ -396,7 +397,7 @@ describe("a foreground run's record and result", () => {
     expect(text(result)).toContain("validator rejected the diff");
     const record = manager.listAgents()[0];
     expect(record.lifecycle.status).toBe("error");
-    expect(record.error).toBe("Workflow run failed: validator rejected the diff");
+    expect(record.error).toBe(`Workflow run failed: validator rejected the diff (workflow_id ${REMOTE_ID})`);
     expect(record.result).toBeUndefined();
   });
 
@@ -433,8 +434,8 @@ describe("a foreground run's record and result", () => {
 
       const result = await pending;
 
-      expect(text(result)).toBe(`Workflow run failed: ${published}`);
-      expect(manager.listAgents()[0].error).toBe(`Workflow run failed: ${published}`);
+      expect(text(result)).toBe(`Workflow run failed: ${published} (workflow_id ${REMOTE_ID})`);
+      expect(manager.listAgents()[0].error).toBe(`Workflow run failed: ${published} (workflow_id ${REMOTE_ID})`);
     });
   }
 
@@ -508,7 +509,7 @@ describe("a foreground run's record and result", () => {
     expect(text(result)).toContain("the journal was never written");
     const record = manager.listAgents()[0];
     expect(record.lifecycle.status).toBe("error");
-    expect(record.error).toBe("Workflow run was interrupted: the journal was never written");
+    expect(record.error).toBe(`Workflow run was interrupted: the journal was never written (workflow_id ${REMOTE_ID})`);
     expect(record.result).toBeUndefined();
   });
 
@@ -804,6 +805,29 @@ describe("the live view", () => {
     await pending;
   });
 
+  it("keeps a call's section keys on the record, so the details view can still gather the visits inside it", async () => {
+    const manager = new AgentManager();
+    const client = fakeClient();
+
+    const pending = run(client, manager);
+    const view = await started(client);
+    view.onUpdate([
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "Inspecting the repository", section: 0 },
+    ]);
+
+    // The view the sanitizer hands the record is what its details view reads: keys dropped here would
+    // silently flatten a composed run back into one flat list of nodes.
+    expect(manager.listAgents()[0]!.workflow?.items).toEqual([
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "Inspecting the repository", section: 0 },
+    ]);
+    client.settleMonitor({ status: "completed", result: DECLARED });
+    await pending;
+  });
+
   it("keeps the endpoint's key and its control sequences out of the items it keeps", async () => {
     const manager = new AgentManager();
     const client = fakeClient();
@@ -811,16 +835,53 @@ describe("the live view", () => {
     const pending = run(client, manager, { endpoint: WITH_KEY });
     const view = await started(client);
     view.onUpdate([
-      { type: "node-status", node: `node-${KEY}`, status: "dispatched" },
-      { type: "activity", node: "analysis", activity: `read\u001b[?25l_file` },
+      {
+        type: "node-status",
+        node: `node-${KEY}`,
+        status: "dispatched",
+        summary: `echo ${KEY}\u001b[?25l`,
+      },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: `read\u001b[?25l_file`,
+        args: { path: "src/index.ts", nested: [{ [KEY]: `echo ${KEY}\u001b[?25l`, limit: 0 }] },
+      },
       { type: "text", node: "analysis", text: `echo of ${KEY}` },
+      {
+        type: "edge",
+        node: null,
+        from: `analysis-${KEY}`,
+        to: "report",
+        condition: { predicate: `gate\u001b[?25l_failed`, gate: `analysis-${KEY}`, matched: true },
+      },
     ]);
 
     expect(manager.listAgents()[0]!.workflow?.items).toEqual([
-      { type: "node-status", node: "node-[redacted]", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: "read_file" },
+      {
+        type: "node-status",
+        node: "node-[redacted]",
+        status: "dispatched",
+        summary: "echo [redacted]",
+      },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: "read_file",
+        args: { path: "src/index.ts", nested: [{ "[redacted]": "echo [redacted]", limit: 0 }] },
+      },
       { type: "text", node: "analysis", text: "echo of [redacted]" },
+      {
+        type: "edge",
+        node: null,
+        from: "analysis-[redacted]",
+        to: "report",
+        condition: { predicate: "gate_failed", gate: "analysis-[redacted]", matched: true },
+      },
     ]);
+    expect(manager.listAgents()[0]!.workflow?.progress?.find((line) => line.includes("read_file"))).toBe(
+      "  analysis tool read_file",
+    );
     client.settleMonitor({ status: "completed", result: DECLARED });
     await pending;
   });
