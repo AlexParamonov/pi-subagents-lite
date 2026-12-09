@@ -40,6 +40,7 @@ function makeRecord(fixture: FixtureRecord): AgentRecord {
       : {
           workflow: {
             name: fixture.type,
+            prompt: "audit the diff",
             remoteId: `wf-${fixture.id.slice(0, 8)}`,
             progress: [],
             ...(fixture.note ? { note: fixture.note } : {}),

@@ -158,14 +158,14 @@ const SNAPSHOT_ROWS = [
  * A live Workflow run: no session, the snapshot the monitor last published, and the watch its own
  * publish path attaches. `publish` changes the snapshot the way that path does.
  */
-function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://127.0.0.1:4100") {
+function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://127.0.0.1:4100", prompt = "") {
   const watchers = new Set<() => void>();
   const record = makeAgentRecord({
     id: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
     display: { type: "audit" as AgentRecord["display"]["type"], description },
     lifecycle: { status: "running", startedAt: 1000, started: true },
     execution: { settled: false, settlementCount: 0 },
-    workflow: { name: "audit", remoteId: "wf-remote-1", progress: ["analysis dispatched"], items },
+    workflow: { name: "audit", remoteId: "wf-remote-1", prompt, progress: ["analysis dispatched"], items },
   });
   record.execution.watchSnapshot = (onChange) => {
     watchers.add(onChange);
@@ -194,6 +194,16 @@ function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://
 function sessionRecord(messages: unknown[] = [{ role: "user", content: "review the diff" }]): AgentRecord {
   const session = asAgentSession({ messages, subscribe: () => () => {} });
   return makeAgentRecord({ execution: { settled: false, settlementCount: 0, session: session as AgentSession } });
+}
+
+/** How the shared viewer paints an agent's first user message, to compare a run's entry against. */
+async function agentFirstMessageRows(prompt: string): Promise<string[]> {
+  const opened = openRecordDetails(uiWith(paint.theme), sessionRecord([{ role: "user", content: prompt }]));
+  const rows = contentRows();
+  // An agent's single message is one entry, so comparing against it cannot pass on an empty slice.
+  expect(rows).toHaveLength(1);
+  await opened;
+  return rows;
 }
 
 beforeEach(() => {
@@ -250,6 +260,35 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
 
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
+    await opened;
+  });
+
+  it("shows the run's prompt first, as the viewer paints an agent's first user message", async () => {
+    const prompt = "Review the diff, then summarise";
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(SNAPSHOT, undefined, prompt).record);
+    const rows = contentRows();
+    const agentRows = await agentFirstMessageRows(prompt);
+
+    expect(rows.slice(0, agentRows.length)).toEqual(agentRows);
+    expect(rows.slice(agentRows.length)).toEqual(SNAPSHOT_ROWS);
+    await opened;
+  });
+
+  it("keeps the prompt first and once when a snapshot or settlement rebuilds the rows", async () => {
+    const prompt = "Review the diff, then summarise";
+    const promptRows = await agentFirstMessageRows(prompt);
+    const run = liveRun(SNAPSHOT, undefined, prompt);
+    const opened = openRecordDetails(uiWith(paint.theme), run.record);
+    contentRows();
+    requestRender.mockClear();
+
+    await repainted(() => run.publish([{ type: "node-status", node: "analysis", status: "completed" }]));
+    expect(requestRender).toHaveBeenCalled();
+    const rebuilt = [...promptRows, " ✓ analysis completed"];
+    expect(contentRows()).toEqual(rebuilt);
+
+    await repainted(() => run.settle("completed"));
+    expect(contentRows()).toEqual(rebuilt);
     await opened;
   });
 

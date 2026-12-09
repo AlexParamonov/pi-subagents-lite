@@ -107,9 +107,16 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
   failed: "failed",
 };
 
-/** What the record has to show: the run's rows as the conversation they are, and its failure reason last. */
+/** What the record has to show: the prompt the run was launched with as its first user message, the
+ * run's rows as the conversation they are, and its failure reason last. */
 function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
+  const entries = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
+  const prompt = record.workflow?.prompt;
+  // The run has no session, so the frozen prompt is its first user message, painted as a session's is.
+  // A blank one is no message: an entry that paints nothing would still silence the waiting line.
+  const rows: TranscriptEntry[] = prompt?.trim()
+    ? [{ role: "user", content: prompt, timestamp: 0 }, ...entries]
+    : entries;
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {

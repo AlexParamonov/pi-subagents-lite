@@ -147,6 +147,7 @@ export function makeWorkflowRun(id: string, opts?: { note?: string; progress?: s
     execution: { settled: false, settlementCount: 0 },
     workflow: {
       name: "audit",
+      prompt: "audit the diff",
       remoteId: `wf-${id}`,
       progress: opts?.progress ?? [],
       ...(opts?.note ? { note: opts.note } : {}),

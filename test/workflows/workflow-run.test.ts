@@ -341,8 +341,9 @@ describe("a foreground run's record and result", () => {
     const manager = new AgentManager();
     const client = fakeClient();
     const shown = showPublished();
+    const prompt = "Review the diff, then summarise";
 
-    const pending = run(client, manager, { onUpdate: shown.publish });
+    const pending = run(client, manager, { prompt, onUpdate: shown.publish });
     const view = await started(client);
     view.onUpdate([{ type: "node-status", node: "analysis", status: "completed" }]);
     client.settleMonitor({ status: "completed", result: DECLARED });
@@ -358,6 +359,7 @@ describe("a foreground run's record and result", () => {
     expect(record.error).toBeUndefined();
     expect(record.workflow).toEqual({
       name: "audit",
+      prompt,
       remoteId: REMOTE_ID,
       progress: ["\u2713 analysis completed"],
       items: [{ type: "node-status", node: "analysis", status: "completed" }],

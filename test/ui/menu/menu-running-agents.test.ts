@@ -273,6 +273,7 @@ describe("buildAgentActionsList — a workflow run", () => {
       error: "",
       workflow: {
         name: "audit",
+        prompt: "audit the diff",
         remoteId: "wf-1",
         progress: [],
         note: "Workflow run test-id-1 is still running remotely. Its state is unknown after 5 observations.",
