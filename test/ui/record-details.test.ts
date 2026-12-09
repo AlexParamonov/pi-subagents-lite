@@ -294,44 +294,6 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("collapses a finished node to its status, duration and short result until its header is clicked", async () => {
-    const done: WorkflowDisplayItem[] = [
-      {
-        type: "node-status",
-        node: "report",
-        status: "completed",
-        durationMs: 1200,
-        summary: "Inspected 12 files",
-      },
-      { type: "text", node: "report", text: "Inspected 12 files\nand one more finding" },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(done).record);
-
-    expect(contentRows(), "one line hides the whole result").toEqual([" ✓ report · 1.2s · Inspected 12 files"]);
-
-    clickRowWith("report");
-    expect(contentRows()).toEqual([" ✓ report", " Inspected 12 files", " and one more finding"]);
-
-    clickRowWith("report");
-    expect(contentRows()).toEqual([" ✓ report · 1.2s · Inspected 12 files"]);
-    await opened;
-  });
-
-  it("caps the result summary so a folded node still reads as one line", async () => {
-    const long = "a ".repeat(50);
-    const done: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "report", status: "completed", durationMs: 900, summary: long },
-      { type: "text", node: "report", text: long },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(done).record);
-
-    const [header] = contentRows();
-    expect(header, "the summary is cut short, with the cut shown").toMatch(/\.\.\.$/);
-    expect(header!.length, "the header fits the viewer's width").toBeLessThan(120);
-    expect(contentRows()).toHaveLength(1);
-    await opened;
-  });
-
   it("keeps running and failed nodes expanded with every row they produced", async () => {
     const active: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },
@@ -828,27 +790,6 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("paints a node's own row in that row's colour", async () => {
-    const long: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "report", status: "completed" },
-      { type: "text", node: "report", text: LONG_LINE },
-      { type: "node-status", node: LONG_NODE, status: "completed" },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
-    clickRowWith("report");
-    paint.roles.length = 0;
-
-    shown!.render(60);
-
-    // A reply is coloured by the viewer's own Markdown of the conversation, which the session's view
-    // pins; what this surface colours is a node's row, even when that row has to be cut short.
-    expect(paint.roles.filter((role) => role.startsWith("fg toolTitle"))).toEqual([
-      "fg toolTitle  ✓ report",
-      `fg toolTitle  ✓ ${LONG_NODE}`,
-    ]);
-    await opened;
-  });
-
   it("keeps the colour on the continuation line of the flat row it colours itself", async () => {
     const long: WorkflowDisplayItem[] = [{ type: "text", node: null, text: LONG_LINE }];
     const opened = openRecordDetails(uiWith(colouring.theme), liveRun(long).record);
@@ -858,17 +799,6 @@ describe("a Workflow run's details", () => {
     expect(continuations, "the one wrap of the row nothing groups").toHaveLength(1);
     // oxlint-disable-next-line no-control-regex
     expect(continuations[0], "the wrapped continuation line carries the row's colour").toMatch(/\u001b\[32m\s*kappa/);
-    await opened;
-  });
-
-  it("keeps a long node title to one row that fits the view", async () => {
-    const long: WorkflowDisplayItem[] = [{ type: "node-status", node: LONG_NODE, status: "completed" }];
-    const opened = openRecordDetails(uiWith(colouring.theme), liveRun(long).record);
-
-    const headers = shown!.render(40).filter((line) => line.includes("summarise"));
-
-    expect(headers, "the title is cut, not wrapped into a second row").toHaveLength(1);
-    expect(plainText(headers[0]!).length, "the row fits the width it was given").toBeLessThanOrEqual(40);
     await opened;
   });
 

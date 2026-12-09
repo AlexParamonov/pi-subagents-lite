@@ -1,6 +1,6 @@
 /**
- * record-details-source.test.ts — The transcript source `openRecordDetails` hands the viewer,
- * captured at its constructor seam. Spacing is a property of that source, not of painted copy.
+ * record-details-source — the transcript source `openRecordDetails` hands its viewer, captured there.
+ * Spacing and folding ownership are properties of that source, not of painted copy.
  */
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -21,8 +21,8 @@ vi.mock("../../src/ui/conversation-viewer.ts", () => ({
 
 const items: WorkflowDisplayItem[] = [
   { type: "node-status", node: "first", status: "dispatched" },
-  { type: "node-status", node: "second", status: "completed" },
-  { type: "text", node: "second", text: "an answer between the rows" },
+  { type: "text", node: "first", text: "a reply" },
+  { type: "activity", node: "first", activity: "read_file" },
   { type: "node-status", node: "build", status: "completed", sectionId: 0 },
   { type: "node-status", node: "build.child", status: "completed", section: 0 },
 ];
@@ -37,7 +37,7 @@ const ui = {
 } as unknown as ExtensionUIContext;
 
 describe("a Workflow run's transcript source", () => {
-  it("puts the prompt first, pads non-foldable rows, and leaves call headers unpadded", async () => {
+  it("puts the prompt first and pads node and tool rows but not call headers", async () => {
     const { openRecordDetails } = await import("../../src/ui/record-details.js");
     await openRecordDetails(
       ui,
@@ -47,12 +47,13 @@ describe("a Workflow run's transcript source", () => {
     );
 
     const entries = captured.source!.messages;
-    const blank = (entry: TranscriptEntry) => entry.role === "row" && entry.text === "";
+    const shape = entries
+      .map((entry: TranscriptEntry) => (entry.role === "row" && entry.text === "" ? "-" : "x"))
+      .join("");
     const call = entries.findIndex((entry) => entry.role === "node" && entry.foldable === true);
 
     expect(entries[0]).toMatchObject({ role: "user", content: "Review the diff" });
-    // Prompt, node, blank, node, blank, reply, call header, blank, child node, blank.
-    expect(entries.map((entry) => (blank(entry) ? "-" : "x")).join("")).toBe("xx-x-xx-x-");
-    expect(blank(entries[call - 1]!)).toBe(false);
+    expect(shape).toBe("xx-x-xx-x-");
+    expect(entries[call - 1]).not.toMatchObject({ role: "row", text: "" });
   });
 });

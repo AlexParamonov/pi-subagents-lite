@@ -1,6 +1,5 @@
 /**
- * viewer-interaction-behavior.test.ts — Toggling and status colour through the viewer's public
- * render, mouse and key seams; assertions are about visibility and matching paint, not copy.
+ * viewer-interaction — folding and tool-result status through the viewer's public render and input seams.
  */
 import { describe, expect, it } from "vite-plus/test";
 import type { TUI } from "@earendil-works/pi-tui";
@@ -87,7 +86,7 @@ describe("a call section in the shared viewer", () => {
 });
 
 describe("a Workflow run's tool rows", () => {
-  it("inherit the same success and failure paint as a session's tool results", () => {
+  it("inherit the success and failure paint of a session's tool results", () => {
     const session = (isError: boolean): TranscriptEntry[] => [
       ...asAgentSession({
         messages: [
