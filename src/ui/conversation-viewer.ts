@@ -157,6 +157,8 @@ export interface TranscriptNode {
   durationMs?: number;
   /** The first line of what the node answered with, when it answered. */
   summary?: string;
+  /** A call section folds the visits made inside it; an ordinary node's body does not. */
+  foldable?: boolean;
 }
 
 /**
@@ -174,8 +176,9 @@ interface ToolBlock {
   id: string;
   start: number;
   end: number;
-  /** A node header folds its own body; a tool call expands only its result. */
+  /** A node header folds its own body; a run row unfolds the calls it summarized. */
   node?: true;
+  run?: true;
 }
 
 /** The background a node's row gets: the same three a call row is painted on. */
@@ -256,7 +259,7 @@ function codemodeDuration(ms: number | undefined): string {
 type CompactEntry =
   | { kind: "rows"; rows: string[]; blocks: ToolBlock[] }
   | { kind: "normal-call" | "compact-call"; call: ToolCall; cachedBlock?: string[] }
-  | { kind: "run"; calls: ToolCall[] };
+  | { kind: "run"; id: string; calls: ToolCall[] };
 
 /**
  * One message's cached paint: `rows` is everything it paints outside its calls, `blocks` the click
@@ -339,12 +342,16 @@ export class ConversationViewer implements Component {
   private toolsExpanded = false;
   /** Per-call state set by clicking a call; wins over the global flag until that flag flips (as in pi). */
   private expandedByCall = new Map<string, boolean>();
+  /** Runs a reader opened by clicking their summary row. */
+  private expandedRuns = new Set<string>();
   /** Per-node state set by clicking a header or pressing the toggle; finished starts folded. */
   private expandedByNode = new Map<string, boolean>();
   /** The node whose header the reader last clicked, for the keyboard toggle. */
   private focusedNodeId: string | undefined;
   /** State of the nodes in the current transcript, needed to know a fold's default. */
   private nodeStates = new Map<string, TranscriptNodeState>();
+  /** Entries a folded header would take off screen, by node id. */
+  private hiddenCounts = new Map<string, number>();
   /** Clickable (settled) tool blocks and node headers in `cachedHistoryLines` coordinates. */
   private toolBlocks: ToolBlock[] = [];
   /** The node headers among `toolBlocks`, for the keyboard toggle's current node. */
@@ -543,6 +550,7 @@ export class ConversationViewer implements Component {
     if (expanded === this.toolsExpanded) return;
     this.toolsExpanded = expanded;
     this.expandedByCall.clear();
+    this.expandedRuns.clear();
     this.messageCache.clear();
     this.cachedHistoryLines = undefined;
   }
@@ -646,12 +654,19 @@ export class ConversationViewer implements Component {
    */
   private renderNodeRow(node: TranscriptNode, width: number, blocks: ToolBlock[]): string[] {
     const expanded = this.isNodeExpandedById(node.id);
+    const hidden = node.foldable && !expanded ? (this.hiddenCounts.get(node.id) ?? 0) : 0;
     const parts = [node.title];
     const duration = node.durationMs === undefined ? undefined : formatToolDuration(node.durationMs);
     if (duration) parts.push(duration);
     const summary = node.summary === undefined ? undefined : plainText(node.summary).replace(/\s+/g, " ").trim();
     if (summary) parts.push(truncateToWidth(summary, NODE_SUMMARY_WIDTH));
-    const rows = this.callRows(` ${expanded ? node.title : parts.join(" · ")} `, NODE_STATE_BG[node.state], width);
+    const note = hidden > 0 ? ` (${hidden} hidden)` : "";
+    const marker = node.foldable ? `${expanded ? "\u25be" : "\u25b8"} ` : "";
+    const rows = this.callRows(
+      ` ${marker}${expanded ? node.title : parts.join(" · ")}${note} `,
+      NODE_STATE_BG[node.state],
+      width,
+    );
     blocks.push({ id: node.id, start: 0, end: rows.length, node: true });
     return rows;
   }
@@ -789,6 +804,11 @@ export class ConversationViewer implements Component {
     if (block.node) {
       this.focusedNodeId = block.id;
       this.toggleNode(block.id);
+    } else if (block.run) {
+      if (this.expandedRuns.has(block.id)) this.expandedRuns.delete(block.id);
+      else this.expandedRuns.add(block.id);
+      this.messageCache.clear();
+      this.cachedHistoryLines = undefined;
     } else {
       this.expandedByCall.set(block.id, !this.isCallExpanded(block.id));
       this.messageCache.clear();
@@ -808,11 +828,27 @@ export class ConversationViewer implements Component {
     return (onScreen.length > 0 ? onScreen : this.nodeBlocks).at(-1)?.id;
   }
 
-  /** Fold or unfold one visit; the map holds only choices that differ from its state's default. */
+  /** Fold or unfold one visit; opening a call opens the visits nested inside it too. */
   private toggleNode(id: string): void {
-    this.expandedByNode.set(id, !this.isNodeExpandedById(id));
+    const expanded = !this.isNodeExpandedById(id);
+    this.expandedByNode.set(id, expanded);
+    if (expanded) this.expandDescendants(id);
     this.messageCache.clear();
     this.cachedHistoryLines = undefined;
+  }
+
+  /** A reader opening a call asks for the progress inside it, not another layer of headers. */
+  private expandDescendants(id: string): void {
+    const nodes = new Map(this.source.messages.flatMap((entry) => (entry.role === "node" ? [[entry.id, entry]] : [])));
+    const parents = new Map([...nodes].map(([key, node]) => [key, node.parentId]));
+    for (const [key, node] of nodes) {
+      for (let parent = node.parentId; parent !== undefined; parent = parents.get(parent)) {
+        if (parent === id) {
+          this.expandedByNode.set(key, true);
+          break;
+        }
+      }
+    }
   }
 
   private isNodeExpandedById(id: string): boolean {
@@ -1266,7 +1302,7 @@ export class ConversationViewer implements Component {
     toolResults: Map<string, ToolResultStatus>,
   ): CompactEntry[] {
     const entries: CompactEntry[] = [];
-    let openRun: { kind: "run"; calls: ToolCall[] } | undefined;
+    let openRun: { kind: "run"; id: string; calls: ToolCall[] } | undefined;
     visible.forEach(({ entry: msg, index: msgIndex }) => {
       // In compact mode a cached message's rows hold no call rows, so they are the one answer to
       // "does this message paint visible content?": blank text and blank turns paint nothing, so they
@@ -1286,15 +1322,20 @@ export class ConversationViewer implements Component {
         } else if (openRun) {
           openRun.calls.push(call);
         } else {
-          openRun = { kind: "run", calls: [call] };
+          openRun = { kind: "run", id: `run-${msgIndex}-${position}`, calls: [call] };
           entries.push(openRun);
         }
       }
     });
     // A run of one is not a summary: it shows the call itself.
-    return entries.map((entry) =>
-      entry.kind === "run" && entry.calls.length === 1 ? { kind: "compact-call", call: entry.calls[0]! } : entry,
-    );
+    return entries.flatMap((entry): CompactEntry[] => {
+      if (entry.kind !== "run") return [entry];
+      if (entry.calls.length === 1) return [{ kind: "compact-call", call: entry.calls[0]! } satisfies CompactEntry];
+      if (this.expandedRuns.has(entry.id)) {
+        return entry.calls.map((call) => ({ kind: "compact-call", call }) satisfies CompactEntry);
+      }
+      return [entry];
+    });
   }
 
   /**
@@ -1327,7 +1368,9 @@ export class ConversationViewer implements Component {
         continue;
       }
       if (entry.kind === "run") {
+        const start = lines.length;
         lines.push(...this.callRows(this.runSummaryText(entry.calls), "toolPendingBg", width));
+        toolBlocks.push({ id: entry.id, run: true, start, end: lines.length });
       } else this.appendCompactCall(entry.call, width, toolResults, lines, toolBlocks);
       lines.push("");
     }
@@ -1397,6 +1440,27 @@ export class ConversationViewer implements Component {
     return (id !== undefined ? this.expandedByCall.get(id) : undefined) ?? this.toolsExpanded;
   }
 
+  /** How many entries each folded header would take off screen, counting its whole subtree. */
+  private hiddenCountsOf(
+    messages: readonly TranscriptEntry[],
+    nodes: ReadonlyMap<string, TranscriptNode>,
+  ): Map<string, number> {
+    const counts = new Map<string, number>();
+    const parents = new Map([...nodes].map(([id, node]) => [id, node.parentId]));
+    for (const entry of messages) {
+      const owner =
+        entry.role === "node"
+          ? entry.parentId
+          : entry.role === "row" || entry.role === "turn"
+            ? entry.nodeId
+            : undefined;
+      for (let id = owner; id !== undefined; id = parents.get(id)) {
+        if (nodes.has(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
   /** Whether any header on this entry's chain of enclosing nodes is folded. */
   private hiddenByFold(
     entry: TranscriptEntry,
@@ -1419,6 +1483,7 @@ export class ConversationViewer implements Component {
       this.toolBlocks = []; // no calls on screen, so nothing to hit
       this.nodeBlocks = [];
       this.nodeStates.clear();
+      this.hiddenCounts.clear();
       return [this.theme.fg("dim", "(waiting for first message...)")];
     }
 
@@ -1448,6 +1513,7 @@ export class ConversationViewer implements Component {
       if (entry.role === "node") nodes.set(entry.id, entry);
     }
     this.nodeStates = new Map([...nodes].map(([id, node]) => [id, node.state]));
+    this.hiddenCounts = this.hiddenCountsOf(messages, nodes);
     const parents = new Map([...nodes].map(([id, node]) => [id, node.parentId]));
     const visible = messages
       .map((entry, index) => ({ entry, index }))

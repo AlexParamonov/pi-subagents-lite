@@ -529,6 +529,24 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("expands a summarized tool run when its row is clicked", async () => {
+    const calls: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+    clickRowWith("analysis completed");
+    expect(contentRows()).toEqual([" ✓ analysis completed", ` 3 tools (${RECORDED.toolName}, bash)`]);
+
+    clickRowWith("3 tools");
+
+    expect(contentRows()).toEqual([" ✓ analysis completed", ` ${RECORDED.toolName}`, " bash", ` ${RECORDED.toolName}`]);
+    expect(expandFlag.set, "the clicked run expands locally").not.toHaveBeenCalled();
+    await opened;
+  });
+
   it("shows every call itself once the reader unfolds the tool rows", async () => {
     const calls: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "completed" },
@@ -665,25 +683,36 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
-    const folded = " \u2713 call build completed (3 hidden)";
-    const header = " \u2713 call build completed";
+    const folded = " \u25b8 \u2713 call build completed (3 hidden)";
+    const header = " \u25be \u2713 call build completed";
     // The child run's rows are the conversation it was: a reply rendered, a call named.
     const inside = [" \u2713 build.review completed", " Finding", " - one", ` ${RECORDED.toolName}`];
 
     expect(contentRows(), "folded, the section is its own row, and it says what is behind it").toEqual([folded]);
 
     clickRowWith("call build completed");
-    expect(contentRows(), "the node opens onto pi's own folded section, which still says what it hides").toEqual([
-      folded,
-    ]);
+    expect(contentRows(), "opening the section shows the visits nested inside it").toEqual([header, ...inside]);
+    expect(expandFlag.set, "the section opens locally").not.toHaveBeenCalled();
+    await opened;
+  });
 
-    expandFlag.expanded = true;
-    contentRows();
-    clickRowWith("build.review completed");
-    expect(contentRows(), "unfolding the node and pi's tool rows shows the visits inside the call").toEqual([
-      header,
-      ...inside,
-    ]);
+  it("clicking a folded call header reveals its nested visits without the global fold", async () => {
+    const composed: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
+      { type: "node-status", node: "build.review", status: "completed", section: 0 },
+      { type: "text", node: "build.review", text: "**Finding**\n\n- one", section: 0 },
+      { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
+    const folded = " \u25b8 \u2713 call build completed (3 hidden)";
+    const expanded = " \u25be \u2713 call build completed";
+    const inside = [" \u2713 build.review completed", " Finding", " - one", ` ${RECORDED.toolName}`];
+
+    expect(contentRows()).toEqual([folded]);
+    clickRowWith("call build completed");
+
+    expect(contentRows()).toEqual([expanded, ...inside]);
+    expect(expandFlag.set, "the click is local to this section").not.toHaveBeenCalled();
     await opened;
   });
 
@@ -853,15 +882,16 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("offers no steering and no local stop for a remote run", async () => {
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
+  it("stops a remote run with the agent's two-press shortcut, without steering it", async () => {
+    const record = liveRun().record;
+    const opened = openRecordDetails(uiWith(paint.theme), record);
     shown!.render(120);
 
+    expect(frame()).toMatch(/\bstop\b/i);
     press("\r", "steer me\r", "s", "s");
 
     expect(mockSteer).not.toHaveBeenCalled();
-    expect(mockAbort).not.toHaveBeenCalled();
-    expect(frame()).not.toMatch(/steer|\bstop\b/i);
+    expect(mockAbort).toHaveBeenCalledWith(record.id, "user");
     await opened;
   });
 });

@@ -483,7 +483,7 @@ describe("ConversationViewer compact tool calls", () => {
     expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
   });
 
-  it("leaves a collapsed summary untouched when it is clicked", () => {
+  it("opens a collapsed summary into its calls when it is clicked", () => {
     const viewer = openCompactView([
       callsOf({ id: "t1", name: "read", args: { path: "/a.md" } }, { id: "t2", name: "grep" }),
       resultOf("t1"),
@@ -493,8 +493,8 @@ describe("ConversationViewer compact tool calls", () => {
     const [summaryRow] = rowsHolding(viewer, "2 tools");
 
     expect(contentRows(viewer)).toEqual([summary]);
-    expect(viewer.handleMouse(click(summaryRow!))).toBeUndefined();
-    expect(contentRows(viewer)).toEqual([summary]);
+    expect(viewer.handleMouse(click(summaryRow!))).toEqual({ handled: true });
+    expect(contentRows(viewer)).toEqual(["read /a.md", "grep // in ."]);
   });
 
   it("has no click target on a call that has not settled", () => {
@@ -523,7 +523,7 @@ describe("ConversationViewer compact tool calls", () => {
     const shown = () => contentRows(viewer).join("");
 
     expect(contentRows(viewer)).toEqual([`2 tools (${CUSTOM})`]);
-    expect(viewer.handleMouse(click(rowsHolding(viewer, "2 tools")[0]!))).toBeUndefined();
+    expect(viewer.handleMouse(click(rowsHolding(viewer, "2 tools")[0]!))).toEqual({ handled: true });
 
     viewer.handleInput("\x14"); // reveal thinking: the run splits into two compact rows around the block
     expect(shown()).toContain("fixture-hidden-thought");

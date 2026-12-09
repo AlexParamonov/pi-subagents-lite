@@ -4,8 +4,8 @@
  * Both surfaces reach the same viewer, shown the same way: a wide overlay over whatever opened it. A
  * session's own transcript, or a Workflow run's replies and calls as the conversation they are, with a
  * marker row for each visit to a node, each call's own visits gathered under the call, and a row for each
- * transition its graph made. A run is read-only — nothing here steers it or aborts it — and it never gets
- * a session, so no session-keyed capability switches on for it.
+ * transition its graph made. A run cannot be steered, but an active one can be stopped with the same
+ * shortcut as an agent; it never gets a session, so no session-keyed capability switches on for it.
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -28,10 +28,16 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
   const session = record.execution.session;
   if (record.workflow || (!session && !!record.error)) {
     // A run has no session; neither does a record that failed before one was created. Both are shown
-    // from the record's own rows, and only a run is folded by the reader's own tool-output flag.
+    // from the record's own rows; a run's calls fold locally, while pi's flag folds tool output.
     const expand = viewerExpandFlag({ ui });
-    const wiring: ConversationViewerOptions = record.workflow ? { toolDisplay: expand } : {};
-    return showTranscript(ui, record, (theme) => recordTranscript(record, theme, expand.isExpanded), wiring);
+    const manager = getManager();
+    const wiring: ConversationViewerOptions = record.workflow
+      ? {
+          toolDisplay: expand,
+          ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
+        }
+      : {};
+    return showTranscript(ui, record, (theme) => recordTranscript(record, theme), wiring);
   }
   if (!session) {
     throw new Error(`agent ${record.id.slice(0, SHORT_ID_LENGTH)} has nothing to show`);
@@ -61,7 +67,7 @@ function showTranscript(
   );
 }
 
-/** The record's own agent is this session's to steer and to stop; a remote run is nobody's here. */
+/** The record's own agent is this session's to steer and to stop; the workflow wiring does the run's stop. */
 function sessionWiring(ui: ExtensionUIContext, record: AgentRecord): ConversationViewerOptions {
   const manager = getManager();
   return {
@@ -75,23 +81,19 @@ function sessionWiring(ui: ExtensionUIContext, record: AgentRecord): Conversatio
  * The record's own rows as a transcript: one row per visit to a node, its entries folded under it, and
  * its failure reason last. A new snapshot replaces the rows whole, so a reconnect replaces what is shown
  * rather than appending to it; the run's publish path is what says a snapshot arrived, and what the
- * record holds now is what is rebuilt then. A call's section is folded by pi's tool-output flag, which is
- * pi's to hold, so the rows follow it every time a render asks for them.
+ * record holds now is what is rebuilt then. Call sections stay present so the viewer can fold and open
+ * them locally, independently of pi's flag for compacting tool output.
  */
-function recordTranscript(record: AgentRecord, theme: Theme, unfolded: () => boolean): TranscriptSource {
-  let expand = unfolded();
-  let rows = rowsOf(record, theme, expand);
+function recordTranscript(record: AgentRecord, theme: Theme): TranscriptSource {
+  let rows = rowsOf(record, theme);
   return {
     get messages() {
-      if (expand === unfolded()) return rows;
-      expand = unfolded();
-      rows = rowsOf(record, theme, expand);
       return rows;
     },
     // A record left by a session that ended has no run left to watch it.
     subscribe: (listener) =>
       record.execution.watchSnapshot?.(() => {
-        rows = rowsOf(record, theme, expand);
+        rows = rowsOf(record, theme);
         listener();
       }) ?? (() => {}),
   };
@@ -106,10 +108,8 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
 };
 
 /** What the record has to show: the run's rows as the conversation they are, and its failure reason last. */
-function rowsOf(record: AgentRecord, theme: Theme, unfolded: boolean): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? [], { expanded: unfolded }).map((row) =>
-    entryOf(row, theme),
-  );
+function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
+  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {
@@ -130,6 +130,15 @@ function rowsOf(record: AgentRecord, theme: Theme, unfolded: boolean): Transcrip
 function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
   switch (row.kind) {
     case "node":
+      return {
+        role: "node",
+        id: row.id,
+        ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
+        title: row.title,
+        state: NODE_STATE[row.state],
+        ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
+        ...(row.summary === undefined ? {} : { summary: row.summary }),
+      };
     case "call":
       return {
         role: "node",
@@ -137,6 +146,7 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
         ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
         title: row.title,
         state: NODE_STATE[row.state],
+        foldable: true,
         ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
         ...(row.summary === undefined ? {} : { summary: row.summary }),
       };
