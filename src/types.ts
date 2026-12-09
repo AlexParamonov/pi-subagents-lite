@@ -61,6 +61,8 @@ export interface AgentRecord {
 export interface WorkflowRunInfo {
   /** Workflow file name, as the agent selected it. */
   name: string;
+  /** The original prompt handed to the Workflow tool, frozen when the run was registered. */
+  prompt: string;
   /** The server's own run id (`workflow_id`). */
   remoteId: string;
   /**

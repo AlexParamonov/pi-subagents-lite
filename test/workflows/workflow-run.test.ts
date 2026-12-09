@@ -337,6 +337,19 @@ describe("a foreground run's record and result", () => {
     expect(client.creates).toEqual([{ prompt: "Review changes", definition: { name: "audit", nodes: [] } }]);
   });
 
+  it("freezes the original prompt on the run record", async () => {
+    const manager = new AgentManager();
+    const client = fakeClient();
+    const prompt = "Review the diff, then summarise";
+
+    const pending = run(client, manager, { prompt });
+    await started(client);
+    client.settleMonitor({ status: "completed", result: DECLARED });
+    await pending;
+
+    expect(manager.listAgents()[0]!.workflow?.prompt).toBe(prompt);
+  });
+
   it("settles with the server's terminal result, beside the progress the stream carried", async () => {
     const manager = new AgentManager();
     const client = fakeClient();
@@ -358,6 +371,7 @@ describe("a foreground run's record and result", () => {
     expect(record.error).toBeUndefined();
     expect(record.workflow).toEqual({
       name: "audit",
+      prompt: "Review changes",
       remoteId: REMOTE_ID,
       progress: ["\u2713 analysis completed"],
       items: [{ type: "node-status", node: "analysis", status: "completed" }],

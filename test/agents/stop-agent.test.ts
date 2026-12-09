@@ -41,6 +41,7 @@ function workflowRun(status: AgentStatus, note?: string): AgentRecord {
     lifecycle: { status },
     workflow: {
       name: "audit",
+      prompt: "audit the diff",
       remoteId: "wf-1",
       progress: [],
       ...(note ? { note } : {}),

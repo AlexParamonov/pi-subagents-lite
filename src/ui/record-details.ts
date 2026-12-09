@@ -109,7 +109,13 @@ const NODE_STATE: Record<WorkflowNodeStatus, TranscriptNodeState> = {
 
 /** What the record has to show: the run's rows as the conversation they are, and its failure reason last. */
 function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
+  const entries = detailRows(record.workflow?.items ?? []).map((row) => entryOf(row, theme));
+  const prompt = record.workflow?.prompt;
+  // The run's first user message is the prompt it was launched with: the same viewer entry an
+  // agent's first message gets, rebuilt with the rest so a snapshot never duplicates or drops it.
+  const rows: TranscriptEntry[] = prompt?.trim()
+    ? [{ role: "user", content: prompt, timestamp: 0 }, ...entries]
+    : entries;
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {

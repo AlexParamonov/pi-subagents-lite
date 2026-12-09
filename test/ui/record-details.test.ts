@@ -158,14 +158,14 @@ const SNAPSHOT_ROWS = [
  * A live Workflow run: no session, the snapshot the monitor last published, and the watch its own
  * publish path attaches. `publish` changes the snapshot the way that path does.
  */
-function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://127.0.0.1:4100") {
+function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://127.0.0.1:4100", prompt = "") {
   const watchers = new Set<() => void>();
   const record = makeAgentRecord({
     id: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
     display: { type: "audit" as AgentRecord["display"]["type"], description },
     lifecycle: { status: "running", startedAt: 1000, started: true },
     execution: { settled: false, settlementCount: 0 },
-    workflow: { name: "audit", remoteId: "wf-remote-1", progress: ["analysis dispatched"], items },
+    workflow: { name: "audit", remoteId: "wf-remote-1", prompt, progress: ["analysis dispatched"], items },
   });
   record.execution.watchSnapshot = (onChange) => {
     watchers.add(onChange);
@@ -250,6 +250,43 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
 
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
+    await opened;
+  });
+
+  it("shows the run's original prompt first, in the viewer's own user-message style", async () => {
+    const prompt = "Review the diff, then summarise";
+    paint.roles.length = 0;
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(SNAPSHOT, undefined, prompt).record);
+
+    const rows = contentRows();
+    expect(rows[0], "the prompt is the first entry").toBe(` ${prompt}`);
+    expect(rows.slice(1), "the snapshot follows it").toEqual(SNAPSHOT_ROWS);
+    expect(paint.roles, "the viewer paints it as a user message").toEqual(
+      expect.arrayContaining([`bg userMessageBg  ${prompt}`, `fg userMessageText  ${prompt}`]),
+    );
+    await opened;
+  });
+
+  it("keeps the prompt first and once when a newer snapshot replaces the rows", async () => {
+    const prompt = "Review the diff, then summarise";
+    const run = liveRun(SNAPSHOT, undefined, prompt);
+    const opened = openRecordDetails(uiWith(paint.theme), run.record);
+    contentRows();
+    requestRender.mockClear();
+
+    await repainted(() => run.publish([{ type: "node-status", node: "analysis", status: "completed" }]));
+    expect(requestRender).toHaveBeenCalled();
+    expect(contentRows()).toEqual([` ${prompt}`, " ✓ analysis completed"]);
+    await opened;
+  });
+
+  it("keeps the prompt first on a settled run", async () => {
+    const prompt = "Review the diff, then summarise";
+    const run = liveRun(SNAPSHOT, undefined, prompt);
+    run.settle();
+    const opened = openRecordDetails(uiWith(paint.theme), run.record);
+
+    expect(contentRows()).toEqual([` ${prompt}`, ...SNAPSHOT_ROWS]);
     await opened;
   });
 

@@ -339,7 +339,7 @@ describe("navigation key handler (createNavInputHandler)", () => {
       return makeAgentRecord({
         lifecycle: { status, startedAt: 1000, started: true, ...(status === "running" ? {} : { completedAt: 2000 }) },
         execution: { settled: false, settlementCount: 0 },
-        workflow: { name: "audit", remoteId: "wf-remote-1", items: [] },
+        workflow: { name: "audit", prompt: "audit the diff", remoteId: "wf-remote-1", items: [] },
       });
     }
 

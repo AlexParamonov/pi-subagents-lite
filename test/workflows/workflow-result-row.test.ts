@@ -47,6 +47,7 @@ function liveRecord(fixture: RunFixture): AgentRecord {
     execution: { settled: false, settlementCount: 0 },
     workflow: {
       name: "audit",
+      prompt: "audit the diff",
       remoteId: "wf-remote-1",
       ...(fixture.items ? { items: fixture.items } : {}),
       ...(fixture.note ? { note: fixture.note } : {}),

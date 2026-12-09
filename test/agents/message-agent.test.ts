@@ -175,7 +175,7 @@ describe("executeMessageAgentTool", () => {
         display: { type: "audit" },
         lifecycle: { status: "running" },
         execution: {},
-        workflow: { name: "audit", remoteId: "wf-1", progress: [] },
+        workflow: { name: "audit", prompt: "audit the diff", remoteId: "wf-1", progress: [] },
       }),
     ]);
 

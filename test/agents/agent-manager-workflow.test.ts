@@ -13,6 +13,7 @@ import { expectGatePending } from "../workflows/gate-assertions.js";
 
 const WORKFLOW: WorkflowRunInfo = {
   name: "audit",
+  prompt: "audit the diff",
   remoteId: "wf-remote-1",
 };
 
