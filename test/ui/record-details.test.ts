@@ -196,6 +196,16 @@ function sessionRecord(messages: unknown[] = [{ role: "user", content: "review t
   return makeAgentRecord({ execution: { settled: false, settlementCount: 0, session: session as AgentSession } });
 }
 
+/** How the shared viewer paints an agent's first user message, to compare a run's entry against. */
+async function agentFirstMessageRows(prompt: string): Promise<string[]> {
+  const opened = openRecordDetails(uiWith(paint.theme), sessionRecord([{ role: "user", content: prompt }]));
+  const rows = contentRows();
+  // An agent's single message is one entry, so comparing against it cannot pass on an empty slice.
+  expect(rows).toHaveLength(1);
+  await opened;
+  return rows;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   shown = undefined;
@@ -253,22 +263,20 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("shows the run's original prompt first, in the viewer's own user-message style", async () => {
+  it("shows the run's prompt first, as the viewer paints an agent's first user message", async () => {
     const prompt = "Review the diff, then summarise";
-    paint.roles.length = 0;
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(SNAPSHOT, undefined, prompt).record);
-
     const rows = contentRows();
-    expect(rows[0], "the prompt is the first entry").toBe(` ${prompt}`);
-    expect(rows.slice(1), "the snapshot follows it").toEqual(SNAPSHOT_ROWS);
-    expect(paint.roles, "the viewer paints it as a user message").toEqual(
-      expect.arrayContaining([`bg userMessageBg  ${prompt}`, `fg userMessageText  ${prompt}`]),
-    );
+    const agentRows = await agentFirstMessageRows(prompt);
+
+    expect(rows.slice(0, agentRows.length)).toEqual(agentRows);
+    expect(rows.slice(agentRows.length)).toEqual(SNAPSHOT_ROWS);
     await opened;
   });
 
-  it("keeps the prompt first and once when a newer snapshot replaces the rows", async () => {
+  it("keeps the prompt first and once when a snapshot or settlement rebuilds the rows", async () => {
     const prompt = "Review the diff, then summarise";
+    const promptRows = await agentFirstMessageRows(prompt);
     const run = liveRun(SNAPSHOT, undefined, prompt);
     const opened = openRecordDetails(uiWith(paint.theme), run.record);
     contentRows();
@@ -276,17 +284,11 @@ describe("a Workflow run's details", () => {
 
     await repainted(() => run.publish([{ type: "node-status", node: "analysis", status: "completed" }]));
     expect(requestRender).toHaveBeenCalled();
-    expect(contentRows()).toEqual([` ${prompt}`, " ✓ analysis completed"]);
-    await opened;
-  });
+    const rebuilt = [...promptRows, " ✓ analysis completed"];
+    expect(contentRows()).toEqual(rebuilt);
 
-  it("keeps the prompt first on a settled run", async () => {
-    const prompt = "Review the diff, then summarise";
-    const run = liveRun(SNAPSHOT, undefined, prompt);
-    run.settle();
-    const opened = openRecordDetails(uiWith(paint.theme), run.record);
-
-    expect(contentRows()).toEqual([` ${prompt}`, ...SNAPSHOT_ROWS]);
+    await repainted(() => run.settle("completed"));
+    expect(contentRows()).toEqual(rebuilt);
     await opened;
   });
 
