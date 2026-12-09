@@ -116,7 +116,7 @@ describe("progressLines", () => {
     ];
 
     expect(progressLines(items)).toEqual([
-      "\u25b6 analysis dispatched",
+      "analysis dispatched",
       "  analysis tool read_file",
       "  Inspecting the repository",
       "\u2717 report failed",
@@ -142,10 +142,10 @@ describe("displayRows", () => {
     ];
 
     expect(displayRows(items, markingTheme)).toEqual([
-      "accent:\u25b6 analysis dispatched",
+      "accent:analysis dispatched",
       "accent:  analysis toolOutput:tool read_file",
       "accent:  analysis  toolOutput:Inspecting the repository",
-      "warning:\u25b6 report retrying",
+      "warning:report retrying",
       "warning:  report  toolOutput:Reading it again",
       "error:\u2717 writer failed",
       "dim:\u2713 index completed",
@@ -202,13 +202,13 @@ describe("displayRows", () => {
     const plain: Theme = { fg: (_color, text) => text, bg: (_color, text) => text, bold: (text) => text };
 
     expect(progressLines(items)).toEqual([
-      "\u25b6 analysis dispatched",
+      "analysis dispatched",
       "  analysis tool read_file",
       "  Inspecting the diff.",
       "  a chunk naming no node",
     ]);
     expect(displayRows(items, plain)).toEqual([
-      "\u25b6 analysis dispatched",
+      "analysis dispatched",
       "  analysis tool read_file",
       "  analysis  Inspecting the diff.",
       "  a chunk naming no node",
@@ -227,7 +227,7 @@ describe("detailRows", () => {
     ];
 
     expect(spelledRows(detailRows(items))).toEqual([
-      { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+      { kind: "node", state: "dispatched", title: "analysis dispatched" },
       { kind: "tool", tool: "read_file" },
       { kind: "text", text: "Inspecting the diff." },
       { kind: "node", state: "completed", title: "\u2713 report completed" },
@@ -455,7 +455,7 @@ describe("a node's traffic, in the order it arrived", () => {
 
     expect(view.apply(frame)).toEqual({ lifecycle: false, reconcile: false, changed: true });
     expect(progressLines(view.snapshot())).toEqual([
-      "\u25b6 analysis dispatched",
+      "analysis dispatched",
       "  analysis compacted 12 messages (from #1, 4312 bytes, max 40000 tokens, max_messages)",
     ]);
   });
@@ -473,7 +473,7 @@ describe("a node's traffic, in the order it arrived", () => {
       { lifecycle: false, reconcile: false, changed: false },
       { lifecycle: false, reconcile: false, changed: false },
     ]);
-    expect(progressLines(view.snapshot())).toEqual(["\u25b6 analysis dispatched"]);
+    expect(progressLines(view.snapshot())).toEqual(["analysis dispatched"]);
   });
 
   it("keeps the calls of a captured progress stream between the turns they sit in", () => {
@@ -525,9 +525,9 @@ describe("the same node observed twice", () => {
         { type: "edge", node: null, from: "analysis", to: "report", condition: null },
       ]);
       expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-        { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+        { kind: "node", state: "dispatched", title: "analysis dispatched" },
         { kind: "tool", tool: "read_file", args: { path: RECORDED.toolPath } },
-        { kind: "node", state, title: `\u25b6 analysis ${word}` },
+        { kind: "node", state, title: `analysis ${word}` },
         { kind: "tool", tool: "bash", args: { path: RECORDED.toolPath } },
         { kind: "entry", line: "  analysis \u2192 report" },
       ]);
@@ -547,18 +547,18 @@ describe("the same node observed twice", () => {
     );
 
     expect(progressLines(view.snapshot())).toEqual([
-      "\u25b6 build dispatched (attempt 1)",
-      "\u25b6 build retrying (attempt 1)",
-      "\u25b6 build dispatched (attempt 2)",
-      "\u25b6 build retrying (attempt 2)",
-      "\u25b6 build dispatched (attempt 3)",
+      "build dispatched (attempt 1)",
+      "build retrying (attempt 1)",
+      "build dispatched (attempt 2)",
+      "build retrying (attempt 2)",
+      "build dispatched (attempt 3)",
     ]);
     expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 1)" },
-      { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 1)" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 2)" },
-      { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 2)" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 3)" },
+      { kind: "node", state: "dispatched", title: "build dispatched (attempt 1)" },
+      { kind: "node", state: "retry", title: "build retrying (attempt 1)" },
+      { kind: "node", state: "dispatched", title: "build dispatched (attempt 2)" },
+      { kind: "node", state: "retry", title: "build retrying (attempt 2)" },
+      { kind: "node", state: "dispatched", title: "build dispatched (attempt 3)" },
     ]);
   });
 
@@ -570,7 +570,7 @@ describe("the same node observed twice", () => {
     // Traffic outrunning the lifecycle frame is the out-of-order case, not a second visit: the node has
     // reported no state yet, so the dispatch reports its state on the section that traffic arrived in.
     expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+      { kind: "node", state: "dispatched", title: "analysis dispatched" },
       { kind: "tool", tool: "read_file", args: { path: RECORDED.toolPath } },
       { kind: "tool", tool: "bash", args: { path: RECORDED.toolPath } },
     ]);
@@ -776,17 +776,17 @@ describe("a run whose graph calls a definition", () => {
     // The two visits inside `build` arrived on either side of the root graph's own node. They belong to
     // the call by address, so they sit in its section together and the root node stays outside it.
     expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
+      { kind: "call", state: "dispatched", title: "call build dispatched" },
+      { kind: "node", state: "dispatched", title: "build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.fix dispatched" },
+      { kind: "node", state: "dispatched", title: "build.fix dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
-      { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+      { kind: "node", state: "dispatched", title: "analysis dispatched" },
       { kind: "text", text: RECORDED.fullTurnText },
     ]);
     expect(spelledRows(detailRows(view.snapshot(), { expanded: false }))).toEqual([
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (4 hidden)" },
-      { kind: "node", state: "dispatched", title: "\u25b6 analysis dispatched" },
+      { kind: "call", state: "dispatched", title: "call build dispatched (4 hidden)" },
+      { kind: "node", state: "dispatched", title: "analysis dispatched" },
       { kind: "text", text: RECORDED.fullTurnText },
     ]);
   });
@@ -812,8 +812,8 @@ describe("a run whose graph calls a definition", () => {
       { kind: "call", state: "completed", title: "\u2713 call build completed" },
       { kind: "node", state: "completed", title: "\u2713 build.review completed" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
+      { kind: "call", state: "dispatched", title: "call build dispatched" },
+      { kind: "node", state: "dispatched", title: "build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ]);
   });
@@ -830,10 +830,10 @@ describe("a run whose graph calls a definition", () => {
     );
 
     expect(spelledRows(detailRows(view.snapshot(), { expanded: true }))).toEqual([
-      { kind: "node", state: "dispatched", title: "\u25b6 build dispatched (attempt 1)" },
-      { kind: "node", state: "retry", title: "\u25b6 build retrying (attempt 1)" },
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (attempt 2)" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched (attempt 2)" },
+      { kind: "node", state: "dispatched", title: "build dispatched (attempt 1)" },
+      { kind: "node", state: "retry", title: "build retrying (attempt 1)" },
+      { kind: "call", state: "dispatched", title: "call build dispatched (attempt 2)" },
+      { kind: "node", state: "dispatched", title: "build.review dispatched (attempt 2)" },
     ]);
   });
 
@@ -853,11 +853,11 @@ describe("a run whose graph calls a definition", () => {
     // Both calls run the same definition and their inner nodes are both named `review`. The address keeps
     // them apart: these are visits inside two different sections.
     expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
+      { kind: "call", state: "dispatched", title: "call build dispatched" },
+      { kind: "node", state: "dispatched", title: "build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
-      { kind: "call", state: "dispatched", title: "\u25b6 call rebuild dispatched" },
-      { kind: "node", state: "dispatched", title: "\u25b6 rebuild.review dispatched" },
+      { kind: "call", state: "dispatched", title: "call rebuild dispatched" },
+      { kind: "node", state: "dispatched", title: "rebuild.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ]);
   });
@@ -876,8 +876,8 @@ describe("a run whose graph calls a definition", () => {
     // The transition names no node and no scope, so nothing says whose graph it belongs to: it keeps
     // today's row, shown among the run's own rows rather than guessed into the call around it.
     expect(spelledRows(detailRows(view.snapshot()))).toEqual([
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.review dispatched" },
+      { kind: "call", state: "dispatched", title: "call build dispatched" },
+      { kind: "node", state: "dispatched", title: "build.review dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
       { kind: "entry", line: "  analysis \u2192 report" },
     ]);
@@ -897,15 +897,15 @@ describe("a run whose graph calls a definition", () => {
     // `build.review` is a call too, so it opens its own section inside `build`'s, and folding the outer
     // call hides the whole tree below it: the count says how many rows are behind that one header.
     const nested = [
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched" },
-      { kind: "call", state: "dispatched", title: "\u25b6 call build.review dispatched" },
-      { kind: "node", state: "dispatched", title: "\u25b6 build.review.judge dispatched" },
+      { kind: "call", state: "dispatched", title: "call build dispatched" },
+      { kind: "call", state: "dispatched", title: "call build.review dispatched" },
+      { kind: "node", state: "dispatched", title: "build.review.judge dispatched" },
       { kind: "tool", tool: RECORDED.toolName, args: { path: RECORDED.toolPath } },
     ];
 
     expect(spelledRows(detailRows(view.snapshot()))).toEqual(nested);
     expect(spelledRows(detailRows(view.snapshot(), { expanded: false }))).toEqual([
-      { kind: "call", state: "dispatched", title: "\u25b6 call build dispatched (3 hidden)" },
+      { kind: "call", state: "dispatched", title: "call build dispatched (3 hidden)" },
     ]);
   });
 
@@ -1020,7 +1020,7 @@ describe("a frame whose name this view does not know", () => {
 
     view.apply(named(name, "analysis", { reason: "paused" }));
 
-    expect(progressLines(view.snapshot())).toEqual(["\u25b6 analysis dispatched"]);
+    expect(progressLines(view.snapshot())).toEqual(["analysis dispatched"]);
   });
 
   it("leaves a later unnamed chunk on the node the last known frame named", () => {
@@ -1111,7 +1111,7 @@ describe("a frame that only asks for the authoritative read", () => {
       view.apply(chunk("diff."));
 
       expect(effect).toEqual({ lifecycle: false, reconcile: true, changed: false });
-      expect(progressLines(view.snapshot())).toEqual(["\u25b6 analysis dispatched", "  Inspecting the diff."]);
+      expect(progressLines(view.snapshot())).toEqual(["analysis dispatched", "  Inspecting the diff."]);
     },
   );
 });

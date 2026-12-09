@@ -896,11 +896,7 @@ describe("workflow stream event admission", () => {
     await beforeEnd(followup.promise, remote.streamSocketClosed(), "a later chunk rendered on the same open stream");
     const later = await followup.promise;
 
-    expect(later.split("\n")).toEqual([
-      "\u25b6 analysis dispatched",
-      "  Inspecting the diff.",
-      "  analysis tool read_file",
-    ]);
+    expect(later.split("\n")).toEqual(["analysis dispatched", "  Inspecting the diff.", "  analysis tool read_file"]);
     expect(snapshots.every((snapshot) => !snapshot.includes("foreign-node"))).toBe(true);
     expect(remote.streamSocketsOpen()).toBe(1);
 

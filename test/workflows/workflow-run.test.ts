@@ -777,7 +777,7 @@ describe("the live view", () => {
     }
     // The later view belongs to the record, not to the call that already returned: Pi accepts no
     // update once execute is over, and the row repaints by reading the record.
-    expect(shown.views.at(-1)).toBe("\u25b6 analysis dispatched\n  Inspecting the repository");
+    expect(shown.views.at(-1)).toBe("analysis dispatched\n  Inspecting the repository");
     expect(manager.listAgents()[0]!.workflow?.progress).toEqual([
       "\u2713 analysis completed",
       "  Inspecting the repository",
@@ -990,10 +990,7 @@ describe("observation health on the record", () => {
       { type: "text", node: "analysis", text: "Inspecting the repository" },
     ]);
 
-    expect(manager.listAgents()[0]!.workflow?.progress).toEqual([
-      "\u25b6 analysis dispatched",
-      "  Inspecting the repository",
-    ]);
+    expect(manager.listAgents()[0]!.workflow?.progress).toEqual(["analysis dispatched", "  Inspecting the repository"]);
     client.settleMonitor({ status: "completed", result: DECLARED });
     await pending;
   });

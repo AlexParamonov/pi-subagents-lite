@@ -635,7 +635,7 @@ describe("foreground workflow execution", () => {
     expect(lineFor("analysis")).toMatch(/complete|finish|done|✓/i);
     expect(lineFor("report")).toMatch(/fail|error|✗/i);
     // Still in flight: the state belongs to the node, so it is not drawn as settled.
-    expect(lineFor("review")).toMatch(/dispatch|start|running|pending|active|in progress|▶|…/i);
+    expect(lineFor("review")).toMatch(/dispatch|start|running|pending|active|in progress|…/i);
     expect(lineFor("review")).not.toMatch(/complete|finish|done|fail|error|✓|✗/i);
 
     remote.releaseStream();
@@ -1006,7 +1006,7 @@ describe("foreground workflow execution", () => {
       expect(statusRows(view), "the view shows one status line for the node").toHaveLength(1);
       expect(view.split("Visible progress").length - 1, "the view shows the node's text once").toBe(1);
     }
-    expect(statusRows(snapshots[0]!)).toEqual(["\u25b6 analysis dispatched"]);
+    expect(statusRows(snapshots[0]!)).toEqual(["analysis dispatched"]);
     expect(snapshots.at(-1)!.split("\n")).toEqual(["\u2713 analysis completed", "  Visible progress"]);
     // The node already streamed its text on the first connection, so its completion result adds no
     // second row; what it carried still never reaches the text this call returns.

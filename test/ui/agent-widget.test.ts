@@ -726,7 +726,7 @@ describe("workflow run row", () => {
 
   it("shows the newest progress line while the run has no note", () => {
     manager.listAgents = () => [
-      makeWorkflowRun("w1w1w1w1", { progress: ["\u25b6 analysis dispatched", "\u2713 review done"] }),
+      makeWorkflowRun("w1w1w1w1", { progress: ["analysis dispatched", "\u2713 review done"] }),
     ];
 
     const lines = renderWidgetLines(widget);

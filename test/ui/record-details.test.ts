@@ -147,10 +147,10 @@ const SNAPSHOT: WorkflowDisplayItem[] = [
 ];
 
 const SNAPSHOT_ROWS = [
-  " ▶ analysis dispatched",
+  " analysis dispatched",
   " read_file",
   " Inspecting the diff.",
-  " ▶ report retrying",
+  " report retrying",
   "  a chunk naming no node",
 ];
 
@@ -165,7 +165,7 @@ function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://
     display: { type: "audit" as AgentRecord["display"]["type"], description },
     lifecycle: { status: "running", startedAt: 1000, started: true },
     execution: { settled: false, settlementCount: 0 },
-    workflow: { name: "audit", remoteId: "wf-remote-1", progress: ["\u25b6 analysis dispatched"], items },
+    workflow: { name: "audit", remoteId: "wf-remote-1", progress: ["analysis dispatched"], items },
   });
   record.execution.watchSnapshot = (onChange) => {
     watchers.add(onChange);
@@ -305,9 +305,9 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(active).record);
 
     expect(contentRows()).toEqual([
-      " ▶ analysis dispatched",
+      " analysis dispatched",
       " Still inspecting.",
-      " ▶ fetch retrying",
+      " fetch retrying",
       " read_file",
       " ✗ writer failed",
       " the endpoint refused it",
@@ -429,7 +429,7 @@ describe("a Workflow run's details", () => {
 
     await repainted(() => run.publish(items));
     expect(requestRender).toHaveBeenCalled();
-    expect(contentRows()).toEqual([" ▶ analysis dispatched"]);
+    expect(contentRows()).toEqual([" analysis dispatched"]);
     await opened;
   });
 
@@ -490,10 +490,10 @@ describe("a Workflow run's details", () => {
     expect(paint.roles.filter((role) => RUN_ROLES.test(role))).toEqual([
       // The row nothing groups is coloured once, as the snapshot is read; the viewer paints it as it stands.
       "fg toolOutput   a chunk naming no node",
-      "fg toolTitle  ▶ analysis dispatched",
-      "bg toolPendingBg  ▶ analysis dispatched",
-      "fg toolTitle  ▶ fetch retrying",
-      "bg toolPendingBg  ▶ fetch retrying",
+      "fg toolTitle  analysis dispatched",
+      "bg toolPendingBg  analysis dispatched",
+      "fg toolTitle  fetch retrying",
+      "bg toolPendingBg  fetch retrying",
       "fg toolTitle  ✓ report completed",
       "bg toolSuccessBg  ✓ report completed",
       "fg toolTitle  ✗ writer failed",
@@ -508,7 +508,7 @@ describe("a Workflow run's details", () => {
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
 
     clickRowWith("analysis dispatched");
-    expect(contentRows()).toEqual([" ▶ analysis dispatched", " ▶ report retrying", "  a chunk naming no node"]);
+    expect(contentRows()).toEqual([" analysis dispatched", " report retrying", "  a chunk naming no node"]);
 
     clickRowWith("analysis dispatched");
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
@@ -600,7 +600,7 @@ describe("a Workflow run's details", () => {
     expect(contentRows()).toEqual([
       " ✓ analysis completed",
       `  analysis \u2192 report (gate_passed(analysis) = true)`,
-      " ▶ report dispatched",
+      " report dispatched",
     ]);
     await opened;
   });
@@ -622,7 +622,7 @@ describe("a Workflow run's details", () => {
       " ✓ analysis completed",
       " read_file",
       "  analysis \u2192 report",
-      " ▶ analysis dispatched",
+      " analysis dispatched",
       " bash",
     ]);
     await opened;

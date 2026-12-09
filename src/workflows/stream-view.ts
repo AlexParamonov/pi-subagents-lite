@@ -469,8 +469,8 @@ function compactionNote(detail: Record<string, unknown> | null): string | undefi
 
 /** The mark and word each node lifecycle state is shown with. */
 const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string }> = {
-  dispatched: { mark: "\u25b6", word: "dispatched" },
-  retry: { mark: "\u25b6", word: "retrying" },
+  dispatched: { mark: "", word: "dispatched" },
+  retry: { mark: "", word: "retrying" },
   completed: { mark: "\u2713", word: "completed" },
   failed: { mark: "\u2717", word: "failed" },
 };
@@ -480,7 +480,7 @@ function lineFor(item: WorkflowDisplayItem): string {
   if (item.type === "node-status") {
     const status = NODE_STATUS[item.status];
     const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
-    return `${status.mark} ${node}${status.word}${attempt}`;
+    return `${status.mark ? `${status.mark} ` : ""}${node}${status.word}${attempt}`;
   }
   if (item.type === "edge") return `  ${edgeLine(item)}`;
   if (item.type === "activity") return `  ${node}tool ${item.activity}`;
@@ -742,7 +742,7 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
       return {
         kind: "call",
         state: item.status,
-        title: `${status.mark} call ${plainText(item.node)} ${status.word}${attempt}`,
+        title: `${status.mark ? `${status.mark} ` : ""}call ${plainText(item.node)} ${status.word}${attempt}`,
         ...fold,
       };
     }

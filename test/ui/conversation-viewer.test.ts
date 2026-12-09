@@ -1356,7 +1356,7 @@ describe("ConversationViewer", () => {
     it("paints the rows its source contributes, in its source's order", () => {
       const viewer = openViewer(
         makeSource([
-          { role: "row", text: "\u25b6 analysis dispatched" },
+          { role: "row", text: "analysis dispatched" },
           { role: "row", text: "  analysis tool read_file" },
           { role: "row", text: "  analysis  Inspecting the diff." },
         ]),
@@ -1364,7 +1364,7 @@ describe("ConversationViewer", () => {
       );
 
       expect(contentRows(viewer)).toEqual([
-        "\u25b6 analysis dispatched",
+        "analysis dispatched",
         "  analysis tool read_file",
         "  analysis  Inspecting the diff.",
       ]);
@@ -1380,7 +1380,7 @@ describe("ConversationViewer", () => {
       vi.useFakeTimers();
       try {
         const source = makeSource([
-          { role: "row", text: "\u25b6 analysis dispatched" },
+          { role: "row", text: "analysis dispatched" },
           { role: "row", text: "  analysis  Inspecting the diff." },
         ]);
         const viewer = openViewer(source, sessionless());
@@ -1399,7 +1399,7 @@ describe("ConversationViewer", () => {
     });
 
     it("shows no stop hint for a source it cannot stop", () => {
-      const viewer = openViewer(makeSource([{ role: "row", text: "\u25b6 analysis dispatched" }]), sessionless(), {
+      const viewer = openViewer(makeSource([{ role: "row", text: "analysis dispatched" }]), sessionless(), {
         onStop: undefined,
       });
 
