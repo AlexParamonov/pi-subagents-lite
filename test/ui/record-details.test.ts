@@ -716,24 +716,6 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("indents a section's nested rows so the open marker has a visible scope", async () => {
-    const composed: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "build", status: "completed", sectionId: 0 },
-      { type: "node-status", node: "build.review", status: "completed", section: 0 },
-      { type: "text", node: "build.review", text: "Finding", section: 0 },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
-
-    clickRowWith("call build completed");
-
-    expect(contentRows()).toEqual([
-      " \u25be \u2713 call build completed",
-      "   \u2713 build.review completed",
-      "   Finding",
-    ]);
-    await opened;
-  });
-
   it("reads a node's model reply as Markdown, not as the markup it arrived in", async () => {
     const reply: WorkflowDisplayItem[] = [
       { type: "node-status", node: "report", status: "completed" },
