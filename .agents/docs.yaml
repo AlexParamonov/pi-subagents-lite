@@ -1,0 +1,4 @@
+testing:
+  - {path: docs/testing.md, optional: true}
+standards:
+  - {path: docs/standards.md, optional: true}
