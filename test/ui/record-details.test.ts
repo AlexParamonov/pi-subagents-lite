@@ -504,6 +504,20 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("paints collapsible call headers as three-line blocks with one separator between them", async () => {
+    const calls: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "build.first", status: "completed", visit: 1, sectionId: 0 },
+      { type: "node-status", node: "build.second", status: "completed", visit: 2, sectionId: 1 },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+    const lines = contentLines();
+    const first = lines.findIndex((line) => line.includes("build.first"));
+    const second = lines.findIndex((line) => line.includes("build.second"));
+
+    expect(lines.slice(first, second + 1)).toEqual([" ▸ ✓ build.first", "", "", "", " ▸ ✓ build.second"]);
+    await opened;
+  });
+
   it("toggles a node from its own header, even when the node is still running", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
     expect(contentRows()).toEqual(SNAPSHOT_ROWS);
@@ -678,7 +692,7 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
-    const folded = " \u25b8 \u2713 build (6 hidden)";
+    const folded = " \u25b8 \u2713 build (3 hidden)";
     const header = " \u25be \u2713 build";
     // The child run's rows are the conversation it was: a reply rendered, a call named.
     const inside = ["   \u2713 build.review", "   Finding", "   - one", `   ${RECORDED.toolName}`];
@@ -699,7 +713,7 @@ describe("a Workflow run's details", () => {
       { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
-    const folded = " \u25b8 \u2713 build (6 hidden)";
+    const folded = " \u25b8 \u2713 build (3 hidden)";
     const expanded = " \u25be \u2713 build";
     const inside = ["   \u2713 build.review", "   Finding", "   - one", `   ${RECORDED.toolName}`];
 

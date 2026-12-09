@@ -688,9 +688,12 @@ export class ConversationViewer implements Component {
     const note = hidden > 0 ? ` (${hidden} hidden)` : "";
     const marker = node.foldable ? `${expanded ? "\u25be" : "\u25b8"} ` : "";
     const header = ` ${marker}${expanded ? node.title : parts.join(" · ")}${note} `;
-    const rows = this.callRows(truncateToWidth(header, Math.max(0, width - 2)), nodeBg(node.state), width);
+    const bg = nodeBg(node.state);
+    const content = this.callRows(truncateToWidth(header, Math.max(0, width - 2)), bg, width);
+    // A foldable node is a block like a tool call: a filled line above and below its own row.
+    const rows = node.foldable ? this.wrapInBg(bg, content, width) : content;
     blocks.push({ id: node.id, start: 0, end: rows.length, node: true });
-    return rows;
+    return node.foldable ? [...rows, ""] : rows;
   }
 
   /** Render one message's lines, recording the tool blocks it paints; shared by the rebuild paths. */

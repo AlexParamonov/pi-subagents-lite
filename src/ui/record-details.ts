@@ -17,7 +17,6 @@ import {
   type ConversationViewerOptions,
   type TranscriptEntry,
   type TranscriptNodeState,
-  type TranscriptRow,
   type TranscriptSource,
 } from "./conversation-viewer.ts";
 import { viewerExpandFlag, viewerPresentation, viewerToolDisplay } from "./tool-display.ts";
@@ -120,7 +119,7 @@ function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
   // A blank one is no message: an entry that paints nothing would still silence the waiting line.
   const rows: TranscriptEntry[] = [];
   if (prompt?.trim()) rows.push({ role: "user", content: prompt, timestamp: 0 });
-  rows.push(...withBreathingRoom(entries, rows.length > 0));
+  rows.push(...entries);
   // A node table stops at the last dispatch, so the reason a run settled badly has no other row here.
   if (record.error) {
     for (const line of record.error.split("\n").filter((one) => one !== "")) {
@@ -130,53 +129,6 @@ function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
   if (rows.length > 0 || isActiveRecord(record)) return rows;
   // A settled run is waiting for nothing, so its empty view says so in the record's own words.
   return [{ role: "row", text: theme.fg("dim", "(this run delivered no entries)") }];
-}
-
-/**
- * A node or tool row that cannot fold gets a blank row on each side; two of them share the one between.
- * A call header already paints its own full-width bar, and the prompt already ends in a blank row, so
- * neither gets another. The blanks carry their row's owner, so folding a call hides them with its body.
- */
-function withBreathingRoom(entries: readonly TranscriptEntry[], hasPrompt: boolean): TranscriptEntry[] {
-  const rows: TranscriptEntry[] = [];
-  for (const [index, entry] of entries.entries()) {
-    if (!needsRoom(entry)) {
-      rows.push(entry);
-      continue;
-    }
-    const owner = entryOwner(entry);
-    const afterTool = index > 0 && isToolRow(entries[index - 1]!);
-    const leading = !(hasPrompt && index === 0) && !isBlank(rows.at(-1)) && !afterTool;
-    if (leading) rows.push(blankRow(owner));
-    rows.push(entry);
-    // The viewer already ends every call block in a blank row; a node header does not.
-    if (!isToolRow(entry)) rows.push(blankRow(owner));
-  }
-  return rows;
-}
-
-function isToolRow(entry: TranscriptEntry): boolean {
-  return (
-    entry.role === "turn" && Array.isArray(entry.content) && entry.content.some((part) => part.type === "toolCall")
-  );
-}
-
-function needsRoom(entry: TranscriptEntry): boolean {
-  return entry.role === "node" ? entry.foldable !== true : isToolRow(entry);
-}
-
-function entryOwner(entry: TranscriptEntry): string | undefined {
-  if (entry.role === "node") return entry.parentId;
-  if (entry.role === "row" || entry.role === "turn") return entry.nodeId;
-  return undefined;
-}
-
-function isBlank(entry: TranscriptEntry | undefined): boolean {
-  return entry?.role === "row" && entry.text === "";
-}
-
-function blankRow(nodeId?: string): TranscriptRow {
-  return { role: "row", text: "", nodeId };
 }
 
 /**
