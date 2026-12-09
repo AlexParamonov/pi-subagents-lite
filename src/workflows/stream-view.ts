@@ -68,7 +68,7 @@ export type WorkflowDisplayItem =
       visit?: number;
       /** The server's own elapsed time for this visit, when its lifecycle frame reported one. */
       durationMs?: number;
-      /** The first line of this visit's result, for the header of a folded node. */
+      /** The last line of this visit's result, for the header of a folded node. */
       summary?: string;
     } & WorkflowItemPlacement)
   | (ToolActivity & { node: string | null } & WorkflowItemPlacement)
@@ -151,12 +151,17 @@ class NodeLines {
     return open === "" ? [...this.produced] : [...this.produced, { type: "text", text: open }];
   }
 
-  /** The first line the visit answered with, whether it streamed it or only reported it on completion. */
+  /** The last line this visit said something on, for the folded header of a run or a node. */
   summary(): string | undefined {
-    for (const item of this.items()) {
+    const items = this.items();
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index]!;
       if (item.type !== "text") continue;
-      const first = item.text.split("\n").find((line) => line.trim() !== "");
-      if (first !== undefined) return first.trim().replace(/\s+/g, " ");
+      const lines = item.text.split("\n");
+      for (let line = lines.length - 1; line >= 0; line -= 1) {
+        const text = lines[line]!.trim();
+        if (text !== "") return text.replace(/\s+/g, " ");
+      }
     }
     return undefined;
   }
@@ -467,13 +472,28 @@ function compactionNote(detail: Record<string, unknown> | null): string | undefi
   return `compacted ${compacted} messages${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
 }
 
-/** The mark and word each node lifecycle state is shown with. */
+/** The mark and word each node lifecycle state is shown with on the run's stored line. */
 const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string }> = {
   dispatched: { mark: "", word: "dispatched" },
   retry: { mark: "", word: "retrying" },
   completed: { mark: "\u2713", word: "completed" },
   failed: { mark: "\u2717", word: "failed" },
 };
+
+/** A header names the node and lets its state colour and tick or cross carry the outcome. */
+const HEADER_WORD: Record<WorkflowNodeStatus, string> = {
+  dispatched: "",
+  retry: "retrying",
+  completed: "",
+  failed: "failed",
+};
+
+function headerTitle(node: string, status: WorkflowNodeStatus, attempt?: number): string {
+  const { mark } = NODE_STATUS[status];
+  const word = HEADER_WORD[status];
+  const suffix = attempt === undefined ? "" : ` (attempt ${attempt})`;
+  return `${mark ? `${mark} ` : ""}${plainText(node)}${word ? ` ${word}` : ""}${suffix}`;
+}
 
 function lineFor(item: WorkflowDisplayItem): string {
   const node = item.node === null ? "" : `${item.node} `;
@@ -612,12 +632,20 @@ export interface WorkflowDetailOptions {
 }
 
 /** The rows of one entry of the display order, and the sections nested among them. */
-type Entry = WorkflowDetailRow | Section;
+type Entry = WorkflowDetailRow | Section | EdgeEntry;
+
+/** A graph transition kept aside until the call it leads to is placed, so it never lands under that call. */
+interface EdgeEntry {
+  row: WorkflowDetailRow;
+  to: string;
+}
 
 /** One call visit: its own header and answer, and everything the visits inside it produced. */
 interface Section {
   /** The call's own state row, spelled as the header of its section. */
   header?: Extract<WorkflowDetailRow, { kind: "call" }>;
+  /** The address the frames named for the call this section opens. */
+  callNode?: string;
   /** What the call itself produced: the answer it came back with, which is no part of the child run. */
   readonly own: WorkflowDetailRow[];
   /** The rows of the visits made inside this call, in the order they arrived. */
@@ -625,6 +653,7 @@ interface Section {
 }
 
 const isSection = (entry: Entry): entry is Section => "inner" in entry;
+const isEdge = (entry: Entry): entry is EdgeEntry => "row" in entry;
 
 /**
  * The rows a run's details view shows: one per visit to a node that reported a state, then the replies
@@ -663,7 +692,7 @@ export function detailRows(
     // A transition the graph made names no node, so it sits in no visit and in no call's section: it shows
     // among the rows it reached this connection between, as it always did.
     if (item.type === "edge") {
-      root.push(row);
+      root.push({ row, to: item.to });
       return;
     }
     if (item.sectionId === undefined) {
@@ -674,14 +703,27 @@ export function detailRows(
     // A call's own state row is the section's header, wherever its frame reached this connection; a call
     // that reported no state still shows what ran inside it and what it answered with, under no header.
     // A later status for the same visit updates its header; only another call's row belongs in the body.
-    if (row.kind === "call" && (section.header === undefined || section.header.id === row.id)) section.header = row;
-    else section.own.push(row);
+    if (row.kind === "call" && (section.header === undefined || section.header.id === row.id)) {
+      section.header = row;
+      section.callNode = item.node ?? undefined;
+    } else section.own.push(row);
   });
+
+  const callNodes = new Set(
+    [...sections.values()].flatMap((section) => (section.callNode === undefined ? [] : [section.callNode])),
+  );
+  const pending = new Map<string, EdgeEntry[]>();
+  const ordered = placeEdges(root, callNodes, pending);
+  for (const waiting of pending.values()) ordered.push(...waiting.map((edge) => edge.row));
 
   const rows: WorkflowDetailRow[] = [];
   const emit = (entries: readonly Entry[], owner?: string): void => {
     let current = owner;
     for (const entry of entries) {
+      if (isEdge(entry)) {
+        rows.push(entry.row);
+        continue;
+      }
       if (!isSection(entry)) {
         if (entry.kind === "node" || entry.kind === "call") {
           rows.push(owner === undefined ? entry : { ...entry, parentId: owner });
@@ -708,8 +750,41 @@ export function detailRows(
       current = owner;
     }
   };
-  emit(root);
+  emit(ordered);
   return rows;
+}
+
+/**
+ * Move each graph transition in front of the call header it leads to. The frame names no call and can
+ * arrive after the call's own frames, so placement is by the destination address, not by arrival.
+ */
+function placeEdges(
+  entries: readonly Entry[],
+  callNodes: ReadonlySet<string>,
+  pending: Map<string, EdgeEntry[]>,
+): Entry[] {
+  const held = new Map<string, EdgeEntry[]>();
+  for (const entry of entries) {
+    if (!isEdge(entry) || !callNodes.has(entry.to)) continue;
+    held.set(entry.to, [...(held.get(entry.to) ?? []), entry]);
+  }
+  for (const [to, edges] of held) pending.set(to, [...(pending.get(to) ?? []), ...edges]);
+
+  const placed: Entry[] = [];
+  for (const entry of entries) {
+    if (isEdge(entry)) {
+      if (!callNodes.has(entry.to)) placed.push(entry);
+      continue;
+    }
+    if (isSection(entry)) {
+      const waiting = entry.callNode === undefined ? [] : (pending.get(entry.callNode) ?? []);
+      if (entry.callNode !== undefined) pending.delete(entry.callNode);
+      placed.push(...waiting, { ...entry, inner: placeEdges(entry.inner, callNodes, pending) });
+      continue;
+    }
+    placed.push(entry);
+  }
+  return placed;
 }
 
 /** How many rows folding a section takes away: every row expanding it would have emitted. */
@@ -725,8 +800,7 @@ function rowCount(entries: readonly Entry[]): number {
 
 /**
  * One entry as the details view spells it. A visit that opens a call section spells its own state row as
- * that section's header: the reader is looking at a call, and a row saying only `build dispatched` would
- * not say so.
+ * that section's header: the reader is looking at a call, and the name and state mark say so.
  */
 function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: number): WorkflowDetailRow {
   if (item.type === "node-status") {
@@ -738,16 +812,19 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
       ...(item.summary === undefined ? {} : { summary: plainText(item.summary) }),
     };
     if (item.sectionId !== undefined && item.node !== null) {
-      const status = NODE_STATUS[item.status];
-      const attempt = item.attempt === undefined ? "" : ` (attempt ${item.attempt})`;
       return {
         kind: "call",
         state: item.status,
-        title: `${status.mark ? `${status.mark} ` : ""}call ${plainText(item.node)} ${status.word}${attempt}`,
+        title: headerTitle(item.node, item.status, item.attempt),
         ...fold,
       };
     }
-    return { kind: "node", state: item.status, title: plainText(displayLineFor(item)), ...fold };
+    return {
+      kind: "node",
+      state: item.status,
+      title: item.node === null ? plainText(displayLineFor(item)) : headerTitle(item.node, item.status, item.attempt),
+      ...fold,
+    };
   }
   const grouped = item.node !== null && headed.has(item.node);
   if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };

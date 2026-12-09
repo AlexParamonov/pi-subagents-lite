@@ -3,6 +3,7 @@
  * arguments are still streaming, and schema re-registration after a listing change.
  */
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -288,6 +289,34 @@ describe("Workflow tool surface", () => {
     const prefix = join(root, "workspace", "agentic-engineering", "mine", "pi-subagents-lite", "feature-x-");
     expect(body.workspace.path.startsWith(prefix)).toBe(true);
     expect(body.workspace.path).toMatch(/[0-9a-f]{8}$/);
+    expect(body.workspace.branch).toBe("feature/x");
+  });
+
+  it("never checks out the branch in the caller's repo; only the endpoint receives repo_path and branch", async () => {
+    const repo = join(root, "code", "plain-repo");
+    mkdirSync(repo, { recursive: true });
+    const git = (...args: string[]): string =>
+      execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" });
+    writeFileSync(join(repo, "file.txt"), "tracked\n");
+    git("add", "file.txt");
+    git("-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-m", "initial");
+    git("branch", "feature/x");
+    endpointAt("http://127.0.0.1:1/api/workflows");
+    await startSession({ "audit.yaml": workflowFile("audit", "Inspect a repository", undefined, true) });
+
+    const activeBefore = git("branch", "--show-current").trim();
+    const { sent } = await callTool({
+      workflow: "audit",
+      prompt: "Review changes",
+      repo_path: repo,
+      branch: "feature/x",
+    });
+
+    expect(git("branch", "--show-current").trim(), "the caller's checkout did not move").toBe(activeBefore);
+    expect(sent, "the run was sent").toHaveLength(1);
+    const body = JSON.parse(sent[0]!.body) as { workspace: Record<string, unknown> };
+    expect(Object.keys(body.workspace).sort(), "only the path and branch travel").toEqual(["branch", "mode", "path"]);
     expect(body.workspace.branch).toBe("feature/x");
   });
 
