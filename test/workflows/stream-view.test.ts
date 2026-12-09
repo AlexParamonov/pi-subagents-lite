@@ -437,6 +437,45 @@ describe("a node's traffic, in the order it arrived", () => {
     ]);
   });
 
+  it("renders a compaction step as one concise metadata-only note", () => {
+    const view = new StreamView();
+    run(view, DISPATCH);
+
+    const frame = named("node_progress", "analysis", {
+      step: "compaction",
+      detail: {
+        compacted: 12,
+        from_seq: 1,
+        summary_bytes: 4312,
+        max_tokens: 40000,
+        reason: "max_messages",
+        summary: "never show this",
+      },
+    });
+
+    expect(view.apply(frame)).toEqual({ lifecycle: false, reconcile: false, changed: true });
+    expect(progressLines(view.snapshot())).toEqual([
+      "\u25b6 analysis dispatched",
+      "  analysis compacted 12 messages (from #1, 4312 bytes, max 40000 tokens, max_messages)",
+    ]);
+  });
+
+  it("shows no note for a compaction frame without a usable count", () => {
+    const view = new StreamView();
+    run(view, DISPATCH);
+
+    const effects = [
+      named("node_progress", "analysis", { step: "compaction", detail: { from_seq: 1 } }),
+      named("node_progress", "analysis", { step: "compaction", detail: { compacted: "12" } }),
+    ].map((each) => view.apply(each));
+
+    expect(effects).toEqual([
+      { lifecycle: false, reconcile: false, changed: false },
+      { lifecycle: false, reconcile: false, changed: false },
+    ]);
+    expect(progressLines(view.snapshot())).toEqual(["\u25b6 analysis dispatched"]);
+  });
+
   it("keeps the calls of a captured progress stream between the turns they sit in", () => {
     const view = new StreamView();
 

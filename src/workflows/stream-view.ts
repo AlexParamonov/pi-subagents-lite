@@ -73,6 +73,8 @@ export type WorkflowDisplayItem =
     } & WorkflowItemPlacement)
   | (ToolActivity & { node: string | null } & WorkflowItemPlacement)
   | ({ type: "text"; node: string | null; text: string } & WorkflowItemPlacement)
+  /** A metadata-only note the engine recorded, such as one VCC compaction. */
+  | ({ type: "note"; node: string | null; text: string } & WorkflowItemPlacement)
   /** One edge the engine traversed: the graph's own step, so it belongs to no node. */
   | ({ type: "edge"; node: null } & WorkflowEdgeStep);
 
@@ -133,7 +135,7 @@ class TurnText {
 }
 
 /** One thing a node produced in this visit, in the order it arrived: one model reply, or one tool call. */
-type Produced = { type: "text"; text: string } | ToolActivity;
+type Produced = { type: "text"; text: string } | { type: "note"; text: string } | ToolActivity;
 
 /** One visit to one node: its status and what it produced, one entry per frame that produced it. */
 class NodeLines {
@@ -172,6 +174,12 @@ class NodeLines {
     return this.contribute((turn) => {
       turn.full = text;
     });
+  }
+
+  /** A metadata-only step is one note, and a boundary in the node's own traffic. */
+  note(text: string): void {
+    this.sealTurn();
+    this.produced.push({ type: "note", text });
   }
 
   /** One `tool_call` frame is one entry: a node that calls a tool twice called it twice. */
@@ -412,6 +420,12 @@ function edgeOf(payload: Record<string, unknown> | null): WorkflowEdgeStep | und
 function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null): boolean {
   const step = field(payload, "step");
   const detail = record(payload?.detail);
+  if (step === "compaction") {
+    const note = compactionNote(detail);
+    if (note === undefined) return false;
+    lines.note(note);
+    return true;
+  }
   // Only a `tool_call` frame is a call: its `tool_result` names the same tool, and counts once.
   if (step === "tool_call") {
     const tool = field(detail, "tool");
@@ -430,6 +444,29 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
   return text !== undefined && step !== undefined && FULL_TURN_STEPS.has(step) ? lines.fullTurn(text) : false;
 }
 
+/** A whole number the producer may name, read only from the numeric fields this note owns. */
+function whole(value: unknown, positive = false): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && (positive ? value > 0 : value >= 0)
+    ? value
+    : undefined;
+}
+
+/** The note a compaction step earns: its counters, never the summary it produced. */
+function compactionNote(detail: Record<string, unknown> | null): string | undefined {
+  const compacted = whole(detail?.compacted, true);
+  if (compacted === undefined) return undefined;
+  const parts: string[] = [];
+  const from = whole(detail?.from_seq);
+  const bytes = whole(detail?.summary_bytes);
+  const max = whole(detail?.max_tokens, true);
+  const reason = field(detail, "reason");
+  if (from !== undefined) parts.push(`from #${from}`);
+  if (bytes !== undefined) parts.push(`${bytes} bytes`);
+  if (max !== undefined) parts.push(`max ${max} tokens`);
+  if (reason !== undefined) parts.push(reason);
+  return `compacted ${compacted} messages${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
+}
+
 /** The mark and word each node lifecycle state is shown with. */
 const NODE_STATUS: Record<WorkflowNodeStatus, { mark: string; word: string }> = {
   dispatched: { mark: "\u25b6", word: "dispatched" },
@@ -446,7 +483,9 @@ function lineFor(item: WorkflowDisplayItem): string {
     return `${status.mark} ${node}${status.word}${attempt}`;
   }
   if (item.type === "edge") return `  ${edgeLine(item)}`;
-  return item.type === "activity" ? `  ${node}tool ${item.activity}` : `  ${item.text}`;
+  if (item.type === "activity") return `  ${node}tool ${item.activity}`;
+  if (item.type === "note") return `  ${node}${item.text}`;
+  return `  ${item.text}`;
 }
 
 /**
@@ -562,6 +601,7 @@ export type WorkflowDetailRow =
   /** The node whose body this row belongs to, so a folded header can hide it. */
   | ({ kind: "text"; text: string } & { nodeId?: string })
   | ({ kind: "tool"; tool: string; args?: Record<string, unknown> } & { nodeId?: string })
+  | ({ kind: "note"; line: string } & { nodeId?: string })
   | ({ kind: "entry"; line: string } & { nodeId?: string });
 
 /** How the surface that paints a run's rows shows its call sections. */
@@ -647,7 +687,7 @@ export function detailRows(
           current = entry.id;
         } else {
           // A reply or a call is the node above it; a row nothing groups is nobody's body.
-          const nodeId = entry.kind === "text" || entry.kind === "tool" ? current : undefined;
+          const nodeId = entry.kind === "text" || entry.kind === "tool" || entry.kind === "note" ? current : undefined;
           rows.push(nodeId === undefined ? entry : { ...entry, nodeId });
         }
         continue;
@@ -711,5 +751,6 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
   const grouped = item.node !== null && headed.has(item.node);
   if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };
   if (grouped && item.type === "activity") return { kind: "tool", tool: plainText(item.activity), args: item.args };
+  if (grouped && item.type === "note") return { kind: "note", line: plainText(displayLineFor(item)) };
   return { kind: "entry", line: plainText(displayLineFor(item)) };
 }
