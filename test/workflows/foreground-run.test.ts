@@ -2452,7 +2452,7 @@ describe("workflow call display", () => {
     );
 
     expect(renderedRows(call)).toEqual([
-      "Workflow audit",
+      "▸ Workflow audit",
       // pi-tui pads each row to the full width, so the prompt's own trailing space is padding here.
       `  prompt=${prompt.trimEnd()}`,
       "  repo_path=/srv/project",
@@ -2515,6 +2515,6 @@ describe("workflow call display", () => {
     const tool = workflowTool(await start());
     const call = tool?.renderCall?.({ workflow: "audit", prompt: "Review changes" }, defaultTheme);
 
-    expect(renderedRows(call)).toEqual(["Workflow audit", "  prompt=Review changes"]);
+    expect(renderedRows(call)).toEqual(["▸ Workflow audit", "  prompt=Review changes"]);
   });
 });

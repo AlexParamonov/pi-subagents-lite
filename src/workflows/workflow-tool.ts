@@ -16,7 +16,7 @@ import type {
 import { Text, type Component } from "@earendil-works/pi-tui";
 import { getCoordinator, getManager, getPiInstance, getStore } from "../shell.ts";
 import { formatResultContent } from "../record-result.ts";
-import { notedRow } from "../ui/format.ts";
+import { notedRow, statusIcon } from "../ui/format.ts";
 import { plainText } from "../ui/sanitize.ts";
 import type { Theme } from "../ui/types.ts";
 import { registerAgentInvalidation, renderFinalResultBody } from "../ui/renderer.ts";
@@ -130,13 +130,14 @@ export async function executeWorkflowTool(
 }
 
 /**
- * The call's result view: a live run shows only its execution status; a settled one shows only its
- * final result, as Markdown like the Agent tool card. The record decides that status for as long as
- * it lives, so a repaint after the call returned still shows what the run turned out to be.
+ * The call's result view: a live run shows its execution status; a settled one starts as a status
+ * row and answer preview, and shows the whole answer as Markdown when Pi asks for expanded output.
+ * The record decides that status for as long as it lives, so a repaint after the call returned still
+ * shows what the run turned out to be.
  */
 export function renderWorkflowResult(
   result: { content: Array<{ type: string; text?: string }>; details?: Record<string, unknown> },
-  _options: { expanded?: boolean },
+  options: { expanded?: boolean },
   theme: Theme,
   context: { isError?: boolean; invalidate?: () => void },
 ): Component {
@@ -152,7 +153,13 @@ export function renderWorkflowResult(
     return new Text(mark === "" ? text : `${mark} ${text}`, 0, 0);
   }
   if (record.lifecycle.status !== "running") {
-    return renderFinalResultBody(formatResultContent(record), theme);
+    const answer = formatResultContent(record);
+    if (options?.expanded === true) return renderFinalResultBody(answer, theme);
+    // Pi shows tool results collapsed until Ctrl+O. A settled run keeps its status row and one
+    // answer line then, the same preview shape the Agent result uses.
+    const preview = answer.split("\n").find((line) => line.trim() !== "");
+    const rows = [notedRow(record, { oneLine: true }), ...(preview ? [preview.trim()] : [])];
+    return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
   }
 
   const rows = [notedRow(record, { oneLine: true })];
@@ -160,10 +167,25 @@ export function renderWorkflowResult(
   return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
 }
 
-/** The call line: the workflow name, then exactly the optional parameters the agent supplied. */
-export function renderWorkflowCall(args: Record<string, unknown>, theme: Theme): Text {
+/** The call line: the run's status icon, the workflow name, then the parameters the agent supplied. */
+export function renderWorkflowCall(
+  args: Record<string, unknown>,
+  theme: Theme,
+  context?: { state?: Record<string, unknown>; toolCallId?: string },
+): Text {
+  const state = context?.state;
+  const agentId = state?.agentId;
+  let record = typeof agentId === "string" ? getManager()?.getRecord(agentId) : undefined;
+  if (!record && context?.toolCallId) {
+    record = getManager()
+      ?.listAgents()
+      .find((candidate) => candidate.workflow && candidate.display.toolCallId === context.toolCallId);
+    if (record && state) state.agentId = record.id;
+  }
+  const status = record?.lifecycle.status ?? (args.run_in_background === true ? "queued" : undefined);
+  const icon = statusIcon(status, theme, typeof args.workflow === "string" ? args.workflow : undefined);
   const name = argText(args.workflow);
-  const rows = [theme.fg("toolTitle", theme.bold(`Workflow${name ? ` ${name}` : ""}`))];
+  const rows = [`${icon} ${theme.fg("toolTitle", theme.bold(`Workflow${name ? ` ${name}` : ""}`))}`];
   for (const key of SUPPLIED_PARAMETERS) {
     const value = args[key];
     if (value == null) continue;

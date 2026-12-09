@@ -22,6 +22,7 @@ import {
   resolveAgentModelThinking,
   buildMetadataLineParts,
   statusIcon,
+  workflowCurrentNode,
   type BashActivity,
   type StatsVisibility,
 } from "./format.ts";
@@ -558,6 +559,12 @@ export class AgentWidget {
     return { running, queued, finished, hasRecords: allAgents.length > 0 };
   }
 
+  /** A run names what it runs and where it runs; an Agent keeps its one task description. */
+  private displayDescription(a: AgentRecord): string {
+    if (!a.workflow) return a.display.description;
+    return [a.workflow.description, a.display.description].filter((part): part is string => !!part).join("  ");
+  }
+
   private finishedIconAndStatus(
     lifecycle: AgentLifecycle,
     error: string | undefined,
@@ -610,7 +617,8 @@ export class AgentWidget {
     const statsLine = statsParts.join("·");
     const tagPart = this.modelThinkingHeaderTag(a, theme);
 
-    return `${icon} ${theme.fg("dim", name)}${tagPart}  ${theme.fg("dim", a.display.description)}  ${wrapInDim(theme, statsLine)}${statusText}`;
+    const description = this.displayDescription(a);
+    return `${icon} ${theme.fg("dim", name)}${tagPart}  ${theme.fg("dim", description)}  ${wrapInDim(theme, statsLine)}${statusText}`;
   }
 
   /** Build the dim-styled model/thinking tag for the header line, or "" when it belongs on the metadata line. */
@@ -789,14 +797,19 @@ export class AgentWidget {
     return blocks;
   }
 
-  /** A remote run has no live view, so its row carries what the run itself said: its note, else its
-   * newest progress line. Only its first non-empty line fits the row. The row's header carries no id,
-   * so a run's management id reaches this row only when the note's first line names it. */
+  /** A remote run has no live view, so its row carries what the run itself said: its current node
+   * and its note, else its newest progress line. Only the first non-empty line of the update fits
+   * the row. The row's header carries no id, so a run's management id reaches this row only when the
+   * note's first line names it. */
   private runningActivity(a: AgentRecord, bg: LiveView | undefined): string {
-    const said = (a.workflow?.note ?? a.workflow?.progress?.at(-1) ?? "")
-      .split("\n")
-      .find((line) => line.trim() !== "");
-    if (said) return said;
+    if (a.workflow) {
+      const current = workflowCurrentNode(a.workflow);
+      const said = (a.workflow.note ?? a.workflow.progress?.at(-1) ?? "")
+        .split("\n")
+        .find((line) => line.trim() !== "");
+      const parts = [current ? `node ${current}` : "", said ?? ""].filter((part) => part !== "");
+      return parts.length > 0 ? parts.join(" · ") : "thinking…";
+    }
     return bg ? describeActivity(bg.activeTools, bg.responseText, this.bashActivity(a, bg.activeTools)) : "thinking…";
   }
 
@@ -825,7 +838,7 @@ export class AgentWidget {
         const statsWidth = visibleWidth(`  ${statsLine}`);
         const availableForDesc = Math.max(0, w - fixedWidth - statsWidth);
 
-        const finalDesc = truncateToWidth(a.display.description, availableForDesc);
+        const finalDesc = truncateToWidth(this.displayDescription(a), availableForDesc);
 
         // Activity gets full text; truncate() will cut from the right if line exceeds width.
         const headerLine = `${fixedParts}${finalDesc}  ${statsLine}  ${theme.fg("dim", activity)}`.trimEnd();
@@ -840,7 +853,8 @@ export class AgentWidget {
         const fixedParts = `  ${coloredFrame} ${theme.bold(name)}${tagPart}    ${statsLine}`;
         const fixedWidth = visibleWidth(fixedParts);
         const availableWidth = w - fixedWidth;
-        const truncatedDesc = truncateToWidth(a.display.description, Math.max(0, availableWidth));
+        const description = this.displayDescription(a);
+        const truncatedDesc = truncateToWidth(description, Math.max(0, availableWidth));
         const headerLine = `  ${coloredFrame} ${theme.bold(name)}${tagPart}  ${truncatedDesc}  ${statsLine}`;
         const metadataLines: string[] = [];
         const line = this.buildMetadataLine(a, "  │ ", theme, truncate);
