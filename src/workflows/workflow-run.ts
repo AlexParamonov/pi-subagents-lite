@@ -172,9 +172,14 @@ export async function runWorkflow(
   // turn's Esc belongs to the runs it is still answering for (US-30). The binding is the one
   // expression both the record and the create-window check read.
   const boundSignal = background ? undefined : args.signal;
+  const workspace = objectRecord(args.workspace);
+  const worktreePath = typeof workspace?.path === "string" ? workspace.path : undefined;
+  const branch = typeof workspace?.branch === "string" ? workspace.branch : undefined;
   const runRecord = ownership.register({
     workflow,
     description: shownUrl,
+    ...(worktreePath === undefined ? {} : { worktreePath }),
+    ...(branch === undefined ? {} : { branch }),
     toolCallId: args.toolCallId,
     signal: boundSignal,
     runInBackground: background,

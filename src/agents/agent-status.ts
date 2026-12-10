@@ -18,11 +18,12 @@ import { getManager, getStore } from "../shell.ts";
 /** What the listing adds after a subagent's status: its one-line description and its worktree. A
  * Workflow run's description is its endpoint address, and its row is the status then the note. */
 function rowExtras(record: AgentRecord): string {
-  if (record.workflow) return "";
-  const description = record.display.description?.replace(/\s+/g, " ").trim();
+  const description = record.workflow ? "" : record.display.description?.replace(/\s+/g, " ").trim();
   const parts: string[] = [];
   if (description) parts.push(`description: ${description}`);
   if (record.display.worktreePath) parts.push(`worktree_path: ${record.display.worktreePath}`);
+  // A workflow run stores its branch in worktreeLabel; a subagent's label names the worktree path.
+  if (record.workflow && record.display.worktreeLabel) parts.push(`branch: ${record.display.worktreeLabel}`);
   return parts.map((part) => `, ${part}`).join("");
 }
 

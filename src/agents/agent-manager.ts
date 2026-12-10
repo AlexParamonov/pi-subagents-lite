@@ -90,6 +90,10 @@ export interface WorkflowRunRegistration {
   workflow: WorkflowRunInfo;
   /** Row/widget headline for the run. */
   description: string;
+  /** The checkout the endpoint runs in, when the caller selected a workspace. */
+  worktreePath?: string;
+  /** The branch the endpoint checks out, when the caller selected one. */
+  branch?: string;
   toolCallId?: string;
   /** Foreground call's abort signal: Esc reaches the record's stop path, like ADR-0005. */
   signal?: AbortSignal;
@@ -765,6 +769,8 @@ export class AgentManager {
       display: {
         type: args.workflow.name,
         description: args.description,
+        ...(args.worktreePath === undefined ? {} : { worktreePath: args.worktreePath }),
+        ...(args.branch === undefined ? {} : { worktreeLabel: args.branch }),
         toolCallId: args.toolCallId,
         ...(args.runInBackground ? { invocation: { runInBackground: true } } : {}),
       },

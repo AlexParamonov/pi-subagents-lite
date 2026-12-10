@@ -25,13 +25,20 @@ interface FixtureRecord {
   status: AgentRecord["lifecycle"]["status"];
   note?: string;
   workflow?: boolean;
+  worktreePath?: string;
+  branch?: string;
 }
 
 /** A record as the manager holds it: workflow runs carry `workflow`, subagents do not. */
 function makeRecord(fixture: FixtureRecord): AgentRecord {
   return {
     id: fixture.id,
-    display: { type: fixture.type, description: "" },
+    display: {
+      type: fixture.type,
+      description: "",
+      ...(fixture.worktreePath === undefined ? {} : { worktreePath: fixture.worktreePath }),
+      ...(fixture.branch === undefined ? {} : { worktreeLabel: fixture.branch }),
+    },
     lifecycle: { status: fixture.status, startedAt: 100, started: true },
     execution: { settled: false, settlementCount: 0 },
     stats: { toolUses: 0, compactionCount: 0, lifetimeUsage: { input: 0, output: 0, cacheWrite: 0, cost: 0 } },
@@ -157,6 +164,20 @@ describe("AgentStatus", () => {
       "Check it later with AgentStatus using id aaaa1111.",
       "bbbb2222 (audit workflow) running",
     ]);
+  });
+
+  it("names the repository and branch a workflow run is working in", async () => {
+    const output = await statusText([
+      makeRecord({
+        ...WORKFLOW_RECORD,
+        worktreePath: "/srv/local-ci/workspace/anagen-x/ctx-simple-stale",
+        branch: "ctx-simple-stale",
+      }),
+    ]);
+
+    expect(output.split("\n\n")[0]).toBe(
+      "aaaa1111 (audit workflow) running, worktree_path: /srv/local-ci/workspace/anagen-x/ctx-simple-stale, branch: ctx-simple-stale",
+    );
   });
 
   it("states one delivery rule for every list shape", async () => {
