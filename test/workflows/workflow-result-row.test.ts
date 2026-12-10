@@ -1,8 +1,8 @@
 /**
- * workflow-result-row.test.ts — The Workflow call's row: status while live, final result when settled.
- *
- * Like the Agent tool card, this row carries no streaming output. The run's journal entries belong to
- * its details view; this row reads the record, never the call's own returned text, while the run is live.
+ * The call's result view: a live background run shows its status and task; a settled one starts as a
+ * status row and answer preview, and shows the whole answer as Markdown when Pi asks for expanded output.
+ * The record decides that status for as long as it lives, so a repaint after the call returned still
+ * shows what the run turned out to be.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
@@ -49,6 +49,7 @@ function liveRecord(fixture: RunFixture): AgentRecord {
     execution: { settled: false, settlementCount: 0 },
     workflow: {
       name: "audit",
+      description: "audit the diff",
       prompt: "audit the diff",
       remoteId: "wf-remote-1",
       ...(fixture.items ? { items: fixture.items } : {}),
@@ -112,12 +113,35 @@ describe("the Workflow row's outcome line", () => {
     expect(rowRows({ content: [{ type: "text", text: NOTE }] })).toEqual([`a1b2c3d4 (audit workflow) running`]);
   });
 
+  it("collapses a background launch to its status and description, like the Agent card", () => {
+    mockGetRecord.mockReturnValue(liveRecord({ status: "running", launched: true }));
+    const receipt = `Workflow ${SHORT_ID} is running remotely (server workflow_id wf-remote-1).`;
+
+    expect(rowRows({ content: [{ type: "text", text: receipt }] }, { expanded: false })).toEqual([
+      `a1b2c3d4 (audit workflow) running`,
+      "audit the diff",
+    ]);
+  });
+
+  it("falls back to the prompt's first line when the workflow has no description", () => {
+    const record = liveRecord({ status: "running", launched: true });
+    delete record.workflow!.description;
+    record.workflow!.prompt = "Review the diff\nwith the full history";
+    mockGetRecord.mockReturnValue(record);
+
+    expect(rowRows({ content: [] }, { expanded: false })).toEqual([
+      `a1b2c3d4 (audit workflow) running`,
+      "Review the diff",
+    ]);
+  });
+
   it("keeps the launch receipt of a run that was launched in the background", () => {
     mockGetRecord.mockReturnValue(liveRecord({ status: "running", launched: true }));
     const receipt = `Workflow ${SHORT_ID} is running remotely (server workflow_id wf-remote-1).`;
 
     expect(rowRows({ content: [{ type: "text", text: receipt }] })).toEqual([
       `a1b2c3d4 (audit workflow) running`,
+      "audit the diff",
       receipt,
     ]);
   });
@@ -128,6 +152,7 @@ describe("the Workflow row's outcome line", () => {
 
     expect(rowRows({ content: [{ type: "text", text: receipt }] })).toEqual([
       `a1b2c3d4 (audit workflow) running Workflow run ${SHORT_ID} is still running remotely. Check it later with AgentStatus using id ${SHORT_ID}.`,
+      "audit the diff",
       receipt,
     ]);
   });

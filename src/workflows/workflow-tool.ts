@@ -162,9 +162,22 @@ export function renderWorkflowResult(
     return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
   }
 
+  const background = record.display.invocation?.runInBackground === true;
   const rows = [notedRow(record, { oneLine: true })];
-  if (record.display.invocation?.runInBackground) rows.push(content);
+  if (background) {
+    const task = firstLine(record.workflow?.description) ?? firstLine(record.workflow?.prompt);
+    if (task) rows.push(task);
+  }
+  if (background && options?.expanded === true) rows.push(content);
   return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
+}
+
+/** The first non-empty line of a possibly long task text, trimmed for a one-line card row. */
+function firstLine(text: string | undefined): string | undefined {
+  return text
+    ?.split("\n")
+    .find((line) => line.trim() !== "")
+    ?.trim();
 }
 
 /** The call line: the run's status icon, the workflow name, then the parameters the agent supplied. */
