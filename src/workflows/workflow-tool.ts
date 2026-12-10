@@ -130,10 +130,11 @@ export async function executeWorkflowTool(
 }
 
 /**
- * The call's result view: a live run shows its execution status; a settled one starts as a status
- * row and answer preview, and shows the whole answer as Markdown when Pi asks for expanded output.
- * The record decides that status for as long as it lives, so a repaint after the call returned still
- * shows what the run turned out to be.
+ * The call's result view: collapsed, a background run is its task alone, with status on the call
+ * icon as on an Agent card; expanded, it adds the run's status and launch receipt. A settled run
+ * starts as a status row and answer preview, and shows the whole answer as Markdown when Pi asks for
+ * expanded output. The record decides that status for as long as it lives, so a repaint after the
+ * call returned still shows what the run turned out to be.
  */
 export function renderWorkflowResult(
   result: { content: Array<{ type: string; text?: string }>; details?: Record<string, unknown> },
@@ -163,12 +164,14 @@ export function renderWorkflowResult(
   }
 
   const background = record.display.invocation?.runInBackground === true;
-  const rows = [notedRow(record, { oneLine: true })];
+  const expanded = options?.expanded === true;
+  // A background launch collapses to the task alone: the call icon carries its status, as on an Agent card.
+  const rows = background && !expanded ? [] : [notedRow(record, { oneLine: true })];
   if (background) {
     const task = firstLine(record.workflow?.description) ?? firstLine(record.workflow?.prompt);
     if (task) rows.push(task);
   }
-  if (background && options?.expanded === true) rows.push(content);
+  if (background && expanded) rows.push(content);
   return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
 }
 

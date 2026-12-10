@@ -113,14 +113,11 @@ describe("the Workflow row's outcome line", () => {
     expect(rowRows({ content: [{ type: "text", text: NOTE }] })).toEqual([`a1b2c3d4 (audit workflow) running`]);
   });
 
-  it("collapses a background launch to its status and description, like the Agent card", () => {
+  it("collapses a background launch to its task, like the Agent card", () => {
     mockGetRecord.mockReturnValue(liveRecord({ status: "running", launched: true }));
     const receipt = `Workflow ${SHORT_ID} is running remotely (server workflow_id wf-remote-1).`;
 
-    expect(rowRows({ content: [{ type: "text", text: receipt }] }, { expanded: false })).toEqual([
-      `a1b2c3d4 (audit workflow) running`,
-      "audit the diff",
-    ]);
+    expect(rowRows({ content: [{ type: "text", text: receipt }] }, { expanded: false })).toEqual(["audit the diff"]);
   });
 
   it("falls back to the prompt's first line when the workflow has no description", () => {
@@ -129,10 +126,7 @@ describe("the Workflow row's outcome line", () => {
     record.workflow!.prompt = "Review the diff\nwith the full history";
     mockGetRecord.mockReturnValue(record);
 
-    expect(rowRows({ content: [] }, { expanded: false })).toEqual([
-      `a1b2c3d4 (audit workflow) running`,
-      "Review the diff",
-    ]);
+    expect(rowRows({ content: [] }, { expanded: false })).toEqual(["Review the diff"]);
   });
 
   it("keeps the launch receipt of a run that was launched in the background", () => {
