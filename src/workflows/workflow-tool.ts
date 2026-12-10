@@ -171,7 +171,7 @@ export function renderWorkflowResult(
 export function renderWorkflowCall(
   args: Record<string, unknown>,
   theme: Theme,
-  context?: { state?: Record<string, unknown>; toolCallId?: string },
+  context?: { state?: Record<string, unknown>; toolCallId?: string; expanded?: boolean },
 ): Text {
   const state = context?.state;
   const agentId = state?.agentId;
@@ -186,10 +186,14 @@ export function renderWorkflowCall(
   const icon = statusIcon(status, theme, typeof args.workflow === "string" ? args.workflow : undefined);
   const name = argText(args.workflow);
   const rows = [`${icon} ${theme.fg("toolTitle", theme.bold(`Workflow${name ? ` ${name}` : ""}`))}`];
-  for (const key of SUPPLIED_PARAMETERS) {
-    const value = args[key];
-    if (value == null) continue;
-    rows.push(`  ${theme.fg("muted", `${key}=${argText(value)}`)}`);
+  // A background launch is a card like the Agent's: its title while collapsed, its parameters on
+  // request. A foreground call is still waiting, so its parameters stay visible as they stream.
+  if (args.run_in_background !== true || context?.expanded === true) {
+    for (const key of SUPPLIED_PARAMETERS) {
+      const value = args[key];
+      if (value == null) continue;
+      rows.push(`  ${theme.fg("muted", `${key}=${argText(value)}`)}`);
+    }
   }
   return new Text(rows.join("\n"), 0, 0);
 }

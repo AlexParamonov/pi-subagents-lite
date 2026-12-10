@@ -393,6 +393,21 @@ describe("ConversationViewer compact tool calls", () => {
     expect(contentRows(viewer)).toEqual(["read ...", "fixture-visible-answer", "grep // in ."]);
   });
 
+  it("collapses a run once a later reply arrives, and leaves the newest run open", () => {
+    const viewer = openCompactView([
+      callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" }),
+      textOf("fixture-first-reply"),
+      callsOf({ id: "t3", name: "read" }, { id: "t4", name: "grep" }),
+    ]);
+
+    expect(contentRows(viewer)).toEqual([
+      "2 tools (read, grep)",
+      "fixture-first-reply",
+      "read ...",
+      "grep // in .",
+    ]);
+  });
+
   it("does not group across a user turn, whose own presentation is untouched", () => {
     const viewer = openCompactView([
       callsOf({ id: "t1", name: "read" }),

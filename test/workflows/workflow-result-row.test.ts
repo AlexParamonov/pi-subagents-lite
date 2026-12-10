@@ -169,6 +169,29 @@ describe("the Workflow row's outcome line", () => {
   });
 });
 
+describe("the Workflow call's background card", () => {
+  const args = {
+    workflow: "audit",
+    prompt: "Investigate all relevant changes. ".repeat(5),
+    repo_path: "/srv/project",
+    branch: "main",
+    run_in_background: true,
+  };
+  const rows = (expanded: boolean) =>
+    renderWorkflowCall(args, defaultTheme, { expanded })
+      .render(240)
+      .filter((line): line is string => typeof line === "string")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+
+  it("shows only its title while collapsed, and the supplied parameters when expanded", () => {
+    expect(rows(false)).toHaveLength(1);
+    expect(rows(false)[0]).toContain("audit");
+
+    expect(rows(true).join("\n")).toContain("repo_path=/srv/project");
+  });
+});
+
 describe("the Workflow call's run lookup", () => {
   const args = { workflow: "audit", prompt: "Review changes" };
 

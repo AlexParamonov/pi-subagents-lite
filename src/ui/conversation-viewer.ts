@@ -256,7 +256,7 @@ function codemodeDuration(ms: number | undefined): string {
  * A normal call carries the whole block its message was cached with, wherever the cache holds one.
  */
 type CompactEntry =
-  | { kind: "rows"; rows: string[]; blocks: ToolBlock[] }
+  | { kind: "rows"; rows: string[]; blocks: ToolBlock[]; reply?: true }
   | { kind: "normal-call" | "compact-call"; call: ToolCall; cachedBlock?: string[]; indent: number }
   | { kind: "run"; id: string; calls: ToolCall[]; indent: number };
 
@@ -271,6 +271,13 @@ interface CachedMessage {
   rows: string[];
   blocks: ToolBlock[];
   calls: (string[] | undefined)[];
+}
+
+/** Whether this entry is an assistant's text reply, the boundary that makes earlier calls old. */
+function hasTextReply(entry: TranscriptEntry): boolean {
+  if (entry.role !== "turn" && entry.role !== "assistant") return false;
+  if (typeof entry.content === "string") return entry.content.trim() !== "";
+  return entry.content.some((part) => part.type === "text" && (part.text ?? "").trim() !== "");
 }
 
 /** The node whose body an entry belongs to, so folding and indentation can walk one parent chain. */
@@ -1342,7 +1349,12 @@ export class ConversationViewer implements Component {
       // "does this message paint visible content?": blank text and blank turns paint nothing, so they
       // do not end the open run. The same entry holds the blocks the layout keeps whole, by position.
       const cached = this.messageCache.get(msgIndex) ?? this.cacheMessage(msgIndex, msg, width, toolResults, indent);
-      entries.push({ kind: "rows", rows: cached.rows, blocks: cached.blocks });
+      entries.push({
+        kind: "rows",
+        rows: cached.rows,
+        blocks: cached.blocks,
+        ...(hasTextReply(msg) ? { reply: true as const } : {}),
+      });
       if (cached.rows.length > 0) openRun = undefined;
       for (const [position, call] of callsOfMessage(msg, this.nodeStates).entries()) {
         const keepWhole = call.name === "codemode" || this.ungroupedTools.has(call.name);
@@ -1362,12 +1374,22 @@ export class ConversationViewer implements Component {
         }
       }
     });
-    // A run of one is not a summary: it shows the call itself.
-    return entries.flatMap((entry): CompactEntry[] => {
+    // A run is old when a reply follows it, or when it opened before any reply. Only the newest run
+    // after a reply stays open, so calls made after that reply do not collapse under it immediately.
+    // A run of one is not a summary either way.
+    let firstVisibleRow = -1;
+    let lastVisibleRow = -1;
+    entries.forEach((entry, index) => {
+      if (entry.kind !== "rows" || entry.rows.length === 0 || entry.reply !== true) return;
+      if (firstVisibleRow === -1) firstVisibleRow = index;
+      lastVisibleRow = index;
+    });
+    return entries.flatMap((entry, index): CompactEntry[] => {
       if (entry.kind !== "run") return [entry];
       if (entry.calls.length === 1)
         return [{ kind: "compact-call", call: entry.calls[0]!, indent: entry.indent } satisfies CompactEntry];
-      if (this.expandedRuns.has(entry.id)) {
+      const newestAfterReply = firstVisibleRow !== -1 && index > firstVisibleRow && index >= lastVisibleRow;
+      if (newestAfterReply || this.expandedRuns.has(entry.id)) {
         return entry.calls.map((call) => ({ kind: "compact-call", call, indent: entry.indent }) satisfies CompactEntry);
       }
       return [entry];
