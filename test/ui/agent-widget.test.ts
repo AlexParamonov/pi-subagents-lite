@@ -745,6 +745,25 @@ describe("workflow run row", () => {
     expect(lines[2]).toContain("thinking…");
   });
 
+  it("names the running node without the call path that addresses it", () => {
+    const run = makeWorkflowRun("w1w1w1w1", {
+      progress: ["build.simplify dispatched", "simplify is reading the diff"],
+    });
+    run.workflow!.items = [
+      { type: "node-status", node: "build", status: "dispatched" },
+      { type: "node-status", node: "build.simplify", status: "dispatched" },
+    ];
+    manager.listAgents = () => [run];
+
+    const lines = renderWidgetLines(widget);
+
+    expect(lines[1]).toContain("audit workflow");
+    expect(lines[2]).toContain("node simplify");
+    expect(lines[2]).toContain("simplify is reading the diff");
+    expect(lines[2]).not.toContain("audit workflow");
+    expect(lines.join("\n")).not.toContain("build.simplify");
+  });
+
   it("shows the run's name, description, current node, elapsed time and newest progress", () => {
     vi.useFakeTimers();
     try {

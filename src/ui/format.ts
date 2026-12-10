@@ -204,7 +204,8 @@ export function workflowDisplayName(workflow: WorkflowRunInfo): string {
   return `${workflow.name} workflow`;
 }
 
-/** The node a run is inside now, from the latest lifecycle state the typed snapshot carries. */
+/** The node a run is inside now, named by its own name: a node inside a Workflow call is addressed by
+ * its callers (`build.simplify`), and the row shows only the node it names. */
 export function workflowCurrentNode(workflow: WorkflowRunInfo): string | undefined {
   let current: string | undefined;
   for (const item of workflow.items ?? []) {
@@ -212,7 +213,7 @@ export function workflowCurrentNode(workflow: WorkflowRunInfo): string | undefin
     if (item.status === "dispatched" || item.status === "retry") current = item.node;
     else if (current === item.node) current = undefined;
   }
-  return current;
+  return current?.slice(current.lastIndexOf(".") + 1);
 }
 
 /**
