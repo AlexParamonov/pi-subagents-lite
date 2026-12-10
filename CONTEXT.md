@@ -79,7 +79,7 @@ A named `url` + `apiKey` pair under `workflows.endpoints` in the Global config, 
 _Avoid_: Graph connection, provider config
 
 **Workflow widget row**:
-A Workflow run's entry in the agent widget. Alongside the Agent widget's row conventions, it names the workflow, its definition's description and its endpoint, then shows the current node, elapsed time and newest progress update; a note replaces the progress line while one stands.
+A Workflow run's entry in the agent widget. Alongside the Agent widget's row conventions, it names the workflow, its definition's description and its endpoint, then shows the current node's own name (an inner node never by the call address that names it), elapsed time and newest progress update; a note replaces the progress line while one stands.
 _Avoid_: Workflow monitor, remote agent row
 
 **Push-per-run**:
