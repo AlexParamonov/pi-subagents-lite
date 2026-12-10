@@ -288,8 +288,7 @@ interface CachedMessage {
 /** Whether this entry is an assistant's text reply, the boundary that makes earlier calls old. */
 function hasTextReply(entry: TranscriptEntry): boolean {
   if (entry.role !== "turn" && entry.role !== "assistant") return false;
-  if (typeof entry.content === "string") return entry.content.trim() !== "";
-  return entry.content.some((part) => part.type === "text" && (part.text ?? "").trim() !== "");
+  return entry.content.some((part) => part.type === "text" && part.text.trim() !== "");
 }
 
 /** The node whose body an entry belongs to, so folding and indentation can walk one parent chain. */
