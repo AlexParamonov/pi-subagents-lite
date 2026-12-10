@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Expanded `Agent` tool result cards render the final answer as Markdown.
 
+### Fixed
+
+- A Workflow run's details render every node as a three-line block, fold a node as it completes until the reader opens it, and keep the run's tool calls in one compact group between replies, coloured by the status the run reported.
+
 ## [1.21.0] - 2026-12-04
 
 ### Added

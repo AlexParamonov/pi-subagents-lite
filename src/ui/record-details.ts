@@ -34,8 +34,10 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
     const wiring: ConversationViewerOptions = record.workflow
       ? {
           // A run's calls are always a run: its reader gets the compact group, while pi's global flag
-          // still decides whether that group is summarized or shown as individual calls.
+          // still decides whether that group is summarized or shown as individual calls. The stored
+          // ungrouped list is a main-session preference, so it does not split a run's own calls.
           compactToolCalls: true,
+          ungroupedTools: [],
           toolDisplay: expand,
           ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
         }
@@ -140,15 +142,6 @@ function rowsOf(record: AgentRecord, theme: Theme): TranscriptEntry[] {
 function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
   switch (row.kind) {
     case "node":
-      return {
-        role: "node",
-        id: row.id,
-        ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
-        title: row.title,
-        state: NODE_STATE[row.state],
-        ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
-        ...(row.summary === undefined ? {} : { summary: row.summary }),
-      };
     case "call":
       return {
         role: "node",
@@ -156,7 +149,6 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
         ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
         title: row.title,
         state: NODE_STATE[row.state],
-        foldable: true,
         ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs }),
         ...(row.summary === undefined ? {} : { summary: row.summary }),
       };

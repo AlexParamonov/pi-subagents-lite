@@ -155,8 +155,6 @@ export interface TranscriptNode {
   durationMs?: number;
   /** The last line of what the node answered with, when it answered. */
   summary?: string;
-  /** A call section folds the visits made inside it; an ordinary node's body does not. */
-  foldable?: boolean;
 }
 
 /**
@@ -291,6 +289,16 @@ function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeSta
     if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments, state });
   }
   return calls;
+}
+
+/** The result a summary stands for: a failure if any call failed, nothing while any is unsettled. */
+function runResult(
+  calls: readonly ToolCall[],
+  results: ReadonlyMap<string, ToolResultStatus>,
+): ToolResultStatus | undefined {
+  const states = calls.map((call) => resultFor(call, results));
+  if (states.some((state) => state?.isError)) return { isError: true };
+  return states.some((state) => state === undefined) ? undefined : { isError: false };
 }
 
 /** The background a settled tool call's result gets: the one palette Agent and Workflow calls share. */
@@ -674,26 +682,25 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * One node's header on the background its state gets. A finished node starts folded to this one
-   * row, carrying its name, state, elapsed time and last answer line; the header toggles its body.
+   * One node's header on the background its state gets, as a three-line block like a tool call. A
+   * finished node starts folded to this one row, carrying its name, state, elapsed time and last answer
+   * line; the header toggles its body.
    */
   private renderNodeRow(node: TranscriptNode, width: number, blocks: ToolBlock[]): string[] {
     const expanded = this.isNodeExpandedById(node.id);
-    const hidden = node.foldable && !expanded ? (this.hiddenCounts.get(node.id) ?? 0) : 0;
+    const hidden = expanded ? 0 : (this.hiddenCounts.get(node.id) ?? 0);
     const parts = [node.title];
     const duration = node.durationMs === undefined ? undefined : formatToolDuration(node.durationMs);
     if (duration) parts.push(duration);
     const summary = node.summary === undefined ? undefined : plainText(node.summary).replace(/\s+/g, " ").trim();
     if (summary) parts.push(summary);
     const note = hidden > 0 ? ` (${hidden} hidden)` : "";
-    const marker = node.foldable ? `${expanded ? "\u25be" : "\u25b8"} ` : "";
-    const header = ` ${marker}${expanded ? node.title : parts.join(" · ")}${note} `;
+    const marker = `${expanded ? "\u25be" : "\u25b8"} `;
+    const header = ` ${marker}${expanded ? node.title : parts.join(" \u00b7 ")}${note} `;
     const bg = nodeBg(node.state);
-    const content = this.callRows(truncateToWidth(header, Math.max(0, width - 2)), bg, width);
-    // A foldable node is a block like a tool call: a filled line above and below its own row.
-    const rows = node.foldable ? this.wrapInBg(bg, content, width) : content;
+    const rows = this.wrapInBg(bg, this.callRows(truncateToWidth(header, Math.max(0, width - 2)), bg, width), width);
     blocks.push({ id: node.id, start: 0, end: rows.length, node: true });
-    return node.foldable ? [...rows, ""] : rows;
+    return rows;
   }
 
   /** Render one message's lines, recording the tool blocks it paints; shared by the rebuild paths. */
@@ -1400,7 +1407,10 @@ export class ConversationViewer implements Component {
         const start = lines.length;
         const inset = Math.min(entry.indent, Math.max(0, width - 8));
         lines.push(
-          ...this.insetRows(this.callRows(this.runSummaryText(entry.calls), "toolPendingBg", width - inset), inset),
+          ...this.insetRows(
+            this.callRows(this.runSummaryText(entry.calls), callBg(runResult(entry.calls, toolResults)), width - inset),
+            inset,
+          ),
         );
         toolBlocks.push({ id: entry.id, run: true, start, end: lines.length });
       } else this.appendCompactCall(entry.call, width, toolResults, lines, toolBlocks, entry.indent);
@@ -1409,9 +1419,9 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * A run of calls as one summary row: count and names in first-seen order, no status icon and no
-   * timing of its own, since one row cannot carry the colors of the calls it collapsed. `state` names
-   * what a reader could not otherwise see - calls that failed, were cancelled or are still running.
+   * A run of calls as one summary row: count and names in first-seen order, no timing of its own, on the
+   * background its calls' statuses give. `state` names what one background cannot, for a caller that knows
+   * the calls' own states - codemode's failed, cancelled or running nested calls.
    */
   private runSummaryText(calls: readonly { name: string }[], state = ""): string {
     const names = plainText([...new Set(calls.map((call) => call.name))].join(", "));
@@ -1511,7 +1521,7 @@ export class ConversationViewer implements Component {
   ): number {
     let depth = 0;
     for (let id = entryOwner(entry); id !== undefined; id = parents.get(id)) {
-      if (nodes.get(id)?.foldable) depth += 1;
+      if (nodes.has(id)) depth += 1;
     }
     return depth * 2;
   }
