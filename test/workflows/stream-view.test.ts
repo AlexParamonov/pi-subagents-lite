@@ -106,6 +106,44 @@ describe("a finished node's fold metadata", () => {
   });
 });
 
+describe("a tool's own result", () => {
+  it("settles each call by its result frame", () => {
+    const view = new StreamView();
+    view.apply(named("node_dispatched", "analysis"));
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_call",
+        detail: { tool: "read_file", tool_call_id: "t1" },
+      }),
+    );
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_call",
+        detail: { tool: "bash", tool_call_id: "t2" },
+      }),
+    );
+
+    const failed = view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_result",
+        detail: { tool: "read_file", tool_call_id: "t1", result: { status: "error" } },
+      }),
+    );
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_result",
+        detail: { tool: "bash", tool_call_id: "t2", result: { status: "ok" } },
+      }),
+    );
+
+    expect(failed.changed).toBe(true);
+    expect(view.snapshot().filter((item) => item.type === "activity")).toEqual([
+      expect.objectContaining({ activity: "read_file", status: "failed" }),
+      expect.objectContaining({ activity: "bash", status: "ok" }),
+    ]);
+  });
+});
+
 describe("progressLines", () => {
   it("shows one status line per node, one tool line, and the streamed text", () => {
     const items: WorkflowDisplayItem[] = [
@@ -412,16 +450,22 @@ describe("a node's traffic, in the order it arrived", () => {
     ]);
   });
 
-  it("adds no entry for a call's result, which names the same tool", () => {
+  it("settles the call's own entry instead of adding a second one", () => {
     const view = new StreamView();
     run(view, DISPATCH, call(RECORDED.toolName));
 
     const effects = frames(result()).map((each) => view.apply(each));
 
-    expect(effects, "a result is not a second call").toEqual([{ lifecycle: false, reconcile: false, changed: false }]);
+    expect(effects, "a result is not a second call").toEqual([{ lifecycle: false, reconcile: false, changed: true }]);
     expect(spelled(view.snapshot())).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+        status: "ok",
+      },
     ]);
   });
 

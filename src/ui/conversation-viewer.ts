@@ -132,7 +132,16 @@ export type TranscriptNodeState = "running" | "done" | "failed";
  */
 export interface TranscriptTurn {
   role: "turn";
-  content: ({ type: "text"; text: string } | { type: "toolCall"; name: string; arguments?: Record<string, unknown> })[];
+  content: (
+    | { type: "text"; text: string }
+    | {
+        type: "toolCall";
+        name: string;
+        arguments?: Record<string, unknown>;
+        /** The call's own result, when the source reports it separately from the node's state. */
+        outcome?: "ok" | "failed";
+      }
+  )[];
   /** The node whose body this turn belongs to, so a folded header can hide it. */
   nodeId?: string;
 }
@@ -182,12 +191,15 @@ interface ToolCall {
   id?: string;
   name: string;
   args?: Record<string, unknown>;
+  /** The call's own result, when the source reports it separately from the node's state. */
+  outcome?: "ok" | "failed";
   /** The node whose turn carried this call, when the source has no toolResult message of its own. */
   state?: TranscriptNodeState;
 }
 
 /** The result a call's colour comes from: a session's own message, or the node that carried a run's call. */
 function resultFor(call: ToolCall, results: ReadonlyMap<string, ToolResultStatus>): ToolResultStatus | undefined {
+  if (call.outcome !== undefined) return { isError: call.outcome === "failed" };
   const result = call.id === undefined ? undefined : results.get(call.id);
   if (result !== undefined) return result;
   if (call.state === undefined || call.state === "running") return undefined;
@@ -293,7 +305,15 @@ function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeSta
   const state = states === undefined ? undefined : states.get(msg.nodeId);
   const calls: ToolCall[] = [];
   for (const c of msg.content) {
-    if (c?.type === "toolCall") calls.push({ id: c.id, name: c.name, args: c.arguments, state });
+    if (c?.type === "toolCall") {
+      calls.push({
+        id: c.id,
+        name: c.name,
+        args: c.arguments,
+        state,
+        ...(c.outcome === undefined ? {} : { outcome: c.outcome }),
+      });
+    }
   }
   return calls;
 }

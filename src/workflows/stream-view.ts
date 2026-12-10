@@ -54,6 +54,10 @@ interface ToolActivity {
   type: "activity";
   activity: string;
   args?: Record<string, unknown>;
+  /** The call's own outcome once its result frame arrived; absent while it is still running. */
+  status?: "ok" | "failed";
+  /** The provider's call id when the producer reports one, so repeated calls pair in order. */
+  callId?: string;
 }
 
 /** What one connection has to show, in the order the caller should render it. */
@@ -180,9 +184,29 @@ class NodeLines {
   }
 
   /** One `tool_call` frame is one entry: a node that calls a tool twice called it twice. */
-  showCall(tool: string, args: Record<string, unknown> | null): void {
+  showCall(tool: string, args: Record<string, unknown> | null, callId?: string): void {
     this.sealTurn();
-    this.produced.push({ type: "activity", activity: tool, ...(args === null ? {} : { args }) });
+    this.produced.push({
+      type: "activity",
+      activity: tool,
+      ...(args === null ? {} : { args }),
+      ...(callId === undefined ? {} : { callId }),
+    });
+  }
+
+  /** A result frame settles the first still-running call of that tool, or the one its id names. */
+  settleCall(tool: string, callId: string | undefined, failed: boolean): boolean {
+    const index = this.produced.findIndex(
+      (item) =>
+        item.type === "activity" &&
+        item.activity === tool &&
+        item.status === undefined &&
+        (callId === undefined || item.callId === callId),
+    );
+    if (index === -1) return false;
+    const call = this.produced[index] as ToolActivity;
+    this.produced[index] = { ...call, status: failed ? "failed" : "ok" };
+    return true;
   }
 
   /**
@@ -427,8 +451,13 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
   if (step === "tool_call") {
     const tool = field(detail, "tool");
     if (tool === undefined) return false;
-    lines.showCall(tool, record(detail?.args));
+    lines.showCall(tool, record(detail?.args), field(detail, "tool_call_id"));
     return true;
+  }
+  if (step === "tool_result") {
+    const tool = field(detail, "tool");
+    if (tool === undefined) return false;
+    return lines.settleCall(tool, field(detail, "tool_call_id"), failedResult(detail?.result));
   }
   const text = field(detail, "text");
   if (step === "llm_delta") {
@@ -439,6 +468,20 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
     return text === undefined ? false : lines.append("relay", text);
   }
   return text !== undefined && step !== undefined && FULL_TURN_STEPS.has(step) ? lines.fullTurn(text) : false;
+}
+
+/** Whether a tool result frame reports a failed call, in the shapes the producers use. */
+function failedResult(value: unknown): boolean {
+  const result = record(value);
+  if (!result) return false;
+  const status = field(result, "status");
+  const error = result.error;
+  return (
+    status === "error" ||
+    status === "failed" ||
+    field(result, "type") === "error" ||
+    (typeof error === "string" && error.trim() !== "")
+  );
 }
 
 /** A whole number the producer may name, read only from the numeric fields this note owns. */
@@ -609,7 +652,12 @@ export type WorkflowDetailRow =
   | ({ kind: "call" } & WorkflowDetailNodeFields)
   /** The node whose body this row belongs to, so a folded header can hide it. */
   | ({ kind: "text"; text: string } & { nodeId?: string })
-  | ({ kind: "tool"; tool: string; args?: Record<string, unknown> } & { nodeId?: string })
+  | ({
+      kind: "tool";
+      tool: string;
+      args?: Record<string, unknown>;
+      status?: "ok" | "failed";
+    } & { nodeId?: string })
   | ({ kind: "note"; line: string } & { nodeId?: string })
   | ({ kind: "entry"; line: string } & { nodeId?: string });
 
@@ -783,7 +831,13 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
   }
   const grouped = item.node !== null && headed.has(item.node);
   if (grouped && item.type === "text") return { kind: "text", text: plainText(item.text) };
-  if (grouped && item.type === "activity") return { kind: "tool", tool: plainText(item.activity), args: item.args };
+  if (grouped && item.type === "activity")
+    return {
+      kind: "tool",
+      tool: plainText(item.activity),
+      args: item.args,
+      ...(item.status === undefined ? {} : { status: item.status }),
+    };
   if (grouped && item.type === "note") return { kind: "note", line: plainText(displayLineFor(item)) };
   return { kind: "entry", line: plainText(displayLineFor(item)) };
 }

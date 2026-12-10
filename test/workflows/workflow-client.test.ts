@@ -1164,7 +1164,13 @@ describe("monitor display", () => {
     expect(spelled(snapshots.at(-1))).toEqual([
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: turn },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+        status: "ok",
+      },
       { type: "text", node: "analysis", text: turn },
     ]);
   });
@@ -1301,7 +1307,13 @@ describe("monitor display", () => {
 
     expect(spelled(snapshots.at(-1))).toEqual([
       { type: "text", node: "analysis", text: RECORDED.internalText },
-      { type: "activity", node: "analysis", activity: RECORDED.toolName, args: { path: RECORDED.toolPath } },
+      {
+        type: "activity",
+        node: "analysis",
+        activity: RECORDED.toolName,
+        args: { path: RECORDED.toolPath },
+        status: "ok",
+      },
       { type: "text", node: "analysis", text: RECORDED.fullTurnText },
     ]);
   });

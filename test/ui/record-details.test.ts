@@ -676,6 +676,28 @@ describe("a Workflow run's details", () => {
     expect(await summaryRole("failed")).toBe("bg toolErrorBg  2 tools (read_file, grep)");
   });
 
+  it("paints an active node's tools by their own results", async () => {
+    const parts: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "dispatched" },
+      { type: "activity", node: "analysis", activity: "read_file", status: "ok" },
+      { type: "node-status", node: "report", status: "dispatched" },
+      { type: "activity", node: "report", activity: "bash", status: "failed" },
+    ];
+    paint.roles.length = 0;
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+    shown!.render(120);
+
+    expect(
+      paint.roles.some((role) => role.startsWith("bg toolSuccessBg") && role.includes("read_file")),
+      "the successful call keeps its success fill while the node runs",
+    ).toBe(true);
+    expect(
+      paint.roles.some((role) => role.startsWith("bg toolErrorBg") && role.includes("bash")),
+      "the failed call keeps its error fill while the node runs",
+    ).toBe(true);
+    await opened;
+  });
+
   it("folds a node when it completes, and keeps a node the reader opened open", async () => {
     const running: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },

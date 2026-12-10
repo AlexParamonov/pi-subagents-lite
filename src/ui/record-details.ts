@@ -162,7 +162,14 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
       return {
         role: "turn",
         ...(row.nodeId === undefined ? {} : { nodeId: row.nodeId }),
-        content: [{ type: "toolCall", name: row.tool, arguments: row.args }],
+        content: [
+          {
+            type: "toolCall",
+            name: row.tool,
+            arguments: row.args,
+            ...(row.status === undefined ? {} : { outcome: row.status }),
+          },
+        ],
       };
     default:
       return {
