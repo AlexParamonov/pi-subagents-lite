@@ -390,12 +390,12 @@ describe("a workflow-only session watches its own runs", () => {
     const { session, repaints } = await start();
 
     await launch(session);
-    await poll(() => expect(session.widgetText()).toContain("audit workflow"));
+    await poll(() => expect(session.widgetText()).toContain("audit analysis"));
 
     const atRegistration = repaints.length;
     await poll(() => expect(repaints.length).toBeGreaterThan(atRegistration + 1), 4_000);
 
-    expect(session.widgetText()).toMatch(/audit workflow/);
+    expect(session.widgetText()).toMatch(/audit analysis/);
     remote.releaseStream();
   });
 });

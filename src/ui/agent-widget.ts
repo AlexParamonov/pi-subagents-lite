@@ -803,12 +803,23 @@ export class AgentWidget {
    * note's first line names it. */
   private runningActivity(a: AgentRecord, bg: LiveView | undefined): string {
     if (a.workflow) {
-      const current = workflowCurrentNode(a.workflow);
-      const said = (a.workflow.note ?? a.workflow.progress?.at(-1) ?? "")
-        .split("\n")
-        .find((line) => line.trim() !== "");
-      const parts = [current ? `node ${current}` : "", said ?? ""].filter((part) => part !== "");
-      return parts.length > 0 ? parts.join(" · ") : "thinking…";
+      const firstLine = (text: string | undefined) =>
+        text?.split("\n").find((line) => line.trim() !== "");
+      // The header already names the node, and a progress line repeats it as `build tool bash`.
+      // The latest typed item says only what the node is doing now.
+      const latest = a.workflow.items?.at(-1);
+      const produced =
+        latest?.type === "activity"
+          ? latest.activity
+          : latest?.type === "text" || latest?.type === "note"
+            ? latest.text
+            : undefined;
+      return (
+        firstLine(a.workflow.note) ??
+        produced ??
+        firstLine(a.workflow.progress?.at(-1)) ??
+        "thinking…"
+      );
     }
     return bg ? describeActivity(bg.activeTools, bg.responseText, this.bashActivity(a, bg.activeTools)) : "thinking…";
   }
@@ -822,7 +833,10 @@ export class AgentWidget {
     const truncate = (line: string) => truncateToWidth(line, w);
     const blocks: RenderBlock[] = [];
     for (const a of running) {
-      const name = recordDisplayName(a, getDisplayName(a.display.type));
+      const current = a.workflow ? workflowCurrentNode(a.workflow) : undefined;
+      const name = a.workflow
+        ? `${a.workflow.name} ${current ?? "workflow"}`
+        : recordDisplayName(a, getDisplayName(a.display.type));
       const bg = this.getLiveView(a.id);
       const statsLine = this.buildStatsLine(a, theme);
       const activity = this.runningActivity(a, bg);

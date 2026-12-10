@@ -757,11 +757,27 @@ describe("workflow run row", () => {
 
     const lines = renderWidgetLines(widget);
 
-    expect(lines[1]).toContain("audit workflow");
-    expect(lines[2]).toContain("node simplify");
+    expect(lines[1]).toContain("audit simplify");
     expect(lines[2]).toContain("simplify is reading the diff");
-    expect(lines[2]).not.toContain("audit workflow");
+    expect(lines[2]).not.toContain("node ");
+    expect(lines.join("\n")).not.toContain("workflow");
     expect(lines.join("\n")).not.toContain("build.simplify");
+  });
+
+  it("names the current node in the header and shows only the tool in the activity", () => {
+    const run = makeWorkflowRun("w1w1w1w1", { progress: ["  build tool bash"] });
+    run.workflow!.items = [
+      { type: "node-status", node: "build", status: "dispatched" },
+      { type: "activity", node: "build", activity: "bash" },
+    ];
+    manager.listAgents = () => [run];
+
+    const lines = renderWidgetLines(widget);
+
+    expect(lines[1]).toContain("audit build");
+    expect(lines[1]).not.toContain("workflow");
+    expect(lines[2]).toContain("bash");
+    expect(lines[2]).not.toContain("build tool");
   });
 
   it("shows the run's name, description, current node, elapsed time and newest progress", () => {
@@ -779,11 +795,11 @@ describe("workflow run row", () => {
 
       const lines = renderWidgetLines(widget);
 
-      expect(lines[1]).toContain("audit workflow");
+      expect(lines[1]).toContain("audit review");
       expect(lines[1]).toContain("Inspect a repository");
       expect(lines[1]).toContain("1m");
-      expect(lines[2]).toContain("node review");
       expect(lines[2]).toContain("review is reading the diff");
+      expect(lines[2]).not.toContain("node ");
       expect(lines[2]).not.toContain("analysis dispatched");
     } finally {
       vi.useRealTimers();
