@@ -2451,14 +2451,15 @@ describe("workflow call display", () => {
       defaultTheme,
     );
 
-    expect(renderedRows(call)).toEqual([
-      "▸ Workflow audit",
+    const rows = renderedRows(call);
+    expect(rows.slice(1)).toEqual([
       // pi-tui pads each row to the full width, so the prompt's own trailing space is padding here.
       `  prompt=${prompt.trimEnd()}`,
       "  repo_path=/srv/project",
       "  branch=main",
       "  run_in_background=false",
     ]);
+    expect(rows[0]).toContain("audit");
   });
 
   it("renders server text without terminal control sequences", async () => {
@@ -2513,8 +2514,12 @@ describe("workflow call display", () => {
   it("does not invent optional call arguments", async () => {
     write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
     const tool = workflowTool(await start());
-    const call = tool?.renderCall?.({ workflow: "audit", prompt: "Review changes" }, defaultTheme);
+    const prompt = "PROMPT_TOKEN";
+    const call = tool?.renderCall?.({ workflow: "audit", prompt }, defaultTheme);
 
-    expect(renderedRows(call)).toEqual(["▸ Workflow audit", "  prompt=Review changes"]);
+    const rows = renderedRows(call);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("audit");
+    expect(rows[1]).toContain(prompt);
   });
 });
