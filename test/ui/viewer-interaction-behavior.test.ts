@@ -11,16 +11,21 @@ import {
   type TranscriptSource,
 } from "../../src/ui/conversation-viewer.js";
 import { plainText } from "../../src/ui/sanitize.js";
+import type { Theme } from "../../src/ui/types.js";
 import { asTui } from "../pi-boundaries.js";
 import { makeAgentRecord } from "../fixtures.js";
 import { defaultTheme } from "../mock-utils.js";
 
-const open = (messages: TranscriptEntry[], options: ConversationViewerOptions = {}): ConversationViewer =>
+const open = (
+  messages: TranscriptEntry[],
+  options: ConversationViewerOptions = {},
+  theme: Theme = defaultTheme,
+): ConversationViewer =>
   new ConversationViewer(
     asTui({ terminal: { rows: 40, cols: 120 }, requestRender: () => {} }) as TUI,
     { messages, subscribe: () => () => {} } satisfies TranscriptSource,
     makeAgentRecord(),
-    defaultTheme,
+    theme,
     () => {},
     { compactToolCalls: false, ...options },
   );
@@ -88,5 +93,47 @@ describe("a compact tool run between replies", () => {
 
     viewer.handleInput("\u000f");
     expect(grouped(frame(viewer))).toBe(true);
+  });
+});
+
+/** A session call and its result, so the viewer's own tool-result path gives the call its status. */
+const call = (id: string, name: string): TranscriptEntry =>
+  ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: {} }] }) as unknown as TranscriptEntry;
+const result = (id: string, isError = false): TranscriptEntry =>
+  ({
+    role: "toolResult",
+    toolCallId: id,
+    toolName: "read",
+    isError,
+    content: [{ type: "text", text: "" }],
+  }) as unknown as TranscriptEntry;
+
+/** A theme that records the background role each painted row carries. */
+function recordingTheme(roles: string[]): Theme {
+  return {
+    fg: (_role, text) => text,
+    bg: (role, text) => {
+      if (plainText(text).trim() !== "") roles.push(`bg ${role} ${plainText(text).trim()}`);
+      return text;
+    },
+    bold: (text) => text,
+  };
+}
+
+describe("a compact run's own colour", () => {
+  const summaryBg = (messages: TranscriptEntry[]): string | undefined => {
+    const roles: string[] = [];
+    const viewer = open(messages, { compactToolCalls: true }, recordingTheme(roles));
+    viewer.render(120);
+    return roles.find((one) => one.includes("2 tools"))?.split(" ")[1];
+  };
+
+  it("is the status its calls reported, like any other tool row", () => {
+    const calls = [call("t1", "read"), call("t2", "grep")];
+
+    expect(summaryBg(calls)).toBe("toolPendingBg");
+    expect(summaryBg([...calls, result("t1")])).toBe("toolPendingBg");
+    expect(summaryBg([...calls, result("t1"), result("t2")])).toBe("toolSuccessBg");
+    expect(summaryBg([...calls, result("t1", true), result("t2")])).toBe("toolErrorBg");
   });
 });
