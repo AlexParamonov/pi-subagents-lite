@@ -400,12 +400,7 @@ describe("ConversationViewer compact tool calls", () => {
       callsOf({ id: "t3", name: "read" }, { id: "t4", name: "grep" }),
     ]);
 
-    expect(contentRows(viewer)).toEqual([
-      "2 tools (read, grep)",
-      "fixture-first-reply",
-      "read ...",
-      "grep // in .",
-    ]);
+    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)", "fixture-first-reply", "read ...", "grep // in ."]);
   });
 
   it("does not group across a user turn, whose own presentation is untouched", () => {

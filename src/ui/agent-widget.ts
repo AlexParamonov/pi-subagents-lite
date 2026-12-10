@@ -803,8 +803,7 @@ export class AgentWidget {
    * note's first line names it. */
   private runningActivity(a: AgentRecord, bg: LiveView | undefined): string {
     if (a.workflow) {
-      const firstLine = (text: string | undefined) =>
-        text?.split("\n").find((line) => line.trim() !== "");
+      const firstLine = (text: string | undefined) => text?.split("\n").find((line) => line.trim() !== "");
       // The header already names the node, and a progress line repeats it as `build tool bash`.
       // The latest typed item says only what the node is doing now.
       const latest = a.workflow.items?.at(-1);
@@ -814,12 +813,7 @@ export class AgentWidget {
           : latest?.type === "text" || latest?.type === "note"
             ? latest.text
             : undefined;
-      return (
-        firstLine(a.workflow.note) ??
-        produced ??
-        firstLine(a.workflow.progress?.at(-1)) ??
-        "thinking…"
-      );
+      return firstLine(a.workflow.note) ?? produced ?? firstLine(a.workflow.progress?.at(-1)) ?? "thinking…";
     }
     return bg ? describeActivity(bg.activeTools, bg.responseText, this.bashActivity(a, bg.activeTools)) : "thinking…";
   }
