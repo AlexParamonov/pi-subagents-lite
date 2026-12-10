@@ -580,7 +580,13 @@ describe("a Workflow run's details", () => {
 
     clickRowWith("3 tools");
 
-    expect(contentRows()).toEqual([" ▾ ✓ analysis", `   ${RECORDED.toolName}`, "   bash", `   ${RECORDED.toolName}`]);
+    expect(contentRows()).toEqual([
+      " ▾ ✓ analysis",
+      `   3 tools (${RECORDED.toolName}, bash)`,
+      `   ${RECORDED.toolName}`,
+      "   bash",
+      `   ${RECORDED.toolName}`,
+    ]);
     expect(expandFlag.set, "the clicked run expands locally").not.toHaveBeenCalled();
     await opened;
   });
@@ -634,7 +640,14 @@ describe("a Workflow run's details", () => {
     expect(contentRows()).toEqual([" \u25be analysis", "   FIRST_REPLY", "   2 tools (bash)", "   SECOND_REPLY"]);
 
     clickRowWith("2 tools");
-    expect(contentRows()).toEqual([" \u25be analysis", "   FIRST_REPLY", "   bash", "   bash", "   SECOND_REPLY"]);
+    expect(contentRows()).toEqual([
+      " \u25be analysis",
+      "   FIRST_REPLY",
+      "   2 tools (bash)",
+      "   bash",
+      "   bash",
+      "   SECOND_REPLY",
+    ]);
     await opened;
   });
 

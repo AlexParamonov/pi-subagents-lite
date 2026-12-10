@@ -1389,7 +1389,14 @@ export class ConversationViewer implements Component {
       if (entry.calls.length === 1)
         return [{ kind: "compact-call", call: entry.calls[0]!, indent: entry.indent } satisfies CompactEntry];
       const newestAfterReply = firstVisibleRow !== -1 && index > firstVisibleRow && index >= lastVisibleRow;
-      if (newestAfterReply || this.expandedRuns.has(entry.id)) {
+      if (this.expandedRuns.has(entry.id)) {
+        const calls = entry.calls.map(
+          (call) => ({ kind: "compact-call", call, indent: entry.indent }) satisfies CompactEntry,
+        );
+        // The summary stays above the calls it opened, so it remains the target that folds them back.
+        return [entry, ...calls];
+      }
+      if (newestAfterReply) {
         return entry.calls.map((call) => ({ kind: "compact-call", call, indent: entry.indent }) satisfies CompactEntry);
       }
       return [entry];

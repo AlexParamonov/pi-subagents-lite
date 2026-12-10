@@ -73,7 +73,7 @@ describe("a compact tool run between replies", () => {
     const rowsWith = (lines: string[], token: string) => lines.filter((line) => line.includes(token));
     const grouped = (lines: string[]) => {
       const read = rowsWith(lines, "READTOOL");
-      return read.length === 1 && read[0] === rowsWith(lines, "GREPTOOL")[0];
+      return read.length === 1 && read[0] === rowsWith(lines, "GREPTOOL")[0] && read[0]!.includes("tools (");
     };
     const position = (lines: string[], token: string) => lines.findIndex((line) => line.includes(token));
 
@@ -85,7 +85,7 @@ describe("a compact tool run between replies", () => {
     click(viewer, "READTOOL");
     lines = frame(viewer);
     expect(grouped(lines)).toBe(false);
-    expect(rowsWith(lines, "READTOOL")[0]).not.toBe(rowsWith(lines, "GREPTOOL")[0]);
+    expect(rowsWith(lines, "READTOOL").some((line) => !line.includes("tools ("))).toBe(true);
 
     viewer.handleInput("\u000f");
     expect(flag.expanded).toBe(true);

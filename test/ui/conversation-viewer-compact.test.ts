@@ -509,7 +509,11 @@ describe("ConversationViewer compact tool calls", () => {
 
     expect(contentRows(viewer)).toEqual([summary]);
     expect(viewer.handleMouse(click(summaryRow!))).toEqual({ handled: true });
-    expect(contentRows(viewer)).toEqual(["read /a.md", "grep // in ."]);
+    expect(contentRows(viewer)).toEqual([summary, "read /a.md", "grep // in ."]);
+
+    const [expandedHeader] = rowsHolding(viewer, "2 tools");
+    expect(viewer.handleMouse(click(expandedHeader!))).toEqual({ handled: true });
+    expect(contentRows(viewer)).toEqual([summary]);
   });
 
   it("has no click target on a call that has not settled", () => {
