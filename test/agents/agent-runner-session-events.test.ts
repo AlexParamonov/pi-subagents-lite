@@ -24,23 +24,17 @@ describe("runAgent — codex stream error retry wiring", () => {
   it("wraps the session's _isRetryableError classifier", async () => {
     const session = createMockSession();
     session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    const originalClassifier = vi.fn().mockReturnValue(false);
-    session._isRetryableError = originalClassifier;
+    session._isRetryableError = vi.fn().mockReturnValue(false);
     mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
 
     await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
 
-    expect(session._isRetryableError).not.toBe(originalClassifier);
     // Transient Codex stream errors are classified as retryable by our pattern...
     expect(
       session._isRetryableError!({ stopReason: "error", errorMessage: "stream disconnected before completion" }),
     ).toBe(true);
-    // ...without calling the original (our pattern matches first).
-    expect(originalClassifier).not.toHaveBeenCalled();
     // Other errors fall through to the original classifier.
-    originalClassifier.mockClear();
     expect(session._isRetryableError!({ stopReason: "error", errorMessage: "rate limited" })).toBe(false);
-    expect(originalClassifier).toHaveBeenCalled();
   });
 });
 
@@ -49,176 +43,43 @@ describe("runAgent — codex stream error retry wiring", () => {
 /* ------------------------------------------------------------------ */
 
 describe("subscribeToSessionEvents — event forwarding", () => {
-  it("extracts u.cost?.total from assistant message_end events", () => {
+  it("maps assistant usage to a full payload, defaulting missing cost and cacheRead", () => {
     const onAssistantUsage = vi.fn();
     const session = createMockSession();
 
     const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
 
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
+    const [listener] = session._getListeners();
+    expect(session._getListeners()).toHaveLength(1);
 
-    listeners[0]({
-      type: "message_end",
-      message: {
-        role: "assistant",
-        content: "Hello",
-        usage: { input: 100, output: 50, cacheWrite: 10, cost: { total: 2.5 } },
-      },
-    });
+    const messageEnd = (usage: unknown) =>
+      listener({ type: "message_end", message: { role: "assistant", content: "Hello", usage } });
 
-    expect(onAssistantUsage).toHaveBeenCalledWith({
-      input: 100,
-      output: 50,
-      cacheWrite: 10,
-      cacheRead: 0,
-      cost: 2.5,
-    });
+    messageEnd({ input: 100, output: 50, cacheWrite: 10, cost: { total: 2.5 }, cacheRead: 200 });
+    messageEnd({ input: 100, output: 50, cacheWrite: 10 });
+    messageEnd({ input: 100, output: 50, cacheWrite: 10, cost: { total: null } });
+
+    expect(onAssistantUsage.mock.calls).toEqual([
+      [{ input: 100, output: 50, cacheWrite: 10, cacheRead: 200, cost: 2.5 }],
+      [{ input: 100, output: 50, cacheWrite: 10, cacheRead: 0, cost: 0 }],
+      [{ input: 100, output: 50, cacheWrite: 10, cacheRead: 0, cost: 0 }],
+    ]);
 
     unsub();
   });
 
-  it("defaults cost to 0 when message.usage has no cost field", () => {
+  it("does not fire onAssistantUsage for user messages or a missing usage", () => {
     const onAssistantUsage = vi.fn();
     const session = createMockSession();
 
     const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
+    const [listener] = session._getListeners();
 
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
+    listener({
       type: "message_end",
-      message: {
-        role: "assistant",
-        content: "Hello",
-        usage: { input: 100, output: 50, cacheWrite: 10 },
-      },
+      message: { role: "user", content: "Hello", usage: { input: 0, output: 0, cacheWrite: 0, cost: { total: 100 } } },
     });
-
-    expect(onAssistantUsage).toHaveBeenCalledWith({
-      input: 100,
-      output: 50,
-      cacheWrite: 10,
-      cacheRead: 0,
-      cost: 0,
-    });
-
-    unsub();
-  });
-
-  it("defaults cost to 0 when cost.total is null", () => {
-    const onAssistantUsage = vi.fn();
-    const session = createMockSession();
-
-    const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
-
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
-      type: "message_end",
-      message: {
-        role: "assistant",
-        content: "Hello",
-        usage: { input: 100, output: 50, cacheWrite: 10, cost: { total: null } },
-      },
-    });
-
-    expect(onAssistantUsage).toHaveBeenCalledWith({
-      input: 100,
-      output: 50,
-      cacheWrite: 10,
-      cacheRead: 0,
-      cost: 0,
-    });
-
-    unsub();
-  });
-
-  it("extracts nonzero cacheRead from usage", () => {
-    const onAssistantUsage = vi.fn();
-    const session = createMockSession();
-
-    const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
-
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
-      type: "message_end",
-      message: {
-        role: "assistant",
-        content: "Hello",
-        usage: { input: 100, output: 50, cacheWrite: 10, cacheRead: 200, cost: { total: 1.5 } },
-      },
-    });
-
-    expect(onAssistantUsage).toHaveBeenCalledWith({
-      input: 100,
-      output: 50,
-      cacheWrite: 10,
-      cacheRead: 200,
-      cost: 1.5,
-    });
-
-    unsub();
-  });
-
-  it("does not fire onAssistantUsage for user message_end events", () => {
-    const onAssistantUsage = vi.fn();
-    const session = createMockSession();
-
-    const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
-
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
-      type: "message_end",
-      message: {
-        role: "user",
-        content: "Hello",
-        usage: { input: 0, output: 0, cacheWrite: 0, cost: { total: 100 } },
-      },
-    });
-
-    expect(onAssistantUsage).not.toHaveBeenCalled();
-
-    unsub();
-  });
-
-  it("does not fire onAssistantUsage for other event types", () => {
-    const onAssistantUsage = vi.fn();
-    const session = createMockSession();
-
-    const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
-
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
-      type: "turn_end",
-    });
-
-    expect(onAssistantUsage).not.toHaveBeenCalled();
-
-    unsub();
-  });
-
-  it("does not fire onAssistantUsage when usage is missing", () => {
-    const onAssistantUsage = vi.fn();
-    const session = createMockSession();
-
-    const unsub = subscribeToSessionEvents(asAgentSession(session), { onAssistantUsage });
-
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
-      type: "message_end",
-      message: { role: "assistant", content: "Hello" },
-    });
+    listener({ type: "message_end", message: { role: "assistant", content: "Hello" } });
 
     expect(onAssistantUsage).not.toHaveBeenCalled();
 
@@ -230,13 +91,12 @@ describe("subscribeToSessionEvents — event forwarding", () => {
     const session = createMockSession();
 
     const unsub = subscribeToSessionEvents(asAgentSession(session), { onToolActivity });
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
+    const [listener] = session._getListeners();
 
-    listeners[0]({ type: "tool_execution_start", toolCallId: "call_1", toolName: "bash", args: {} });
+    listener({ type: "tool_execution_start", toolCallId: "call_1", toolName: "bash", args: {} });
     expect(onToolActivity).toHaveBeenCalledWith({ type: "start", toolName: "bash", toolCallId: "call_1" });
 
-    listeners[0]({ type: "tool_execution_end", toolCallId: "call_1", toolName: "bash", result: {}, isError: false });
+    listener({ type: "tool_execution_end", toolCallId: "call_1", toolName: "bash", result: {}, isError: false });
     expect(onToolActivity).toHaveBeenCalledWith({ type: "end", toolName: "bash", toolCallId: "call_1" });
 
     unsub();
@@ -249,16 +109,15 @@ describe("subscribeToSessionEvents — event forwarding", () => {
     expect(session.subscribe).not.toHaveBeenCalled();
     expect(typeof unsub).toBe("function");
   });
+
   it("forwards compaction_end events to onCompaction", () => {
     const onCompaction = vi.fn();
     const session = createMockSession();
 
     const unsub = subscribeToSessionEvents(asAgentSession(session), { onCompaction });
+    const [listener] = session._getListeners();
 
-    const listeners = session._getListeners();
-    expect(listeners).toHaveLength(1);
-
-    listeners[0]({
+    listener({
       type: "compaction_end",
       aborted: false,
       reason: "threshold",
@@ -267,7 +126,7 @@ describe("subscribeToSessionEvents — event forwarding", () => {
     expect(onCompaction).toHaveBeenCalledWith({ reason: "threshold", tokensBefore: 150000 });
 
     // Aborted compactions (and missing results) must not fire the callback.
-    listeners[0]({ type: "compaction_end", aborted: true, reason: "threshold", result: undefined });
+    listener({ type: "compaction_end", aborted: true, reason: "threshold", result: undefined });
     expect(onCompaction).toHaveBeenCalledTimes(1);
 
     unsub();

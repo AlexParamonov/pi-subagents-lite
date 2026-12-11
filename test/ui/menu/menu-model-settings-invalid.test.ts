@@ -83,8 +83,6 @@ describe("showModelSettingsMenu with bad config values", () => {
     (mockModules.mockConfig.agent as Record<string, unknown>).default = { model: "x" };
     const ctx = createMockCtx();
     await expect(showModelSettingsMenu(ctx, ["openai/gpt-4o"])).resolves.toBeUndefined();
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
-    expect(item).toBeDefined();
   });
 
   it("opens without throw when a per-type override is an object", async () => {

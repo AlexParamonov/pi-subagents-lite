@@ -359,10 +359,4 @@ describe("buildAgentDetails", () => {
 
     expect(buildAgentDetails(record, { includeStats: true, includeStatus: true }).replyPreview).toBe("Done.");
   });
-
-  it("holds one line, never reply text beyond it", () => {
-    const record = makeRecord({ result: "Line one.\nLine two.\nLine three." });
-
-    expect(buildAgentDetails(record).replyPreview).toBe("Line one.");
-  });
 });

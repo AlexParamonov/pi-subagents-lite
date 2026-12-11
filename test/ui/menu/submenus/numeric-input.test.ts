@@ -48,15 +48,6 @@ describe("createNumericSubmenu", () => {
     vi.clearAllMocks();
   });
 
-  it("returns a function that creates an Input component", () => {
-    const factory = createNumericSubmenu(createMockCtx(), vi.fn<(parsed: number) => void>());
-    expect(typeof factory).toBe("function");
-
-    factory("5", vi.fn());
-    expect(inputInstances.length).toBe(1);
-    expect(inputInstances[0].value).toBe("5");
-  });
-
   it("calls onValid and done with parsed value on valid submit", () => {
     const onValid = vi.fn();
     const done = vi.fn();

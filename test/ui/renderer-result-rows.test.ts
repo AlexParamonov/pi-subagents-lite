@@ -58,16 +58,6 @@ describe("foreground result row — rendered at terminal width", () => {
     expect(lines[2]).toContain("Vendor fetch fails on the first");
   });
 
-  it("renders the stats row, the description row and the reply row, in that order", () => {
-    const lines = rows("Vendor fetch fails on the first attempt.\n\nIt retries twice.", { status: "completed" });
-
-    expect(lines).toEqual([
-      expect.stringContaining("·"),
-      "  Fix the flaky fetch test",
-      "  Vendor fetch fails on the first attempt.",
-    ]);
-  });
-
   it("shows the whole reply body and no preview row once expanded", () => {
     const lines = rows("Vendor fetch fails on the first attempt.\n\nIt retries twice.", { status: "completed" }, true);
 

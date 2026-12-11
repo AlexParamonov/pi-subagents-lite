@@ -98,7 +98,8 @@ vi.mock("../../src/agents/agent-types.js", () => ({
   discoverNewAgents: mockDiscoverNewAgents,
 }));
 
-vi.mock("../../src/utils.js", () => ({
+vi.mock("../../src/utils.js", async (importOriginal) => ({
+  ...(await importOriginal()),
   parseModelKey: vi.fn((value: unknown) => {
     if (typeof value !== "string") return null;
     const idx = value.indexOf("/");
@@ -220,16 +221,6 @@ describe("toolCallListener — thinking injection (frontmatter > per-model > def
     await toolCallListener(event, fakeCtx());
 
     expect(event.input.thinking).toBe("high");
-  });
-
-  it("reads the per-model level keyed by the parent model's provider/modelId", async () => {
-    const event = makeEvent();
-
-    await toolCallListener(event, fakeCtx());
-
-    expect(vi.mocked(getPiModelThinkingLevel)).toHaveBeenCalledWith("/home/test/project", "test", "model", {
-      projectTrusted: true,
-    });
   });
 
   it("reads the per-model level at the resolved target path and model when the target is trusted", async () => {

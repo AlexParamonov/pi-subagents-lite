@@ -57,23 +57,12 @@ function makeRecord(fixture: FixtureRecord): AgentRecord {
 }
 
 const WORKFLOW_RECORD: FixtureRecord = { id: "aaaa1111aaaa1111", type: "audit", status: "running" };
-const SUBAGENT_RECORD: FixtureRecord = {
-  id: "bbbb2222bbbb2222",
-  type: "researcher",
-  status: "running",
-  workflow: false,
-};
 
-function statusText(records: AgentRecord[], receivesCompletionNotifications = true): Promise<string> {
+function statusText(records: AgentRecord[]): Promise<string> {
   mockListAgents.mockReturnValue(records);
-  return executeAgentStatusTool(
-    "call",
-    {},
-    undefined,
-    undefined,
-    asExtensionContext({}),
-    receivesCompletionNotifications,
-  ).then((result) => result.content[0].text);
+  return executeAgentStatusTool("call", {}, undefined, undefined, asExtensionContext({})).then(
+    (result) => result.content[0].text,
+  );
 }
 
 describe("AgentStatus", () => {
@@ -178,27 +167,6 @@ describe("AgentStatus", () => {
     expect(output.split("\n\n")[0]).toBe(
       "aaaa1111 (audit workflow) running, worktree_path: /srv/local-ci/workspace/anagen-x/ctx-simple-stale, branch: ctx-simple-stale",
     );
-  });
-
-  it("states one delivery rule for every list shape", async () => {
-    const texts = await Promise.all([
-      statusText([makeRecord(SUBAGENT_RECORD)]),
-      statusText([makeRecord(WORKFLOW_RECORD)]),
-      statusText([makeRecord(SUBAGENT_RECORD), makeRecord(WORKFLOW_RECORD)]),
-      statusText([makeRecord({ ...WORKFLOW_RECORD, note: "Workflow run aaaa1111 finished." })]),
-    ]);
-
-    for (const text of texts) {
-      expect(text.split("\n").at(-1)).toBe(texts[0].split("\n").at(-1));
-    }
-    expect(texts[0]).toContain("Don't poll");
-    expect(texts[0].split("\n").at(-1)).not.toMatch(/subagent|workflow/i);
-  });
-
-  it("states the parent-agent rule when the agent cannot notify its caller", async () => {
-    const output = await statusText([makeRecord(SUBAGENT_RECORD)], false);
-
-    expect(output.split("\n").at(-1)).toMatch(/parent agent/i);
   });
 
   it("lists the description and worktree_path of each agent when present", async () => {

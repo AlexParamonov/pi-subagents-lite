@@ -142,13 +142,13 @@ export function makeQueuedAgent(id: string, opts?: { type?: string }): AgentReco
 export function makeWorkflowRun(id: string, opts?: { note?: string; progress?: string[] }): AgentRecord {
   return {
     id,
-    display: { type: "audit" as AgentRecord["display"]["type"], description: "audit the diff" },
+    // A run carries its endpoint address here, not a description of its task.
+    display: { type: "audit" as AgentRecord["display"]["type"], description: "http://127.0.0.1:4100" },
     lifecycle: { status: "running", startedAt: Date.now() - 60_000, started: true },
     execution: { settled: false, settlementCount: 0 },
     workflow: {
       name: "audit",
-      description: "Inspect a repository",
-      prompt: "audit the diff",
+      prompt: "audit the diff and report",
       remoteId: `wf-${id}`,
       progress: opts?.progress ?? [],
       ...(opts?.note ? { note: opts.note } : {}),

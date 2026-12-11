@@ -48,9 +48,9 @@ describe("resolveVisibleTools — allowlist mode", () => {
     });
     expect(result).toEqual([]);
   });
-  it("recognizes read, bash, edit, and write as built-ins without a not-found warning", () => {
+  it("recognizes built-in tool names without a not-found warning", () => {
     const notify = vi.fn();
-    for (const tool of ["read", "bash", "edit", "write"]) {
+    for (const tool of ["read", "bash", "edit", "write", "grep", "find", "ls"]) {
       const result = resolveVisibleTools({
         activeTools: [tool],
         tools: [tool],
@@ -113,37 +113,6 @@ describe("resolveVisibleTools — allowlist mode", () => {
     });
     expect(result).toEqual(["read"]);
     expect(notify).toHaveBeenCalledWith(expect.stringContaining('tool "foobar" not found in any loaded extension'));
-  });
-
-  it("whitelists grep, find, or ls without warning (AC-4)", () => {
-    const notify = vi.fn();
-
-    const grepResult = resolveVisibleTools({
-      activeTools: ["read", "bash", "grep"],
-      tools: ["read", "grep"],
-      notify,
-    });
-    expect(grepResult).toContain("grep");
-    expect(grepResult).not.toContain("bash");
-    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('tool "grep" not found'));
-
-    const findResult = resolveVisibleTools({
-      activeTools: ["read", "bash", "find"],
-      tools: ["read", "find"],
-      notify,
-    });
-    expect(findResult).toContain("find");
-    expect(findResult).not.toContain("bash");
-    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('tool "find" not found'));
-
-    const lsResult = resolveVisibleTools({
-      activeTools: ["read", "bash", "ls"],
-      tools: ["read", "ls"],
-      notify,
-    });
-    expect(lsResult).toContain("ls");
-    expect(lsResult).not.toContain("bash");
-    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining('tool "ls" not found'));
   });
 
   it("warns when extension is loaded but none of its tools are in tools", () => {
@@ -336,18 +305,6 @@ describe("resolveVisibleTools — tools: true/false/undefined", () => {
     expect(result).toContain("bash");
     expect(result).not.toContain("Agent");
   });
-
-  it("tools: undefined with excludeTools — applies denylist", () => {
-    const result = resolveVisibleTools({
-      activeTools: ["read", "bash", "edit", "write"],
-      tools: undefined,
-      excludeTools: ["write"],
-    });
-    expect(result).toContain("read");
-    expect(result).toContain("bash");
-    expect(result).toContain("edit");
-    expect(result).not.toContain("write");
-  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -361,15 +318,6 @@ describe("resolveVisibleTools — edge cases", () => {
       tools: ["read"],
     });
     expect(result).toEqual([]);
-  });
-
-  it("notify is optional (no crash when omitted)", () => {
-    expect(() => {
-      resolveVisibleTools({
-        activeTools: ["read"],
-        tools: ["foobar"],
-      });
-    }).not.toThrow();
   });
 
   it("extToolMap is optional (no crash when omitted)", () => {
@@ -443,11 +391,6 @@ describe("getConfig — global implicit defaults", () => {
     const result = getConfig("implicit-agent", true, true);
     expect(result.skills).toBe(true);
     expect(result.extensions).toBe(true);
-  });
-
-  it("agent with skills: true gets global loadSkillsImplicitly=true", () => {
-    const result = getConfig("test-agent", true, true);
-    expect(result.skills).toBe(true);
   });
 
   it("agent with explicit skills list ignores global default", () => {

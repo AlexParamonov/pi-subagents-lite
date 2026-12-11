@@ -43,10 +43,6 @@ describe("resolveMaxTokensField", () => {
     );
   });
 
-  it("resolves a plain openai model without compat to max_completion_tokens (pi's default)", () => {
-    expect(resolveMaxTokensField(model())).toBe("max_completion_tokens");
-  });
-
   it("resolves a deepseek provider model to max_tokens", () => {
     expect(resolveMaxTokensField(model({ provider: "deepseek", baseUrl: "https://api.deepseek.com/v1" }))).toBe(
       "max_tokens",

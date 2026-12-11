@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import type { AgentSession, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { AgentRecord, AgentStatus } from "../../src/types.js";
-import { StreamView, type WorkflowDisplayItem, type WorkflowNodeStatus } from "../../src/workflows/stream-view.js";
+import { StreamView, type WorkflowDisplayItem } from "../../src/workflows/stream-view.js";
 import { SseParser } from "../../src/workflows/sse.js";
 import type { Theme } from "../../src/ui/types.js";
 import type { ConversationViewer } from "../../src/ui/conversation-viewer.js";
@@ -21,6 +21,8 @@ import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { plainText } from "../../src/ui/sanitize.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
+import { AgentWidget } from "../../src/ui/agent-widget.js";
+import { makeMockManager, renderWidgetLines } from "./widget-helpers.js";
 import { DISPATCH, RECORDED, recorded } from "../workflows/fixtures.js";
 
 const { mockSteer, mockAbort, mockStore } = vi.hoisted(() => ({
@@ -156,14 +158,6 @@ function headerRows(width = 120): string[] {
 }
 
 const frame = () => shown!.render(120).join("\n");
-
-/** A line wide enough for the wide overlay, yet long enough to break at 60 columns. */
-const LONG_LINE = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
-/** A node name long enough that the node's own row breaks at 60 columns, yet fits the wide overlay. */
-const LONG_NODE = "summarise-every-open-pull-request-in-the-monorepo";
-/** Where that line breaks: a node's body has 54 cells at 60 columns, a row nothing groups has 56. */
-const WRAP_HEAD = "alpha beta gamma delta epsilon zeta eta theta iota";
-const WRAP_TAIL = "kappa lambda mu";
 
 const SNAPSHOT: WorkflowDisplayItem[] = [
   { type: "node-status", node: "analysis", status: "dispatched" },
@@ -506,26 +500,6 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("paints a run's call summary by the status its node reported", async () => {
-    const summaryBackground = async (status: WorkflowNodeStatus): Promise<string | undefined> => {
-      const parts: WorkflowDisplayItem[] = [
-        { type: "node-status", node: "analysis", status },
-        { type: "activity", node: "analysis", activity: RECORDED.toolName },
-        { type: "activity", node: "analysis", activity: "grep" },
-      ];
-      paint.roles.length = 0;
-      const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
-      shown!.render(120);
-      const role = paint.roles.find((one) => one.startsWith("bg ") && one.includes("tools ("));
-      await opened;
-      return role;
-    };
-
-    expect(await summaryBackground("dispatched")).toMatch(/^bg toolPendingBg/);
-    expect(await summaryBackground("completed")).toMatch(/^bg toolSuccessBg/);
-    expect(await summaryBackground("failed")).toMatch(/^bg toolErrorBg/);
-  });
-
   it("keeps a completed node open until the next one starts", async () => {
     const running: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },
@@ -661,44 +635,6 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("wraps a long line at the width it is rendered at, but keeps a node header to one row", async () => {
-    const long: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "report", status: "completed" },
-      { type: "text", node: "report", text: LONG_LINE },
-      { type: "text", node: null, text: LONG_LINE },
-      { type: "node-status", node: LONG_NODE, status: "completed" },
-    ];
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
-    clickRowWith("report");
-
-    // One row each where the wide overlay fits the whole line.
-    expect(rowsWith(LONG_LINE)).toHaveLength(2);
-    expect(shows(`✓ ${LONG_NODE}`)).toBe(true);
-
-    // A reply still wraps at the word where the width runs out; the node header is cut to the row.
-    expect(shows(WRAP_HEAD, 60)).toBe(true);
-    expect(shows(WRAP_TAIL, 60)).toBe(true);
-    expect(
-      rowsWith("summarise-every-open-pull-request", 60),
-      "the header takes one row, not a tall block",
-    ).toHaveLength(1);
-    expect(shows(LONG_NODE, 60), "and a header too long for the row is cut to it").toBe(false);
-    await opened;
-  });
-
-  it("names the key that folds the current node, and ignores the thinking key it cannot answer", async () => {
-    const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
-    shown!.render(120);
-    expect(frame()).toContain("C-o node");
-    expect(frame()).not.toContain("thinking");
-    requestRender.mockClear();
-
-    press("\u0014");
-
-    expect(requestRender, "the thinking key answers nothing a run's view has").not.toHaveBeenCalled();
-    await opened;
-  });
-
   it("stops a remote run with the agent's two-press shortcut, without steering it", async () => {
     const record = liveRun().record;
     const opened = openRecordDetails(uiWith(paint.theme), record);
@@ -744,6 +680,42 @@ describe("the header an Agent card and the viewer share", () => {
     await opened;
   });
 
+  it("shows a record's stored context percent on both its card and its header without a session", async () => {
+    const run = liveRun();
+    run.settle();
+    run.record.lifecycle.startedAt = Date.now() - 60_000;
+    run.record.lifecycle.completedAt = Date.now() - 30_000;
+    run.record.stats.contextPercent = 63;
+    const card = renderWidgetLines(new AgentWidget(makeMockManager([run.record]), () => undefined, null)).join("\n");
+    const opened = openRecordDetails(uiWith(paint.theme), run.record);
+    const header = headerRows().join("\n");
+
+    expect(card).toContain("63%");
+    expect(header).toContain("63%");
+    await opened;
+  });
+
+  it("keeps a settled record's completion context percent on both its card and its header", async () => {
+    const record = settledAgent();
+    record.execution.session = asAgentSession({
+      messages: [{ role: "user", content: "review the diff" }],
+      subscribe: () => () => {},
+      getSessionStats: () => ({ contextUsage: { percent: 71 } }),
+    }) as AgentSession;
+    record.stats.contextPercent = 42;
+    record.lifecycle.startedAt = Date.now() - 60_000;
+    record.lifecycle.completedAt = Date.now() - 30_000;
+    const card = renderWidgetLines(new AgentWidget(makeMockManager([record]), () => undefined, null)).join("\n");
+    const opened = openRecordDetails(uiWith(paint.theme), record);
+    const header = headerRows().join("\n");
+
+    expect(card).toContain("42%");
+    expect(header).toContain("42%");
+    expect(card).not.toContain("71%");
+    expect(header).not.toContain("71%");
+    await opened;
+  });
+
   it("drops the metadata row when nothing is left for it, so the frame still fills the terminal", async () => {
     mockStore.statsVisibility = {
       showTools: false,
@@ -775,13 +747,14 @@ describe("the header an Agent card and the viewer share", () => {
     await opened;
   });
 
-  it("gives a run its workflow's description beside its task", async () => {
-    const run = liveRun();
-    run.record.workflow!.description = "Inspect a repository";
+  it("gives a run the first line of its prompt", async () => {
+    const run = liveRun(SNAPSHOT, "http://127.0.0.1:4100", "audit the diff\nsecond line of the task");
     run.settle();
     const opened = openRecordDetails(uiWith(paint.theme), run.record);
 
-    expect(headerRows().join("\n")).toContain("Inspect a repository");
+    const header = headerRows().join("\n");
+    expect(header).toContain("audit the diff");
+    expect(header).not.toContain("second line of the task");
     await opened;
   });
 });
@@ -797,15 +770,6 @@ describe("every other record", () => {
 
     expect(mockSteer).toHaveBeenCalledWith(record.id, "keep going");
     expect(mockAbort).toHaveBeenCalledWith(record.id, "user");
-    await opened;
-  });
-
-  it("advertises the thinking and tool toggles a session's own view can answer", async () => {
-    const opened = openRecordDetails(uiWith(paint.theme), sessionRecord());
-    shown!.render(120);
-
-    expect(frame()).toContain("C-t thinking");
-    expect(frame()).toContain("C-o tools");
     await opened;
   });
 

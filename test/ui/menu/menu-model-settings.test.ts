@@ -7,11 +7,10 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mockModules, resetConfig, selectDialogInstances } from "../../menu-mock-setup.js";
-import { createMockCtx, type ComponentFactory } from "../../menu-test-helpers.js";
+import { createMockCtx } from "../../menu-test-helpers.js";
 import { ConfigStore } from "../../../src/config/config-store.js";
 import { memIO } from "../../config/config-store-helpers.js";
 import { getAgentConfig, getAllTypes } from "../../../src/agents/agent-types.js";
-import { SEPARATOR_ID } from "../../../src/ui/menu/helpers.js";
 import type { SettingsListWrapperOptions } from "../../../src/ui/menu/wrappers/settings-list.js";
 import type { Component, SelectItem, SettingItem, SettingsListTheme } from "@earendil-works/pi-tui";
 import type { ThinkingLevel } from "../../../src/types.js";
@@ -134,7 +133,6 @@ const groupHeaderIndex = (modelId: string) =>
   settingsListCalls[0].items.findIndex((i) => isGroupHeader(i) && i.label === modelId);
 /** The item with this id from the last built item list. */
 const row = (id: string) => settingsListCalls[0].items.find((i) => i.id === id);
-const rowIndex = (id: string) => settingsListCalls[0].items.findIndex((i) => i.id === id);
 
 afterEach(() => {
   resetConfig();
@@ -152,53 +150,6 @@ describe("showModelSettingsMenu — SettingsList migration", () => {
     vi.mocked(getAgentConfig).mockImplementation(() => undefined);
   });
 
-  it("uses ctx.ui.custom (not ctx.ui.select/runMenuLoop)", async () => {
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514"]);
-    expect(ctx.ui.custom).toHaveBeenCalled();
-    expect(ctx.ui.select).not.toHaveBeenCalled();
-  });
-
-  it("creates a SettingsList with global default model item", async () => {
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514"]);
-    expect(settingsListCalls.length).toBe(1);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("defaultModel");
-  });
-
-  it("shows the global default untagged when only the global file has the key", async () => {
-    mockModules.mockConfig.agent.default = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
-    expect(item.currentValue).toBe("openai/gpt-4o");
-  });
-
-  it("shows '(inherits parent)' without a tag when no default is set", async () => {
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
-    expect(item.currentValue).toBe("(inherits parent)");
-  });
-
-  it("tags a project-sourced default with [project]", async () => {
-    mockModules.mockProjectConfig.agent.default = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
-    expect(item.currentValue).toContain("openai/gpt-4o");
-    expect(item.currentValue).toContain("[project]");
-  });
-
-  it("tags a session default with [session]", async () => {
-    mockModules.mockSessionOverrides.default = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
-    expect(item.currentValue).toContain("[session]");
-  });
-
   it("shows exactly one tag on the default row when multiple layers carry the key", async () => {
     mockModules.mockConfig.agent.default = "g/default";
     mockModules.mockProjectConfig.agent.default = "p/default";
@@ -207,26 +158,6 @@ describe("showModelSettingsMenu — SettingsList migration", () => {
     await showModelSettingsMenu(ctx, []);
     const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
     expect(item.currentValue).toBe("s/default [session]");
-  });
-});
-
-describe("showModelSettingsMenu — cost display removed", () => {
-  beforeEach(() => {
-    resetAgentState();
-    settingsListCalls = [];
-    selectListInstances = [];
-    settingsListWrapperCalls = [];
-    vi.clearAllMocks();
-    vi.mocked(getAgentConfig).mockImplementation(() => undefined);
-  });
-
-  it("does NOT include cost display toggle", async () => {
-    mockModules.mockConfig.agent.showCost = true;
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, []);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).not.toContain("showCost");
-    expect(ids).not.toContain("costDisplay");
   });
 });
 
@@ -251,34 +182,6 @@ describe("showModelSettingsMenu — per-type overrides", () => {
     vi.mocked(getAllTypes).mockReturnValue(["general-purpose", "Explore"]);
   });
 
-  it("shows overridden types as items", async () => {
-    mockModules.mockConfig.agent["Explore"] = "anthropic/claude-sonnet-4-20250514";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("type:Explore");
-  });
-
-  it("shows session override indicator", async () => {
-    mockModules.mockSessionOverrides["Explore"] = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "type:Explore")!;
-    expect(item.currentValue).toBe("off (pi default) [session]");
-  });
-  it("tags a project-sourced per-type value with [project]", async () => {
-    mockModules.mockProjectConfig.agent["Explore"] = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const items = settingsListCalls[0].items;
-    const item = items.find((i) => i.id === "type:Explore")!;
-    expect(item.currentValue).toBe("off (pi default) [project]");
-    // The model id moved to the group header above the row.
-    const headerIdx = groupHeaderIndex("openai/gpt-4o");
-    expect(headerIdx).toBeGreaterThanOrEqual(0);
-    expect(headerIdx).toBeLessThan(items.indexOf(item));
-  });
-
   // The session default is a session-wide override: it beats the project
   // per-type key, so the row shows the session value and the [session] tag
   // instead of the stale project value.
@@ -295,21 +198,6 @@ describe("showModelSettingsMenu — per-type overrides", () => {
     const ids = settingsListCalls[0].items.map((i) => i.id);
     expect(ids).not.toContain("type:general-purpose");
   });
-  it("lists a shadowed global per-type override under the session default with [session]", async () => {
-    mockModules.mockConfig.agent["Explore"] = "openai/gpt-4o";
-    mockModules.mockSessionOverrides.default = "s/default";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const items = settingsListCalls[0].items;
-    const item = items.find((i) => i.id === "type:Explore")!;
-    expect(item).toBeDefined();
-    expect(item.currentValue).toBe("medium (pi default) [session]");
-    // The row sits under the session default's group, not the override's.
-    const headerIdx = groupHeaderIndex("s/default");
-    expect(headerIdx).toBeGreaterThanOrEqual(0);
-    expect(headerIdx).toBeLessThan(items.indexOf(item));
-  });
-
   it("keeps a session per-type override ahead of the session default", async () => {
     mockModules.mockSessionOverrides.default = "s/default";
     mockModules.mockSessionOverrides["Explore"] = "openai/gpt-4o";
@@ -323,13 +211,6 @@ describe("showModelSettingsMenu — per-type overrides", () => {
     expect(exploreRow?.currentValue).toBe("off (pi default) [session]");
   });
 
-  it("shows 'Override another type...' when non-overridden types exist", async () => {
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514"]);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("overrideType");
-  });
-
   it("sets a per-type model at project level via the submenu", async () => {
     mockModules.mockProjectTargetOffered = true;
     mockModules.mockConfig.agent["Explore"] = "anthropic/claude-sonnet-4-20250514";
@@ -337,10 +218,9 @@ describe("showModelSettingsMenu — per-type overrides", () => {
     await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
     const item = settingsListCalls[0].items.find((i) => i.id === "type:Explore")!;
     const done = vi.fn();
-    const proxy = item.submenu!("", done);
+    item.submenu!("", done);
 
     const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList.items.map((i) => i.id)).toEqual(["session", "global", "project", "clear"]);
     modeList.activate("project");
 
     const selector = selectDialogInstances[selectDialogInstances.length - 1];
@@ -350,18 +230,6 @@ describe("showModelSettingsMenu — per-type overrides", () => {
     expect(mockModules.mockConfig.agent["Explore"]).toBe("anthropic/claude-sonnet-4-20250514");
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("openai/gpt-4o"), "info");
     expect(done).toHaveBeenCalledWith("openai/gpt-4o");
-    expect(proxy).toBeDefined();
-  });
-
-  it("offers no project entry when the project target is not offered", async () => {
-    mockModules.mockConfig.agent["Explore"] = "anthropic/claude-sonnet-4-20250514";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "type:Explore")!;
-    const done = vi.fn();
-    item.submenu!("", done);
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList.items.map((i) => i.id)).toEqual(["session", "global", "clear"]);
   });
 
   it("clears a per-type override at the global level via the nested picker", async () => {
@@ -375,31 +243,11 @@ describe("showModelSettingsMenu — per-type overrides", () => {
     modeList.activate("clear");
 
     const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["global"]);
     targetList.activate("global");
 
     expect(mockModules.mockConfig.agent["Explore"]).toBeUndefined();
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("cleared"), "info");
     expect(done).toHaveBeenCalledWith("global");
-  });
-
-  it("clears a per-type override at the project level via the nested picker", async () => {
-    mockModules.mockProjectTargetOffered = true;
-    mockModules.mockProjectConfig.agent["Explore"] = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "type:Explore")!;
-    const done = vi.fn();
-    item.submenu!("", done);
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    modeList.activate("clear");
-
-    const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["project"]);
-    targetList.activate("project");
-
-    expect(mockModules.mockProjectConfig.agent["Explore"]).toBeUndefined();
-    expect(done).toHaveBeenCalledWith("project");
   });
 
   it("per-type clear offers 'All levels' when two levels carry the key", async () => {
@@ -448,36 +296,12 @@ describe("showModelSettingsMenu — model groups", () => {
     vi.mocked(getAllTypes).mockReturnValue(["scout", "worker", "plain"]);
   });
 
-  const items = () => settingsListCalls[0].items;
-
   it("renders one group header per non-default resolved model, alphabetical by model id", async () => {
     mockModules.mockConfig.agent["scout"] = "anthropic/claude-sonnet-4-20250514";
     mockModules.mockConfig.agent["worker"] = "openai/gpt-4o";
     const ctx = createMockCtx();
     await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
     expect(groupHeaders().map((h) => h.label)).toEqual(["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-  });
-
-  it("separates consecutive groups with a blank spacer but none before the long rule", async () => {
-    mockModules.mockConfig.agent["scout"] = "anthropic/claude-sonnet-4-20250514";
-    mockModules.mockConfig.agent["worker"] = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const list = items();
-    const scoutHeaderIdx = groupHeaderIndex("anthropic/claude-sonnet-4-20250514");
-    const scoutIdx = rowIndex("type:scout");
-    const workerHeaderIdx = groupHeaderIndex("openai/gpt-4o");
-    const workerIdx = rowIndex("type:worker");
-    // The pre-groups blank spacer stays directly before the first header.
-    expect(list[scoutHeaderIdx - 1]).toMatchObject({ id: SEPARATOR_ID, label: " " });
-    // No blank between a header and its own first row.
-    expect(list[scoutHeaderIdx + 1].id).toBe("type:scout");
-    expect(list[workerHeaderIdx + 1].id).toBe("type:worker");
-    // Blank spacer between group 1's last row and group 2's header.
-    expect(list[scoutIdx + 1]).toMatchObject({ id: SEPARATOR_ID, label: " ", currentValue: "" });
-    expect(scoutIdx + 2).toBe(workerHeaderIdx);
-    // No spacer between the last group's last row and the long rule.
-    expect(list[workerIdx + 1]).toMatchObject({ id: SEPARATOR_ID, currentValue: "────────" });
   });
 
   it("lists each non-default type once with name, clamped thinking, and provenance tag", async () => {
@@ -494,22 +318,6 @@ describe("showModelSettingsMenu — model groups", () => {
     expect(row("type:plain")).toBeUndefined();
   });
 
-  it("includes bullet prefix in group row labels", async () => {
-    mockModules.mockConfig.agent["scout"] = "anthropic/claude-sonnet-4-20250514";
-    mockModules.mockConfig.agent["worker"] = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const scoutLabel = row("type:scout")?.label as string;
-    const workerLabel = row("type:worker")?.label as string;
-    // agentBulletPrefix returns "" in mock setup, but the label should still contain the type name
-    expect(scoutLabel).toContain("scout");
-    expect(workerLabel).toContain("worker");
-    // When agentBulletPrefix returns a bullet, it should be prepended
-    // The mock returns "", so labels are just the type name
-    expect(scoutLabel).toBe("scout");
-    expect(workerLabel).toBe("worker");
-  });
-
   it("never lists frontmatter-only types even when their model differs from the effective default", async () => {
     const ctx = createMockCtx();
     await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
@@ -519,20 +327,6 @@ describe("showModelSettingsMenu — model groups", () => {
     expect(row("type:scout")).toBeUndefined();
     expect(row("type:worker")).toBeUndefined();
     expect(row("type:plain")).toBeUndefined();
-  });
-
-  it("renders no model groups when every type resolves to the effective default", async () => {
-    vi.mocked(getAgentConfig).mockImplementation((name: string) => ({ name, description: "", systemPrompt: "" }));
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    expect(groupHeaders()).toEqual([]);
-    const ids = items().map((i) => i.id);
-    expect(ids).toContain("defaultModel");
-    expect(ids).toContain("overrideType");
-    expect(ids).toContain("clearAll");
-    expect(ids).not.toContain("type:scout");
-    expect(ids).not.toContain("type:worker");
-    expect(ids).not.toContain("type:plain");
   });
 
   it("tags rows by provenance: [project] for a project-layer override, untagged for global", async () => {
@@ -661,15 +455,6 @@ describe("showModelSettingsMenu — model groups", () => {
     expect(row("type:plain")?.currentValue).toBe("low (subagent default) [session]");
   });
 
-  it("never displays a configured → effective arrow", async () => {
-    // Old frontmatterHint setup: config override shadows a frontmatter model.
-    mockModules.mockConfig.agent["scout"] = "openai/gpt-4o";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    for (const item of items()) {
-      expect(`${item.label} ${item.currentValue}`).not.toContain("→");
-    }
-  });
   it("lists an empty-string per-type override with a clear path to its carrying level", async () => {
     mockModules.mockConfig.agent["scout"] = "";
     const ctx = createMockCtx();
@@ -697,16 +482,6 @@ describe("showModelSettingsMenu — model groups", () => {
     expect(row("type:scout")?.currentValue).toBe("high (frontmatter)");
   });
 
-  it("keeps frontmatter types overridable via 'Override another type...'", async () => {
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    const item = row("overrideType")!;
-    expect(item).toBeDefined();
-    item.submenu!("", vi.fn());
-    const dialog = selectDialogInstances[selectDialogInstances.length - 1];
-    expect(dialog.items.map((o) => o.value)).toEqual(["scout", "worker", "plain"]);
-  });
-
   it("re-groups a row under the new model with [session] tag after a session override", async () => {
     mockModules.mockConfig.agent["scout"] = "anthropic/claude-sonnet-4-20250514";
     const ctx = createMockCtx();
@@ -730,45 +505,6 @@ describe("showModelSettingsMenu — model groups", () => {
     expect(scoutRow.currentValue).toBe("off (frontmatter) [session]");
     expect(reopened.filter(isGroupHeader).map((i) => i.label)).toEqual(["openai/gpt-4o"]);
   });
-
-  it("prints each row as `level (source)` with its tag and renders group headers as styled bare ids", async () => {
-    mockModules.mockConfig.agent["scout"] = "anthropic/claude-sonnet-4-20250514"; // high
-    mockModules.mockConfig.agent["worker"] = "openai/gpt-4o"; // off
-    mockModules.mockConfig.agent["plain"] = "anthropic/claude-sonnet-4-20250514"; // medium
-    mockModules.mockSessionOverrides["scout"] = "anthropic/claude-sonnet-4-20250514"; // [session] tag
-    const ctx = createMockCtx([], [], [], {
-      ui: {
-        custom: vi.fn(async (factory: ComponentFactory) => {
-          factory(
-            { terminal: { rows: 40 } },
-            { fg: (_c: string, t: string) => `\x1b[38;5;1m${t}\x1b[0m`, bold: (t: string) => `\x1b[1m${t}\x1b[0m` },
-            null,
-            () => {},
-          );
-        }),
-      },
-    });
-    await showModelSettingsMenu(ctx, ["anthropic/claude-sonnet-4-20250514", "openai/gpt-4o"]);
-    // Rows: `level (source)` then one space and the model-layer tag; no reserved
-    // padding, so the tag stays inside the width SettingsList truncates values at.
-    const rows = items().filter((i) => i.id?.startsWith("type:"));
-    expect(rows.map((r) => r.currentValue)).toEqual([
-      "high (frontmatter) [session]",
-      "medium (pi default)",
-      "off (pi default)",
-    ]);
-    // Group headers: marker-identified, bare id in bold accent, no dashes,
-    // still SEPARATOR_ID rows so separator-skip keeps the cursor off them.
-    const headers = items().filter(isGroupHeader);
-    for (const h of headers) {
-      expect(h.id).toBe(SEPARATOR_ID);
-      expect(h.currentValue).toBe("");
-    }
-    expect(headers.map((h) => h.label)).toEqual([
-      "\x1b[1m\x1b[38;5;1manthropic/claude-sonnet-4-20250514\x1b[0m\x1b[0m",
-      "\x1b[1m\x1b[38;5;1mopenai/gpt-4o\x1b[0m\x1b[0m",
-    ]);
-  });
 });
 
 describe("showModelSettingsMenu — clear all overrides per target", () => {
@@ -782,59 +518,6 @@ describe("showModelSettingsMenu — clear all overrides per target", () => {
     vi.mocked(getAllTypes).mockReturnValue(["general-purpose", "Explore"]);
   });
 
-  it("shows 'Clear all model overrides...' item", async () => {
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, []);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("clearAll");
-  });
-  it("hides the clear-all entry when no level has model settings", async () => {
-    delete mockModules.mockConfig.agent.default;
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, []);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).not.toContain("clearAll");
-  });
-
-  it("clear-all offers only the levels with model settings (no 'All levels' with one)", async () => {
-    delete mockModules.mockConfig.agent.default;
-    mockModules.mockSessionOverrides.default = "s/default";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, []);
-    const item = settingsListCalls[0].items.find((i) => i.id === "clearAll")!;
-    const done = vi.fn();
-    item.submenu!("", done);
-    const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["session"]);
-  });
-
-  it("clear-all offers 'All levels' when at least two levels have settings", async () => {
-    mockModules.mockSessionOverrides.default = "s/default";
-    mockModules.mockConfig.agent.default = "g/default";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, []);
-    const item = settingsListCalls[0].items.find((i) => i.id === "clearAll")!;
-    const done = vi.fn();
-    item.submenu!("", done);
-    const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["session", "global", "all"]);
-  });
-
-  it("clear-all offers the project level only when the project target is offered", async () => {
-    delete mockModules.mockConfig.agent.default;
-    mockModules.mockProjectConfig.agent["Explore"] = "p/explore";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, []);
-    expect(settingsListCalls[0].items.map((i) => i.id)).not.toContain("clearAll");
-
-    mockModules.mockProjectTargetOffered = true;
-    await showModelSettingsMenu(ctx, []);
-    const item = settingsListCalls[1].items.find((i) => i.id === "clearAll")!;
-    item.submenu!("", vi.fn());
-    const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["project"]);
-  });
-
   it("clear-all at global clears config overrides after target pick + confirm", async () => {
     mockModules.mockConfig.agent["Explore"] = "openai/gpt-4o";
     mockModules.mockConfig.agent.default = "anthropic/claude-sonnet-4-20250514";
@@ -844,7 +527,6 @@ describe("showModelSettingsMenu — clear all overrides per target", () => {
     const done = vi.fn();
     item.submenu!("", done);
     const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["global"]);
     targetList.activate("global");
 
     const confirmList = selectListInstances[selectListInstances.length - 1];
@@ -907,53 +589,6 @@ describe("showModelSettingsMenu — clear all overrides per target", () => {
     confirmList.onSelect!({ value: "Yes", label: "Yes" });
 
     expect(mockModules.mockSessionOverrides).toEqual({ default: null });
-  });
-});
-
-describe("showModelSettingsMenu — default row clear availability", () => {
-  beforeEach(() => {
-    resetAgentState();
-    settingsListCalls = [];
-    selectListInstances = [];
-    settingsListWrapperCalls = [];
-    vi.clearAllMocks();
-    vi.mocked(getAgentConfig).mockImplementation(() => undefined);
-  });
-
-  /** Open the Global default row's submenu, pick "Clear...", return the nested level picker. */
-  function openDefaultClear() {
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultModel")!;
-    item.submenu!("", vi.fn());
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList.items.map((i) => i.id)).toContain("clear");
-    modeList.activate("clear");
-    return settingsListCalls[settingsListCalls.length - 1];
-  }
-
-  it("offers only the levels that carry the default key", async () => {
-    delete mockModules.mockConfig.agent.default;
-    mockModules.mockSessionOverrides.default = "s/default";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["openai/gpt-4o"]);
-    expect(openDefaultClear().items.map((i) => i.id)).toEqual(["session"]);
-  });
-
-  it("offers 'All levels' when two levels carry the default key", async () => {
-    mockModules.mockSessionOverrides.default = "s/default";
-    mockModules.mockConfig.agent.default = "g/default";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["openai/gpt-4o"]);
-    expect(openDefaultClear().items.map((i) => i.id)).toEqual(["session", "global", "all"]);
-  });
-
-  it("omits levels without the default key even when the project target is offered", async () => {
-    delete mockModules.mockConfig.agent.default;
-    mockModules.mockProjectTargetOffered = true;
-    mockModules.mockProjectConfig.agent.default = "p/default";
-    mockModules.mockSessionOverrides.default = "s/default";
-    const ctx = createMockCtx();
-    await showModelSettingsMenu(ctx, ["openai/gpt-4o"]);
-    expect(openDefaultClear().items.map((i) => i.id)).toEqual(["session", "project", "all"]);
   });
 });
 

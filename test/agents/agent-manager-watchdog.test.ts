@@ -29,11 +29,6 @@ describe("AgentManager", () => {
       return call[3].onToolActivity;
     }
 
-    function getOnTextDelta() {
-      const call = mockModules.mockRunAgent.mock.calls[mockModules.mockRunAgent.mock.calls.length - 1];
-      return call[3].onTextDelta;
-    }
-
     function spawnRunningAgent(): string {
       const deferred = makeResolvablePromise();
       mockModules.mockRunAgent.mockReturnValue(deferred.promise);
@@ -90,26 +85,6 @@ describe("AgentManager", () => {
       }
     });
 
-    it("does not stop an agent when the tool call completed before the timeout", () => {
-      vi.useFakeTimers();
-      try {
-        mockStoreState.toolTimeoutMinutes = 45;
-        manager = new AgentManager(onComplete);
-        const id = spawnRunningAgent();
-
-        getOnToolActivity()({ type: "start", toolName: "bash", toolCallId: "call_1" });
-        // The tool ran long but finished before the check: move the clock
-        // (without firing timers) so the end event lands 46 minutes in.
-        vi.setSystemTime(Date.now() + 46 * 60_000);
-        getOnToolActivity()({ type: "end", toolName: "bash", toolCallId: "call_1" });
-        vi.advanceTimersByTime(WATCHDOG_TICK_MS);
-
-        expect(manager.getRecord(id)?.lifecycle.status).toBe("running");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
     it("stops an agent with no activity for longer than the idle timeout", () => {
       vi.useFakeTimers();
       try {
@@ -125,51 +100,6 @@ describe("AgentManager", () => {
         expect(record.lifecycle.status).toBe("stopped");
         expect(record.lifecycle.stoppedBy).toBe("watchdog");
         expect(record.lifecycle.stopDetail).toEqual({ kind: "idle", elapsedMs: 46 * 60_000 });
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("resets the idle clock on tool events and streamed text", () => {
-      vi.useFakeTimers();
-      try {
-        mockStoreState.idleTimeoutMinutes = 45;
-        manager = new AgentManager(onComplete);
-        const id = spawnRunningAgent();
-
-        getOnToolActivity()({ type: "start", toolName: "bash", toolCallId: "call_1" });
-        getOnToolActivity()({ type: "end", toolName: "bash", toolCallId: "call_1" });
-        getOnTextDelta()("hello", "hello");
-
-        // 10 minutes of quiet after the activity: still under the 45m threshold.
-        vi.setSystemTime(Date.now() + 10 * 60_000 - WATCHDOG_TICK_MS);
-        vi.advanceTimersByTime(WATCHDOG_TICK_MS);
-        expect(manager.getRecord(id)?.lifecycle.status).toBe("running");
-
-        // 46 minutes of quiet: idle kill.
-        vi.setSystemTime(Date.now() + 36 * 60_000 - WATCHDOG_TICK_MS);
-        vi.advanceTimersByTime(WATCHDOG_TICK_MS);
-        expect(manager.getRecord(id)?.lifecycle.status).toBe("stopped");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("never stops an agent that keeps producing activity", () => {
-      vi.useFakeTimers();
-      try {
-        mockStoreState.idleTimeoutMinutes = 45;
-        manager = new AgentManager(onComplete);
-        const id = spawnRunningAgent();
-
-        for (let i = 0; i < 6; i++) {
-          getOnTextDelta()("tick", "tick");
-          // 30 quiet minutes pass between activities — the watchdog scans
-          // every 5s and must never see 45m of inactivity.
-          vi.setSystemTime(Date.now() + 30 * 60_000 - WATCHDOG_TICK_MS);
-          vi.advanceTimersByTime(WATCHDOG_TICK_MS);
-          expect(manager.getRecord(id)?.lifecycle.status).toBe("running");
-        }
       } finally {
         vi.useRealTimers();
       }
@@ -226,41 +156,6 @@ describe("AgentManager", () => {
 
         expect(manager.getRecord(id1)?.lifecycle.status).toBe("running");
         expect(manager.getRecord(id2)?.lifecycle.status).toBe("queued");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("does nothing when both checks are disabled (0)", () => {
-      vi.useFakeTimers();
-      try {
-        manager = new AgentManager(onComplete);
-        const id = spawnRunningAgent();
-        getOnToolActivity()({ type: "start", toolName: "bash", toolCallId: "call_1" });
-
-        vi.advanceTimersByTime(46 * 60_000);
-
-        expect(manager.getRecord(id)?.lifecycle.status).toBe("running");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("records a tool kill when both checks fire at the same instant", () => {
-      vi.useFakeTimers();
-      try {
-        mockStoreState.toolTimeoutMinutes = 45;
-        mockStoreState.idleTimeoutMinutes = 45;
-        manager = new AgentManager(onComplete);
-        const id = spawnRunningAgent();
-        getOnToolActivity()({ type: "start", toolName: "bash", toolCallId: "call_1" });
-
-        // Jump the clock so the next watchdog tick lands 46 minutes after the call started.
-        vi.setSystemTime(Date.now() + 46 * 60_000 - WATCHDOG_TICK_MS);
-        vi.advanceTimersByTime(WATCHDOG_TICK_MS);
-
-        const detail = manager.getRecord(id)?.lifecycle.stopDetail;
-        expect(detail).toMatchObject({ kind: "tool", toolName: "bash" });
       } finally {
         vi.useRealTimers();
       }

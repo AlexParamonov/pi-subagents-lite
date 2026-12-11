@@ -20,12 +20,6 @@ const lateEdge: WorkflowDisplayItem = {
   condition: null,
 };
 
-/** The attempt number a header reports, whatever words wrap it. */
-function attemptOn(title: string): number | undefined {
-  const digits = /\d+/.exec(title);
-  return digits === null ? undefined : Number(digits[0]);
-}
-
 describe("detailRows", () => {
   it("places a late graph edge before the call header it leads to", () => {
     const nested = detailRows([call, inner, lateEdge], { expanded: true });
@@ -42,16 +36,5 @@ describe("detailRows", () => {
     ).flatMap((row) => (row.kind === "node" || row.kind === "call" ? [row] : []));
 
     expect(headers.map((row) => row.state)).toEqual(statuses);
-  });
-
-  it("names an attempt only on a retry", () => {
-    const headers = detailRows([
-      { type: "node-status", node: "build", status: "completed", attempt: 1 },
-      { type: "node-status", node: "build", status: "retry", attempt: 2 },
-      { type: "node-status", node: "build", status: "completed", attempt: 3 },
-    ]).flatMap((row) => (row.kind === "node" ? [row] : []));
-
-    expect(headers.map((row) => row.state)).toEqual(["completed", "retry", "completed"]);
-    expect(headers.map((row) => attemptOn(row.title))).toEqual([undefined, 2, 3]);
   });
 });

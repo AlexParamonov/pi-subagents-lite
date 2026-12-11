@@ -38,10 +38,25 @@ describe("model resolution precedence chain", () => {
     expect(r).toBe("session-per-type");
   });
 
-  it("2 — config per-type override beats frontmatter", () => {
+  it("2 — session default beats the config per-type and default, frontmatter, and parent", () => {
     const cfg = {
       ...baseConfig,
-      agent: { default: null, Explore: "config-per-type", forceBackground: false },
+      agent: { default: "config-default", Explore: "config-per-type", forceBackground: false },
+    };
+    const r = resolveModel({
+      subagentType: "Explore",
+      agentConfig: { model: "frontmatter" },
+      config: cfg,
+      parentModelId: "parent",
+      sessionOverrides: { default: "session-default" },
+    });
+    expect(r).toBe("session-default");
+  });
+
+  it("3 — config per-type override beats the config default, frontmatter, and parent", () => {
+    const cfg = {
+      ...baseConfig,
+      agent: { default: "config-default", Explore: "config-per-type", forceBackground: false },
     };
     const r = resolveModel({
       subagentType: "Explore",
@@ -52,32 +67,7 @@ describe("model resolution precedence chain", () => {
     expect(r).toBe("config-per-type");
   });
 
-  it("3 — session default beats the config per-type override", () => {
-    const cfg = {
-      ...baseConfig,
-      agent: { default: null, Explore: "config-per-type", forceBackground: false },
-    };
-    const r = resolveModel({
-      subagentType: "Explore",
-      config: cfg,
-      parentModelId: "parent",
-      sessionOverrides: { default: "session-default" },
-    });
-    expect(r).toBe("session-default");
-  });
-
-  it("4 — session default beats the frontmatter model", () => {
-    const r = resolveModel({
-      subagentType: "Explore",
-      agentConfig: { model: "frontmatter" },
-      config: baseConfig,
-      parentModelId: "parent",
-      sessionOverrides: { default: "session-default" },
-    });
-    expect(r).toBe("session-default");
-  });
-
-  it("5 — config default beats the frontmatter model", () => {
+  it("4 — config default beats frontmatter and parent", () => {
     const cfg = { ...baseConfig, agent: { default: "config-default", forceBackground: false } };
     const r = resolveModel({
       subagentType: "Explore",
@@ -88,45 +78,16 @@ describe("model resolution precedence chain", () => {
     expect(r).toBe("config-default");
   });
 
-  it("6 — session default beats the config default", () => {
-    const cfg = { ...baseConfig, agent: { default: "config-default", forceBackground: false } };
-    const r = resolveModel({
-      subagentType: "Explore",
-      config: cfg,
-      parentModelId: "parent",
-      sessionOverrides: { default: "session-default" },
-    });
-    expect(r).toBe("session-default");
-  });
-
-  it("7 — session default beats the parent model", () => {
-    const r = resolveModel({
-      subagentType: "Explore",
-      config: baseConfig,
-      parentModelId: "parent",
-      sessionOverrides: { default: "session-default" },
-    });
-    expect(r).toBe("session-default");
-  });
-
-  it("8 — config default beats the parent model", () => {
-    const cfg = { ...baseConfig, agent: { default: "config-default", forceBackground: false } };
-    const r = resolveModel({
-      subagentType: "Explore",
-      config: cfg,
-      parentModelId: "parent",
-    });
-    expect(r).toBe("config-default");
-  });
-
-  it("9 — parent model as final fallback", () => {
-    const r = resolveModel({
-      subagentType: "Explore",
-      agentConfig: undefined,
-      config: baseConfig,
-      parentModelId: "parent",
-    });
-    expect(r).toBe("parent");
+  it("5 — frontmatter, then the parent model as final fallback", () => {
+    expect(
+      resolveModel({
+        subagentType: "Explore",
+        agentConfig: { model: "frontmatter" },
+        config: baseConfig,
+        parentModelId: "parent",
+      }),
+    ).toBe("frontmatter");
+    expect(resolveModel({ subagentType: "Explore", config: baseConfig, parentModelId: "parent" })).toBe("parent");
   });
 
   it("skips empty-string candidates at every level, falling back to parent", () => {

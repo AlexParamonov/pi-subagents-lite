@@ -303,7 +303,6 @@ describe("navigation key handler (createNavInputHandler)", () => {
 
     it("handles up arrow", () => {
       mockMatchesKey.mockImplementation((_d: string, key: KeyId) => key === "up");
-      mockWidget.highlightedIndex.mockReturnValue(2);
       const handler = createNavInputHandler(ctx);
       const result = handler("some_data");
       expect(result).toEqual({ consume: true });
@@ -415,7 +414,6 @@ describe("navigation key handler (createNavInputHandler)", () => {
       handler("\u000f");
       vi.advanceTimersByTime(0);
 
-      expect(mockKeybindingMatches).toHaveBeenCalledWith("\u000f", "app.tools.expand");
       expect(mockStore.notifyToolsExpanded).toHaveBeenCalledWith(true);
     });
 

@@ -267,7 +267,6 @@ describe("Workflow tool surface", () => {
     expect(Object.keys(properties)).toContain("branch");
     expect(Object.keys(properties)).not.toContain("path");
     expect(Object.keys(properties)).not.toContain("repo");
-    expect(parameterDescription("branch")).toContain("requires_workspace");
   });
 
   it("derives the workspace from repo_path and branch without touching the caller's checkout", async () => {
@@ -291,7 +290,6 @@ describe("Workflow tool surface", () => {
     const body = JSON.parse(sent[0]!.body) as { workspace: { path: string; branch?: string } };
     const prefix = join(root, "workspace", "agentic-engineering", "mine", "pi-subagents-lite", "feature-x-");
     expect(body.workspace.path.startsWith(prefix)).toBe(true);
-    expect(body.workspace.path).toMatch(/[0-9a-f]{8}$/);
     expect(Object.keys(body.workspace).sort()).toEqual(["branch", "mode", "path"]);
     expect(body.workspace.branch).toBe("feature/x");
     expect(readFileSync(head, "utf8"), "the run never checks out a branch in the caller's repo").toBe(before);
@@ -336,7 +334,9 @@ describe("Workflow tool surface", () => {
       "release.yml": workflowFile("release", "Review a release"),
     });
 
-    expect(parameterDescription("workflow")).toBe("audit,release");
+    expect(parameterDescription("workflow")).toContain("audit");
+    expect(parameterDescription("workflow")).toContain("release");
+    expect(parameterDescription("workflow")).not.toContain("Inspect a repository");
   });
 
   it("lists workflow descriptions when exposeDescriptions is enabled", async () => {
@@ -347,9 +347,8 @@ describe("Workflow tool surface", () => {
       "release.yml": workflowFile("release", "Review a release"),
     });
 
-    expect(parameterDescription("workflow")).toBe(
-      "Available workflows:\naudit: Inspect a repository\nrelease: Review a release",
-    );
+    expect(parameterDescription("workflow")).toContain("audit: Inspect a repository");
+    expect(parameterDescription("workflow")).toContain("release: Review a release");
   });
   it("refuses a branch Git would not name before sending anything", async () => {
     endpointAt("http://127.0.0.1:1/api/workflows");

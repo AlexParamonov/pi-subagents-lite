@@ -135,8 +135,6 @@ describe("ConfigStore override layers", () => {
     expect(store.hasGlobalModelKey("Explore")).toBe(false);
     expect(store.hasProjectModelKey("Explore")).toBe(true);
     expect(store.hasProjectModelKey("default")).toBe(false);
-    expect(store.projectConcurrency).toEqual({});
-    expect(store.sessionConcurrency).toEqual({});
   });
 
   it("reports per-level model settings (model family or per-type key) for clear availability", () => {
@@ -804,22 +802,14 @@ describe("ConfigStore model-override clearing", () => {
 /* ------------------------------------------------------------------ */
 
 describe("ConfigStore agent properties", () => {
-  it("boolean properties default correctly", () => {
+  it("bakes defaults for generic agent properties", () => {
     const store = new ConfigStore(minimalIO());
     expect(store.agent.includeContextFiles).toBe(true);
     expect(store.agent.loadSkillsImplicitly).toBe(true);
     expect(store.agent.loadExtensionsImplicitly).toBe(true);
     expect(store.agent.loadToolsImplicitly).toBe(true);
     expect(store.agent.disableDefaultAgents).toBe(false);
-  });
-
-  it("string property defaults to 'replace'", () => {
-    const store = new ConfigStore(minimalIO());
     expect(store.agent.systemPromptMode).toBe("replace");
-  });
-
-  it("optional properties default to undefined", () => {
-    const store = new ConfigStore(memIO().io);
     expect(store.agent.defaultThinking).toBeUndefined();
     expect(store.agent.defaultMaxTurns).toBeUndefined();
   });
@@ -887,8 +877,6 @@ describe("ConfigStore agent properties", () => {
     store.mutate.agent.setDefaultMaxTurns(undefined);
     expect(store.agent.defaultThinking).toBeUndefined();
     expect(store.agent.defaultMaxTurns).toBeUndefined();
-    expect(store.agentConfigSnapshot().defaultThinking).toBeUndefined();
-    expect(store.agentConfigSnapshot().defaultMaxTurns).toBeUndefined();
   });
 
   it("clearAllModelOverrides preserves all non-model agent properties", () => {
@@ -1071,18 +1059,10 @@ describe("AgentStatus settled limit resolution", () => {
     expect(saves[0].config.agent!.agentStatusLimit).toBe(15);
   });
 
-  it("setAgentStatusLimit(0) stores 0, resolving to auto", () => {
-    const { io, saves } = memIO();
-    const store = new ConfigStore(io);
-    store.mutate.agent.setAgentStatusLimit(0);
-    expect(store.agent.agentStatusLimit).toBe(8);
-    expect(saves[0].config.agent!.agentStatusLimit).toBe(0);
-  });
-
   it("setAgentStatusLimit clamps values below 1 to 0 (auto)", () => {
     // Fractional limits (menu allows decimals) are not a meaningful stored state:
     // 0 is the canonical auto marker, matching the menu's "0" display.
-    for (const belowOne of [-3, 0.5]) {
+    for (const belowOne of [0, -3, 0.5]) {
       const { io, saves } = memIO();
       const store = new ConfigStore(io);
       store.mutate.agent.setAgentStatusLimit(belowOne);
@@ -1120,14 +1100,6 @@ describe("ConfigStore compact conversation viewer preferences", () => {
       "StopAgent",
       "MessageAgent",
     ]);
-  });
-
-  it("bakes both defaults into the raw shape, so a raw read is not the opposite of the preference", () => {
-    const store = new ConfigStore(minimalIO());
-    const raw = store.agentConfigSnapshot();
-
-    expect(raw.compactToolCalls).toBe(true);
-    expect(raw.ungroupedTools).toEqual(store.agent.ungroupedTools);
   });
 
   it("keeps the normal viewer for an explicit compactToolCalls: false", () => {

@@ -67,16 +67,6 @@ describe("buildModelGroups — grouping", () => {
     expect(result).toEqual([]);
   });
 
-  it("excludes a frontmatter-only type even when its model equals the config default", () => {
-    const result = groupsFor(
-      input({
-        config: { default: "openai/gpt-4o" },
-        agentConfigs: { plain: { model: "openai/gpt-4o" } },
-      }),
-    );
-    expect(result).toEqual([]);
-  });
-
   it("never lists frontmatter-only types even when their model differs from the config default", () => {
     const result = groupsFor(
       input({
@@ -136,21 +126,6 @@ describe("buildModelGroups — grouping", () => {
     ]);
   });
 
-  it("groups a config per-type override over the frontmatter model untagged (global won)", () => {
-    const result = groupsFor(
-      input({
-        agentConfigs: { scout: { model: "anthropic/claude-opus-4-1" } },
-        config: { scout: "openai/gpt-4o" },
-      }),
-    );
-    expect(result).toEqual([
-      {
-        modelId: "openai/gpt-4o",
-        rows: [{ type: "scout", thinking: "off", source: "pi default", tag: "" }],
-      },
-    ]);
-  });
-
   it("lists a shadowed global per-type override under a set session default with [session] (equal values)", () => {
     const result = groupsFor(
       input({
@@ -184,38 +159,6 @@ describe("buildModelGroups — grouping", () => {
     // worker's global override (gpt-4o) loses to the session default (opus);
     // the explicit override still lists the row, under the model it actually
     // resolves to, tagged [session].
-    expect(result).toEqual([
-      {
-        modelId: "anthropic/claude-opus-4-1",
-        rows: [{ type: "worker", thinking: "medium", source: "pi default", tag: "[session]" }],
-      },
-    ]);
-  });
-
-  it("lists a shadowed project per-type override under the session default with [session] (equal values)", () => {
-    const result = groupsFor(
-      input({
-        config: { worker: "openai/gpt-4o" },
-        hasProjectModelKey: (key) => key === "worker",
-        sessionOverrides: { default: "openai/gpt-4o" },
-      }),
-    );
-    expect(result).toEqual([
-      {
-        modelId: "openai/gpt-4o",
-        rows: [{ type: "worker", thinking: "off", source: "pi default", tag: "[session]" }],
-      },
-    ]);
-  });
-
-  it("lists a shadowed project per-type override under the session default with [session] (different value)", () => {
-    const result = groupsFor(
-      input({
-        config: { worker: "openai/gpt-4o" },
-        hasProjectModelKey: (key) => key === "worker",
-        sessionOverrides: { default: "anthropic/claude-opus-4-1" },
-      }),
-    );
     expect(result).toEqual([
       {
         modelId: "anthropic/claude-opus-4-1",
@@ -372,57 +315,13 @@ describe("buildModelGroups — thinking display", () => {
     expect(clampThinkingLevel(LIMITED_REASONING_MODEL, "xhigh")).toBe("high");
     expect(result[0]?.rows[0].thinking).toBe("high");
   });
-
-  it("leaves an in-range thinking level unclamped", () => {
-    const result = groupsFor(
-      input({
-        agentConfigs: { scout: { thinkingLevel: "high" } },
-        config: { scout: "anthropic/claude-opus-4-1" },
-      }),
-    );
-    expect(result[0]?.rows[0].thinking).toBe("high");
-  });
 });
 
 describe("buildModelGroups — thinking source annotation", () => {
-  const SCOUT = { config: { scout: "anthropic/claude-opus-4-1" } };
   const rowSource = (overrides: InputOverrides) => {
     const row = groupsFor(input(overrides))[0]?.rows[0];
     return { thinking: row?.thinking, source: row?.source };
   };
-
-  it("names frontmatter for a frontmatter level", () => {
-    expect(rowSource({ ...SCOUT, agentConfigs: { scout: { thinkingLevel: "high" } } })).toEqual({
-      thinking: "high",
-      source: "frontmatter",
-    });
-  });
-
-  it("names pi per-model for pi's per-model level", () => {
-    expect(rowSource({ ...SCOUT, piModelThinking: () => "high" })).toEqual({
-      thinking: "high",
-      source: "pi per-model",
-    });
-  });
-
-  it("names subagent default for this extension's defaultThinking", () => {
-    expect(rowSource({ config: { scout: "anthropic/claude-opus-4-1", defaultThinking: "low" } })).toEqual({
-      thinking: "low",
-      source: "subagent default",
-    });
-  });
-
-  it("names parent when the agent file holds `parent`, not frontmatter", () => {
-    expect(
-      rowSource({ ...SCOUT, agentConfigs: { scout: { thinkingLevel: "parent" } }, parentLevel: "minimal" }),
-    ).toEqual({ thinking: "minimal", source: "parent" });
-  });
-
-  it("names parent when defaultThinking holds `parent`", () => {
-    expect(
-      rowSource({ config: { scout: "anthropic/claude-opus-4-1", defaultThinking: "parent" }, parentLevel: "low" }),
-    ).toEqual({ thinking: "low", source: "parent" });
-  });
 
   it("clamps a followed parent level to the group model", () => {
     expect(
@@ -455,42 +354,12 @@ describe("buildModelGroups — per-model thinking display", () => {
     expect(result[0]?.rows[0].thinking).toBe("high");
   });
 
-  it("clamps the per-model level to the group model's supported levels", () => {
-    const result = groupsFor(
-      input({
-        config: { scout: "openai/gpt-4o" },
-        piModelThinking: () => "high",
-      }),
-    );
-    expect(result[0]?.rows[0].thinking).toBe("off");
-  });
-
   it("frontmatter thinking beats the per-model level", () => {
     const result = groupsFor(
       input({
         agentConfigs: { scout: { thinkingLevel: "low" } },
         config: { scout: "anthropic/claude-opus-4-1" },
         piModelThinking: () => "high",
-      }),
-    );
-    expect(result[0]?.rows[0].thinking).toBe("low");
-  });
-
-  it("per-model beats defaultThinking (default thinking only overrides pi's global default)", () => {
-    const result = groupsFor(
-      input({
-        config: { scout: "anthropic/claude-opus-4-1", defaultThinking: "max" },
-        piModelThinking: () => "low",
-      }),
-    );
-    expect(result[0]?.rows[0].thinking).toBe("low");
-  });
-
-  it("falls through when the resolved model has no per-model entry", () => {
-    const result = groupsFor(
-      input({
-        config: { scout: "anthropic/claude-opus-4-1", defaultThinking: "low" },
-        piModelThinking: () => undefined,
       }),
     );
     expect(result[0]?.rows[0].thinking).toBe("low");

@@ -37,18 +37,13 @@ describe("loadConfig with a legacy finishedEvictTurns key", () => {
     );
   });
 
-  it("loads and normalizes without error, preserving defaults and loaded values", () => {
-    expect(() => loadConfig()).not.toThrow();
+  it("loads without error, strips the legacy key and keeps every other key", () => {
     const config = loadConfig();
+    expect("finishedEvictTurns" in config.agent).toBe(false);
     // Defaults are still merged for keys the file does not carry.
     expect(config.agent.graceTurns).toBe(6);
     // Loaded values still win for surviving keys.
     expect(config.agent.finishedRetentionMinutes).toBe(3);
-  });
-
-  it("strips the legacy key without touching other keys", () => {
-    const config = loadConfig();
-    expect("finishedEvictTurns" in config.agent).toBe(false);
     expect(config.agent.forceBackground).toBe(true);
   });
 });

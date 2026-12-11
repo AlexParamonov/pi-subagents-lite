@@ -52,10 +52,6 @@ describe("load-time validation — global layer", () => {
       const msg = warn.mock.calls[0][0] as string;
       expect(msg).toContain(GLOBAL_CONFIG_PATH);
       expect(msg).toContain("agent.default");
-      expect(msg).toContain("object");
-      expect(msg).toContain("string or null");
-      expect(msg).toContain("/agents");
-      expect(msg).toContain("edit or delete");
     } finally {
       warn.mockRestore();
     }

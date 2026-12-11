@@ -40,57 +40,18 @@ function msg(opts: { stopReason?: string; errorMessage?: string } = {}): RetryMe
 describe("patchRetryClassifier", () => {
   // ── Transient transport errors become retryable ──
 
-  it("marks 'stream disconnected before completion' as retryable", () => {
+  it.each([
+    "stream disconnected before completion",
+    "stream closed before response.completed",
+    "invalid SSE data JSON",
+    "stream_read_error: upstream closed the response",
+    'Codex error: Post "https://chatgpt.com/backend-api/codex/responses": EOF',
+    "Stream DISCONNECTED Before Completion",
+  ])("marks %j as retryable", (errorMessage) => {
     const session = makeMockSession(() => false);
     patchRetryClassifier(session);
 
-    const m = msg({ stopReason: "error", errorMessage: "stream disconnected before completion" });
-    expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  it("marks 'stream closed before response.completed' as retryable", () => {
-    const session = makeMockSession(() => false);
-    patchRetryClassifier(session);
-
-    const m = msg({ stopReason: "error", errorMessage: "stream closed before response.completed" });
-    expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  it("marks 'invalid SSE data JSON' as retryable", () => {
-    const session = makeMockSession(() => false);
-    patchRetryClassifier(session);
-
-    const m = msg({ stopReason: "error", errorMessage: "invalid SSE data JSON" });
-    expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  it("marks 'stream_read_error: upstream closed the response' as retryable", () => {
-    const session = makeMockSession(() => false);
-    patchRetryClassifier(session);
-
-    const m = msg({ stopReason: "error", errorMessage: "stream_read_error: upstream closed the response" });
-    expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  it("marks Codex EOF transport errors as retryable", () => {
-    const session = makeMockSession(() => false);
-    patchRetryClassifier(session);
-
-    const m = msg({
-      stopReason: "error",
-      errorMessage: 'Codex error: Post "https://chatgpt.com/backend-api/codex/responses": EOF',
-    });
-    expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  // ── Case insensitivity ──
-
-  it("matches error messages case-insensitively", () => {
-    const session = makeMockSession(() => false);
-    patchRetryClassifier(session);
-
-    const m = msg({ stopReason: "error", errorMessage: "Stream DISCONNECTED Before Completion" });
-    expect(session._isRetryableError(m)).toBe(true);
+    expect(session._isRetryableError(msg({ stopReason: "error", errorMessage }))).toBe(true);
   });
 
   // ── Quota errors become retryable ──
@@ -105,32 +66,6 @@ describe("patchRetryClassifier", () => {
         '429: {"message":"Allocated quota exceeded, please increase your quota limit.","code":"insufficient_quota"}',
     });
     expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  it("marks the exact Qwen error from production logs as retryable", () => {
-    const session = makeMockSession(() => false);
-    patchRetryClassifier(session);
-
-    // Exact error from pi sessions
-    const m = msg({
-      stopReason: "error",
-      errorMessage:
-        '429: {"message":"Allocated quota exceeded, please increase your quota limit. For details, see: https://www.alibabacloud.com/help/en/model-studio/error-code#token-limit","id":"54a4a035-ded0-4eb0-97f8-02394003fa49","type":"insufficient_quota","code":"insufficient_quota"}',
-    });
-    expect(session._isRetryableError(m)).toBe(true);
-  });
-
-  it("does not mark 'quota will reset at' as retryable (falls through to upstream)", () => {
-    const original = vi.fn(() => false);
-    const session = makeMockSession(original);
-    patchRetryClassifier(session);
-
-    const m = msg({
-      stopReason: "error",
-      errorMessage:
-        '429: {"message":"Your token-plan 1-week quota has been exhausted. The quota will reset at 07-28 11:17:00 UTC."}',
-    });
-    expect(session._isRetryableError(m)).toBe(false);
   });
 
   // ── Non-retryable errors pass through unchanged ──

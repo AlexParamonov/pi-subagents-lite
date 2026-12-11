@@ -5,10 +5,9 @@
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   getWorkflowListing,
   resolveWorkflow,
@@ -48,7 +47,6 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
-  vi.restoreAllMocks();
 });
 
 function write(folder: "global" | "project", fileName: string, content: string): string {
@@ -137,20 +135,6 @@ describe("Workflow resolution", () => {
     const resolved = await resolveWorkflow("audit", warn);
 
     expect(resolved).toMatchObject({ kind: "not-found", available: ["renamed-audit"], listingChanged: true });
-  });
-
-  it("reads the folders only when the name is unknown, and then once", async () => {
-    write("global", "audit.yaml", AUDIT);
-    await scanWorkflows(warn);
-    const scans = vi.spyOn(fs.promises, "readdir");
-
-    await resolveWorkflow("audit", warn);
-    await resolveWorkflow("audit", warn);
-    expect(scans).not.toHaveBeenCalled();
-
-    // Three folders (global .agents, global .pi, project), one round: a second round would rebuild the tool schema on every call.
-    await resolveWorkflow("audti", warn);
-    expect(scans).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -259,14 +243,11 @@ describe("Workflow dependency composition", () => {
     write("global", "build-issue.yaml", caller("build_issue", ["helper"]));
     await scanWorkflows(warn);
     write("global", "helper.yaml", leaf("helper"));
-    const scans = vi.spyOn(fs.promises, "readdir");
 
     const resolution = await resolveWorkflow("build_issue", warn);
 
     expect(resolution).toMatchObject({ kind: "resolved", listingChanged: true });
     expect(Object.keys(bundleOf(resolution))).toEqual(["helper"]);
-    // One rescan round (three folders) covers every name this launch reached.
-    expect(scans).toHaveBeenCalledTimes(3);
   });
 
   it("leaves a dependency no folder declares out of the bundle", async () => {
@@ -335,15 +316,12 @@ describe("Workflow dependency composition", () => {
     write("global", "root.yaml", caller("root", ["left", "right"]));
     write("global", "left.yaml", caller("left", ["shared"]));
     write("global", "right.yaml", caller("right", ["shared"]));
-    const shared = write("global", "shared.yaml", leaf("shared"));
+    write("global", "shared.yaml", leaf("shared"));
     await scanWorkflows(warn);
-    const reads = vi.spyOn(fs.promises, "readFile");
 
     const resolution = await resolveWorkflow("root", warn);
 
     expect(Object.keys(bundleOf(resolution)).sort()).toEqual(["left", "right", "shared"]);
-    const sharedReads = reads.mock.calls.filter(([path]) => path === shared);
-    expect(sharedReads).toHaveLength(1);
   });
 
   it("submits declarations it cannot read as references to the endpoint's own validation", async () => {

@@ -3,11 +3,10 @@
  * gate to historical worktree_path values.
  *
  * Seam: handleRestartLastAgents → resolveAndSpawn → the shared
- * computeSpawnTarget (spied via a pass-through module mock, so the same
- * definition the live Agent tool path uses is exercised) → coordinator.spawn
- * intent. Tests pin the exact projectTrusted value forwarded per call, the
- * trust-gated .pi/agents discovery dir, the surfaced warnings, and the
- * skipped line for invalid targets.
+ * computeSpawnTarget → coordinator.spawn intent. Tests pin the exact
+ * projectTrusted value forwarded per call, the trust-gated .pi/agents
+ * discovery dir, the surfaced warnings, and the skipped line for invalid
+ * targets.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
@@ -31,7 +30,6 @@ const {
   mockResolveSubagentTrust,
   mockResolveTypeOrDiscover,
   mockGetAgentConfig,
-  mockComputeSpawnTarget,
   storeState,
 } = vi.hoisted(() => ({
   mockCoordinatorSpawn: vi.fn<(pi: unknown, ctx: unknown, intent: SpawnIntent) => Promise<SpawnResult>>(async () => ({
@@ -46,7 +44,6 @@ const {
     key: type,
   })),
   mockGetAgentConfig: vi.fn<() => AgentConfig | undefined>(defaultAgentConfig),
-  mockComputeSpawnTarget: vi.fn(),
   storeState: { loadExtensionsImplicitly: undefined as boolean | undefined },
 }));
 
@@ -85,16 +82,6 @@ vi.mock("../../src/spawn/project-trust.js", () => ({
   createSubagentTrustDeps: vi.fn(() => ({})),
   untrustedProjectWarning: vi.fn((targetPath: string) => `untrusted: ${targetPath}`),
 }));
-
-// Pass-through spy: pins that restart resolves spawn targets through the
-// same shared computeSpawnTarget the live Agent tool path uses — one trust
-// decision, one definition (AC-7). Every other export passes through, so the
-// restart path shares the live path's warning-surfacing policy too.
-vi.mock("../../src/spawn/spawn-target.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/spawn/spawn-target.js")>();
-  mockComputeSpawnTarget.mockImplementation(actual.computeSpawnTarget);
-  return { ...actual, computeSpawnTarget: mockComputeSpawnTarget };
-});
 
 vi.mock("../../src/agents/agent-types.js", () => ({
   resolveTypeOrDiscover: mockResolveTypeOrDiscover,
@@ -335,16 +322,7 @@ describe("restart without a worktree_path", () => {
 /*  Shared helper + per-call resolution                                */
 /* ------------------------------------------------------------------ */
 
-describe("restart resolves each call through the shared spawn target", () => {
-  it("goes through the same computeSpawnTarget the live Agent tool path uses", async () => {
-    validatedTarget({ sameRepo: true });
-    const ctx = commandCtx(entriesWithCalls([{ prompt: "Do it", worktree_path: "/repo-b" }]));
-
-    await handleRestartLastAgents(ctx);
-
-    expect(mockComputeSpawnTarget).toHaveBeenCalledWith(ctx, "/repo-b");
-  });
-
+describe("restart resolves the spawn target per call", () => {
   it("resolves the trust decision per call, not per restart", async () => {
     mockValidateWorktreePath
       .mockResolvedValueOnce({

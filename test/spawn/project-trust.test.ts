@@ -93,30 +93,19 @@ describe("resolveSubagentTrust", () => {
     expect(result).toBe(true);
   });
 
-  it("treats undecided targets as untrusted when the default is ask", () => {
-    const result = resolveSubagentTrust({
-      targetPath: "/repo-b",
-      sameRepo: false,
-      deps: makeDeps({
-        hasTrustRequiringProjectResources: () => true,
-        getTrustDecision: () => null,
-        getDefaultProjectTrust: () => "ask",
-      }),
-    });
-    expect(result).toBe(false);
-  });
-
-  it("treats undecided targets as untrusted when the default is never", () => {
-    const result = resolveSubagentTrust({
-      targetPath: "/repo-b",
-      sameRepo: false,
-      deps: makeDeps({
-        hasTrustRequiringProjectResources: () => true,
-        getTrustDecision: () => null,
-        getDefaultProjectTrust: () => "never",
-      }),
-    });
-    expect(result).toBe(false);
+  it("treats undecided targets as untrusted unless the default is always", () => {
+    for (const fallback of ["ask", "never"] as const) {
+      const result = resolveSubagentTrust({
+        targetPath: "/repo-b",
+        sameRepo: false,
+        deps: makeDeps({
+          hasTrustRequiringProjectResources: () => true,
+          getTrustDecision: () => null,
+          getDefaultProjectTrust: () => fallback,
+        }),
+      });
+      expect(result, fallback).toBe(false);
+    }
   });
 
   it("only asks for the default when the store is undecided", () => {

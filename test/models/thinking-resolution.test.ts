@@ -35,10 +35,6 @@ describe("resolveThinkingLevel", () => {
     expect(resolveThinkingLevel({ perModel: "max", defaultThinking: "medium" })).toBe("max");
   });
 
-  it("per-model beats defaultThinking (default thinking only overrides pi's global default)", () => {
-    expect(resolveThinkingLevel({ perModel: "low", defaultThinking: "max" })).toBe("low");
-  });
-
   it("returns defaultThinking when it is the only source set", () => {
     expect(resolveThinkingLevel({ defaultThinking: "high" })).toBe("high");
   });

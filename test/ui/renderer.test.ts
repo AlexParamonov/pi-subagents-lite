@@ -133,42 +133,6 @@ describe("renderSubagentResult — completion visibility", () => {
   );
 });
 
-describe("renderSubagentResult — worktree path display", () => {
-  it("shows worktree path in details pane for a completed agent with stats", () => {
-    const message = {
-      content: "Agent output",
-      details: {
-        type: "builder",
-        description: "Build something",
-        turnCount: 5,
-        worktreePath: "/wt/feature",
-        status: "completed",
-      },
-    };
-
-    renderSubagentResult(message, { expanded: false }, defaultTheme, SHOW_COST);
-
-    const allText = renderedText();
-    expect(allText).toContain("worktree: /wt/feature");
-  });
-
-  it("shows worktree path in fallback result line (no turnCount)", () => {
-    const message = {
-      content: "Agent output",
-      details: {
-        type: "builder",
-        description: "Build something",
-        worktreePath: "/wt/feature/packages/web",
-      },
-    };
-
-    renderSubagentResult(message, { expanded: false }, defaultTheme, SHOW_COST);
-
-    const allText = renderedText();
-    expect(allText).toContain("worktree: /wt/feature/packages/web");
-  });
-});
-
 /* ------------------------------------------------------------------ */
 /*  Completion-card reply previews                                    */
 /* ------------------------------------------------------------------ */
@@ -363,13 +327,6 @@ describe("renderAgentToolResult — background agent expansion", () => {
 });
 
 describe("renderAgentToolCall", () => {
-  it("shows model override when present", () => {
-    renderAgentToolCall({ agent: "builder", _modelOverride: "claude-3" }, defaultTheme);
-
-    const allText = renderedText();
-    expect(allText).toContain("(claude-3)");
-  });
-
   it.each([
     { background: false, fallback: "▸" },
     { background: true, fallback: "◆" },

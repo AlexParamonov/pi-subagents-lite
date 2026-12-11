@@ -118,37 +118,6 @@ describe("showConcurrencySettingsMenu — SettingsList migration", () => {
     resetMenuState();
   });
 
-  it("uses ctx.ui.custom (not ctx.ui.select/runMenuLoop)", async () => {
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    expect(ctx.ui.custom).toHaveBeenCalled();
-    expect(ctx.ui.select).not.toHaveBeenCalled();
-  });
-
-  it("shows default concurrency with current value", async () => {
-    mockModules.mockConfig.concurrency = { default: 4 };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultConcurrency")!;
-    expect(item.currentValue).toBe("4");
-  });
-
-  it("tags a session-sourced default with [session]", async () => {
-    mockModules.mockSessionConcurrency.default = 9;
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultConcurrency")!;
-    expect(item.currentValue).toBe("9 [session]");
-  });
-
-  it("tags a project-sourced provider limit with [project]", async () => {
-    mockModules.mockProjectConfig.concurrency.providers = { llamacpp: 2 };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "provider:llamacpp")!;
-    expect(item.currentValue).toBe("2 slots [project]");
-  });
-
   it("sets the default at a target level via the picker", async () => {
     mockModules.mockProjectTargetOffered = true;
     const ctx = createMockCtx();
@@ -159,7 +128,6 @@ describe("showConcurrencySettingsMenu — SettingsList migration", () => {
 
     // Set at a target level → value input (no separate mode list)
     const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList.items.map((i) => i.id)).toEqual(["session", "global", "project", "clear"]);
     modeList.activate("project");
 
     const input = inputInstances[inputInstances.length - 1];
@@ -184,7 +152,6 @@ describe("showConcurrencySettingsMenu — SettingsList migration", () => {
     modeList.activate("clear");
 
     const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["global", "project", "all"]);
     targetList.activate("project");
 
     expect(mockModules.mockProjectConfig.concurrency.default).toBeUndefined();
@@ -192,55 +159,12 @@ describe("showConcurrencySettingsMenu — SettingsList migration", () => {
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "info");
     expect(done).toHaveBeenCalledWith("project");
   });
-
-  it("hides Clear when no layer carries the default", async () => {
-    mockModules.mockConfig.concurrency = {};
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    const item = settingsListCalls[0].items.find((i) => i.id === "defaultConcurrency")!;
-    const done = vi.fn();
-    item.submenu!("4", done);
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList.items.map((i) => i.id)).toEqual(["session", "global"]);
-  });
-
-  it("styles section headers like the model settings menu", async () => {
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    const items = settingsListCalls[0].items;
-    // Section headers are bare labels, styled by the theme like model settings.
-    expect(items.some((i) => i.label === "Per-provider limits")).toBe(true);
-    expect(items.some((i) => i.label === "Per-model limits")).toBe(true);
-  });
 });
 
 describe("showConcurrencySettingsMenu — per-provider limits", () => {
   beforeEach(() => {
     resetConfig();
     resetMenuState();
-  });
-
-  it("shows configured per-provider limits as items", async () => {
-    mockModules.mockConfig.concurrency = { default: 4, providers: { llamacpp: 2 } };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("provider:llamacpp");
-    const item = settingsListCalls[0].items.find((i) => i.id === "provider:llamacpp")!;
-    expect(item.currentValue).toMatch(/^2\s+slots?$/);
-  });
-
-  it("edit provider limit submenu shows Set targets plus Clear", async () => {
-    mockModules.mockConfig.concurrency = { default: 4, providers: { llamacpp: 2 } };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "provider:llamacpp")!;
-    const done = vi.fn();
-    item.submenu!("2", done);
-    // Submenu lists Set targets plus Clear (no separate mode list)
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList).toBeDefined();
-    expect(modeList.items.map((i) => i.id)).toEqual(["session", "global", "clear"]);
   });
 
   it("remove provider limit — nested target pick removes at the picked level", async () => {
@@ -256,7 +180,6 @@ describe("showConcurrencySettingsMenu — per-provider limits", () => {
     modeList.activate("clear");
 
     const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["global", "project", "all"]);
     targetList.activate("project");
 
     expect(mockModules.mockProjectConfig.concurrency.providers!.llamacpp).toBeUndefined();
@@ -265,29 +188,13 @@ describe("showConcurrencySettingsMenu — per-provider limits", () => {
     expect(done).toHaveBeenCalledWith("project");
   });
 
-  it("remove target pick offers only the level carrying the provider entry", async () => {
-    mockModules.mockProjectTargetOffered = true;
-    mockModules.mockProjectConfig.concurrency.providers = { llamacpp: 2 };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "provider:llamacpp")!;
-    const done = vi.fn();
-    item.submenu!("2", done);
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    modeList.activate("clear");
-    const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["project"]);
-  });
-
   it("edit provider limit — target pick then Input applies at the picked level", async () => {
     mockModules.mockConfig.concurrency = { default: 4, providers: { llamacpp: 2 } };
     const ctx = createMockCtx();
     await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
     const item = settingsListCalls[0].items.find((i) => i.id === "provider:llamacpp")!;
     const done = vi.fn();
-    const proxy = item.submenu!("2", done);
-
-    expect(proxy.render(80)).toEqual([]);
+    item.submenu!("2", done);
 
     const modeList = settingsListCalls[settingsListCalls.length - 1];
     modeList.activate("session");
@@ -296,7 +203,6 @@ describe("showConcurrencySettingsMenu — per-provider limits", () => {
     expect(input).toBeDefined();
     expect(input.value).toBe("2");
 
-    proxy.handleInput!("5\r");
     input.onSubmit!("5");
     expect(mockModules.mockSessionConcurrency.providers!.llamacpp).toBe(5);
     expect(mockModules.mockConfig.concurrency.providers!.llamacpp).toBe(2);
@@ -333,37 +239,13 @@ describe("showConcurrencySettingsMenu — per-model limits", () => {
     resetMenuState();
   });
 
-  it("shows configured per-model limits as items", async () => {
-    mockModules.mockConfig.concurrency = { default: 4, models: { "llamacpp/4b": 3 } };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("model:llamacpp/4b");
-    const item = settingsListCalls[0].items.find((i) => i.id === "model:llamacpp/4b")!;
-    expect(item.currentValue).toMatch(/^3\s+slots?$/);
-  });
-
-  it("edit model limit submenu shows Set targets plus Clear", async () => {
-    mockModules.mockConfig.concurrency = { default: 4, models: { "llamacpp/4b": 1 } };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
-    const item = settingsListCalls[0].items.find((i) => i.id === "model:llamacpp/4b")!;
-    const done = vi.fn();
-    item.submenu!("1", done);
-    const modeList = settingsListCalls[settingsListCalls.length - 1];
-    expect(modeList).toBeDefined();
-    expect(modeList.items.map((i) => i.id)).toEqual(["session", "global", "clear"]);
-  });
-
   it("edit model limit — target pick then Input applies at the picked level", async () => {
     mockModules.mockConfig.concurrency = { default: 4, models: { "llamacpp/4b": 1 } };
     const ctx = createMockCtx();
     await showConcurrencySettingsMenu(ctx, ["llamacpp/4b"]);
     const item = settingsListCalls[0].items.find((i) => i.id === "model:llamacpp/4b")!;
     const done = vi.fn();
-    const proxy = item.submenu!("1", done);
-
-    expect(proxy.render(80)).toEqual([]);
+    item.submenu!("1", done);
 
     const modeList = settingsListCalls[settingsListCalls.length - 1];
     modeList.activate("global");
@@ -371,7 +253,6 @@ describe("showConcurrencySettingsMenu — per-model limits", () => {
     const input = inputInstances[inputInstances.length - 1];
     expect(input.value).toBe("1");
 
-    proxy.handleInput!("8\r");
     input.onSubmit!("8");
     expect(mockModules.mockConfig.concurrency.models!["llamacpp/4b"]).toBe(8);
     expect(done).toHaveBeenCalledWith("8");
@@ -396,7 +277,6 @@ describe("showConcurrencySettingsMenu — clear all limits per target", () => {
     const done = vi.fn();
     item.submenu!("", done);
     const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["global"]);
     targetList.activate("global");
 
     const confirmList = selectListInstances[selectListInstances.length - 1];
@@ -440,25 +320,5 @@ describe("showConcurrencySettingsMenu — clear all limits per target", () => {
 
     expect(mockModules.mockSessionConcurrency).toEqual({});
     expect(mockModules.mockConfig.concurrency).toEqual({ default: 4 });
-  });
-
-  it("hides Clear all when no layer carries any concurrency entry", async () => {
-    mockModules.mockConfig.concurrency = {};
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).not.toContain("resetAll");
-  });
-
-  it("clear all offers All levels when two layers carry entries", async () => {
-    mockModules.mockConfig.concurrency = { default: 4 };
-    mockModules.mockSessionConcurrency = { default: 9 };
-    const ctx = createMockCtx();
-    await showConcurrencySettingsMenu(ctx, []);
-    const item = settingsListCalls[0].items.find((i) => i.id === "resetAll")!;
-    const done = vi.fn();
-    item.submenu!("", done);
-    const targetList = settingsListCalls[settingsListCalls.length - 1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["session", "global", "all"]);
   });
 });

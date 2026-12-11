@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   errorMessage,
   findModelInRegistry,
+  firstPromptLine,
   isUnsafeName,
   isSymlink,
   parseModelKey,
@@ -13,6 +14,21 @@ import {
 } from "../src/utils.js";
 import { tempDirFixture } from "./fixtures";
 import type { Api, Model } from "@earendil-works/pi-ai";
+
+/* ------------------------------------------------------------------ */
+/*  firstPromptLine                                                   */
+/* ------------------------------------------------------------------ */
+
+describe("firstPromptLine", () => {
+  it("takes the first line that has content, untrimmed", () => {
+    expect(firstPromptLine("\n  \n  Audit the diff  \nsecond line")).toBe("  Audit the diff  ");
+  });
+
+  it("is empty when no line has content", () => {
+    expect(firstPromptLine("\n   \n")).toBe("");
+    expect(firstPromptLine("")).toBe("");
+  });
+});
 
 /* ------------------------------------------------------------------ */
 /*  isUnsafeName                                                      */

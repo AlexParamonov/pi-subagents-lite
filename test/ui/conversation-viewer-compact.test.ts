@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import type { MarkdownTheme, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { AgentRecord } from "../../src/types.js";
 import type { ToolDisplayOptions } from "../../src/ui/conversation-viewer.js";
+import type { Theme } from "../../src/ui/types.js";
 import type { ViewerKeybindings } from "../../src/ui/viewer-keys.js";
 import { asAgentSession, asTui } from "../pi-boundaries.js";
 import { defaultTheme } from "../mock-utils.js";
@@ -115,6 +116,11 @@ interface TestMessage {
   durationMs?: number;
 }
 
+/** One row a source with no session contributes: a visit's marker, or a line of its body. */
+type TestSourceRow =
+  | { role: "node"; id: string; title: string; state: "running" | "done" | "failed"; parentId?: string }
+  | { role: "row"; text: string; nodeId?: string };
+
 /**
  * One assistant message carrying these tool calls, in this order. pi's own `ToolCall` always carries
  * an argument object, so a call whose arguments a test does not name gets the empty one the model's
@@ -168,9 +174,10 @@ interface CompactView {
   toolDisplay?: ToolDisplayOptions;
   keybindings?: ViewerKeybindings;
   rows?: number;
+  theme?: Theme;
 }
 
-function openCompactView(messages: TestMessage[], view: CompactView = {}): ConversationViewer {
+function openCompactView(messages: Array<TestMessage | TestSourceRow>, view: CompactView = {}): ConversationViewer {
   const session = asAgentSession({ messages, subscribe: mockSubscribe });
   mockSubscribe.mockImplementation((listener: (event?: unknown) => void) => {
     emit = listener;
@@ -189,7 +196,7 @@ function openCompactView(messages: TestMessage[], view: CompactView = {}): Conve
     execution: { settled: false, settlementCount: 0, session },
   } as unknown as AgentRecord;
   const tui = asTui({ terminal: { rows: view.rows ?? 40, cols: 120 }, requestRender: mockRequestRender });
-  return new ConversationViewer(tui, session, record, defaultTheme, vi.fn(), {
+  return new ConversationViewer(tui, session, record, view.theme ?? defaultTheme, vi.fn(), {
     compactToolCalls: view.compact,
     ungroupedTools: view.ungrouped ?? [
       "write",
@@ -428,6 +435,68 @@ describe("ConversationViewer compact tool calls", () => {
 
     expect(clickRow(viewer, "bash")).toEqual({ handled: true });
     expect(contentRows(viewer)).toHaveLength(2);
+  });
+
+  it("keeps a finished turn open when a fold above it renumbers the layout", () => {
+    const viewer = openCompactView([
+      { role: "node", id: "fixture-visit", title: "fixture-visit-node", state: "done" },
+      { role: "row", text: "fixture-visit-body", nodeId: "fixture-visit" },
+      callsOf({ id: "t1", name: "bash", args: { command: "echo fixture-old-command" } }, { id: "t2", name: "read" }),
+      textOf("fixture-reply"),
+      callsOf({ id: "t3", name: "glob" }, { id: "t4", name: "find" }),
+    ]);
+
+    expect(groupedRow(viewer, "bash", "read"), "the finished turn starts folded").toBeDefined();
+    expect(clickRow(viewer, "bash")).toEqual({ handled: true });
+    expect(rowWith(viewer, "fixture-old-command"), "the turn opened").toBeDefined();
+
+    // Folding the visit above drops its body row, renumbering every layout entry below it.
+    expect(clickRow(viewer, "fixture-visit-node")).toEqual({ handled: true });
+    expect(rowWith(viewer, "fixture-visit-body"), "the visit folded").toBeUndefined();
+    expect(rowWith(viewer, "fixture-old-command"), "the opened turn stayed open").toBeDefined();
+  });
+
+  it("forgets an opened turn when pi's flag flips", () => {
+    const flag = { expanded: false };
+    const viewer = openCompactView(
+      [
+        callsOf({ id: "t1", name: "bash", args: { command: "echo fixture-old-command" } }, { id: "t2", name: "read" }),
+        textOf("fixture-reply"),
+      ],
+      { flag },
+    );
+
+    expect(clickRow(viewer, "bash")).toEqual({ handled: true });
+    expect(rowWith(viewer, "fixture-old-command"), "the turn opened").toBeDefined();
+
+    flag.expanded = true; // pi shows every call whole, so no turn row exists
+    viewer.render(80);
+    flag.expanded = false; // the finished turn is folded again
+    viewer.render(80);
+
+    expect(clickRow(viewer, "bash")).toEqual({ handled: true });
+    expect(rowWith(viewer, "fixture-old-command"), "the first click opens the turn").toBeDefined();
+  });
+
+  it("forgets an opened turn when the transcript empties", () => {
+    const messages = [
+      callsOf({ id: "t1", name: "bash", args: { command: "echo fixture-old-command" } }, { id: "t2", name: "read" }),
+      textOf("fixture-reply"),
+    ];
+    const viewer = openCompactView(messages);
+
+    expect(clickRow(viewer, "bash")).toEqual({ handled: true });
+    expect(rowWith(viewer, "fixture-old-command"), "the turn opened").toBeDefined();
+
+    messages.length = 0; // the run's snapshot empties, then reports the same layout again
+    viewer.render(80);
+    messages.push(
+      callsOf({ id: "t1", name: "bash", args: { command: "echo fixture-old-command" } }, { id: "t2", name: "read" }),
+      textOf("fixture-reply"),
+    );
+    viewer.render(80);
+
+    expect(rowWith(viewer, "fixture-old-command"), "the turn starts folded again").toBeUndefined();
   });
 
   it("shows no hidden thinking, collapsed or expanded, and hides live thinking until revealed", () => {

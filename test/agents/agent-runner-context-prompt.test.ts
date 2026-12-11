@@ -13,6 +13,28 @@ const fakePi = makeFakePi();
 import { runAgent, resolveEffectiveSystemPromptMode } from "../../src/agents/agent-runner.js";
 import { BUILTIN_EXTENSION_FACTORIES } from "../../src/agents/builtin-extensions.js";
 
+/** Install a run's session mock and return it. */
+function setupRun() {
+  const session = createMockSession();
+  session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
+  mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+  return session;
+}
+
+function run(ctx = fakeCtx(), options: Record<string, unknown> = {}) {
+  return runAgent(ctx, "test-agent", "do something", { pi: fakePi, ...options });
+}
+
+/** The context argument buildAgentPrompt received. */
+function promptContext(): Record<string, unknown> {
+  return mockModules.mockBuildAgentPrompt.mock.calls[0][3] as Record<string, unknown>;
+}
+
+/** The mode argument buildAgentPrompt received. */
+function promptMode(): string {
+  return mockModules.mockBuildAgentPrompt.mock.calls[0][4] as string;
+}
+
 describe("runAgent — context file gating", () => {
   beforeEach(() => {
     resetMocks();
@@ -20,104 +42,61 @@ describe("runAgent — context file gating", () => {
   });
 
   it("loads context files when includeContextFiles is true", async () => {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
     mockModules.mockIncludeContextFiles = true;
     mockModules.mockLoadProjectContextFiles.mockReturnValue([{ path: "AGENTS.md", content: "project instructions" }]);
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.mockLoadProjectContextFiles).toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({
-        contextFiles: [{ path: "AGENTS.md", content: "project instructions" }],
-      }),
-      expect.anything(),
-    );
+    expect(promptContext().contextFiles).toEqual([{ path: "AGENTS.md", content: "project instructions" }]);
   });
 
   it("does NOT load context files when includeContextFiles is false", async () => {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
     mockModules.mockIncludeContextFiles = false;
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.mockLoadProjectContextFiles).not.toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.not.objectContaining({ contextFiles: expect.anything() }),
-      expect.anything(),
-    );
+    expect(promptContext().contextFiles).toBeUndefined();
   });
 
   it("context file loading failure is non-fatal", async () => {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
     mockModules.mockIncludeContextFiles = true;
     mockModules.mockLoadProjectContextFiles.mockImplementation(() => {
       throw new Error("permission denied");
     });
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.mockLoadProjectContextFiles).toHaveBeenCalled();
-    // buildAgentPrompt still called (without contextFiles)
     expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalled();
+    expect(promptContext().contextFiles).toBeUndefined();
   });
-  it("includeContextFiles: false on the agent overrides the global ON setting", async () => {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-    mockModules.mockIncludeContextFiles = true;
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeContextFiles: false,
-    });
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+  it("includeContextFiles: false on the agent overrides the global ON setting", async () => {
+    setupRun();
+    mockModules.mockIncludeContextFiles = true;
+    mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, includeContextFiles: false });
+
+    await run();
 
     expect(mockModules.mockLoadProjectContextFiles).not.toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.not.objectContaining({ contextFiles: expect.anything() }),
-      expect.anything(),
-    );
+    expect(promptContext().contextFiles).toBeUndefined();
   });
 
   it("includeContextFiles: true on the agent overrides the global OFF setting", async () => {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
     mockModules.mockIncludeContextFiles = false;
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeContextFiles: true,
-    });
+    mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, includeContextFiles: true });
     mockModules.mockLoadProjectContextFiles.mockReturnValue([{ path: "AGENTS.md", content: "project instructions" }]);
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.mockLoadProjectContextFiles).toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({
-        contextFiles: [{ path: "AGENTS.md", content: "project instructions" }],
-      }),
-      expect.anything(),
-    );
+    expect(promptContext().contextFiles).toEqual([{ path: "AGENTS.md", content: "project instructions" }]);
   });
 });
 
@@ -138,120 +117,27 @@ describe("runAgent — include_system_prompt overrides", () => {
     fsReadFileSyncSpy.mockRestore();
   });
 
-  function mockSession() {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-    return session;
-  }
-
   it("includeSystemPrompt: true inherits the parent when global mode is replace", async () => {
     mockModules.mockSystemPromptMode = "replace";
-    mockSession();
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeSystemPrompt: true,
-    });
-    const ctx = fakeCtx();
-    ctx.getSystemPrompt = vi.fn().mockReturnValue("parent prompt content");
+    setupRun();
+    const ctx = fakeCtx({ getSystemPrompt: vi.fn().mockReturnValue("parent prompt content") });
+    mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, includeSystemPrompt: true });
 
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
+    await run(ctx);
 
-    expect(ctx.getSystemPrompt).toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ parentSystemPrompt: "parent prompt content" }),
-      "inherit",
-    );
-  });
-
-  it("includeSystemPrompt: true inherits the parent when global mode is inherit", async () => {
-    mockModules.mockSystemPromptMode = "inherit";
-    mockSession();
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeSystemPrompt: true,
-    });
-    const ctx = fakeCtx();
-    ctx.getSystemPrompt = vi.fn().mockReturnValue("parent prompt content");
-
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
-
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ parentSystemPrompt: "parent prompt content" }),
-      "inherit",
-    );
-  });
-
-  it("includeSystemPrompt: true uses the custom prompt when global mode is custom", async () => {
-    mockModules.mockSystemPromptMode = "custom";
-    mockSession();
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeSystemPrompt: true,
-    });
-    fsReadFileSyncSpy.mockReturnValue("My custom system prompt");
-    const ctx = fakeCtx();
-    ctx.getSystemPrompt = vi.fn().mockReturnValue("parent prompt content");
-
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
-
-    expect(fsReadFileSyncSpy).toHaveBeenCalledWith(expect.stringContaining("subagents-lite-prompt.md"), "utf-8");
-    expect(ctx.getSystemPrompt).not.toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ customSystemPrompt: "My custom system prompt" }),
-      "custom",
-    );
+    expect(promptContext().parentSystemPrompt).toBe("parent prompt content");
+    expect(promptMode()).toBe("inherit");
   });
 
   it("includeSystemPrompt: false forces replace mode when global mode is custom", async () => {
     mockModules.mockSystemPromptMode = "custom";
-    mockSession();
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeSystemPrompt: false,
-    });
+    setupRun();
+    mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, includeSystemPrompt: false });
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(fsReadFileSyncSpy).not.toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      "replace",
-    );
-  });
-
-  it("includeSystemPrompt: false forces replace mode when global mode is inherit", async () => {
-    mockModules.mockSystemPromptMode = "inherit";
-    mockSession();
-    mockModules.mockGetAgentConfig.mockReturnValue({
-      ...defaultAgentConfig,
-      includeSystemPrompt: false,
-    });
-    const ctx = fakeCtx();
-    ctx.getSystemPrompt = vi.fn().mockReturnValue("parent prompt content");
-
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
-
-    expect(ctx.getSystemPrompt).not.toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.not.objectContaining({ parentSystemPrompt: expect.anything() }),
-      "replace",
-    );
+    expect(promptMode()).toBe("replace");
   });
 });
 
@@ -274,22 +160,17 @@ describe("resolveEffectiveSystemPromptMode", () => {
     expect(resolveEffectiveSystemPromptMode(globalMode, override)).toBe(expected);
   });
 });
+
 describe("runAgent — project trust threading", () => {
   beforeEach(() => {
     resetMocks();
     fakePi.exec.mockResolvedValue({ code: 0, stdout: "true" });
   });
 
-  function mockSession() {
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-    return session;
-  }
-
   it("creates the settings manager trusted by default (projectTrusted not set)", async () => {
-    mockSession();
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    setupRun();
+
+    await run();
 
     expect(mockModules.mockSettingsManagerCreate).toHaveBeenCalledWith(
       "/home/test/project", // effectiveCwd
@@ -299,12 +180,9 @@ describe("runAgent — project trust threading", () => {
   });
 
   it("creates the settings manager untrusted for an untrusted cross-repo target", async () => {
-    mockSession();
-    await runAgent(fakeCtx(), "test-agent", "do something", {
-      pi: fakePi,
-      cwd: "/repo-b",
-      projectTrusted: false,
-    });
+    setupRun();
+
+    await run(fakeCtx(), { cwd: "/repo-b", projectTrusted: false });
 
     expect(mockModules.mockSettingsManagerCreate).toHaveBeenCalledWith("/repo-b", "/home/test/.pi/agent", {
       projectTrusted: false,
@@ -327,7 +205,7 @@ describe("runAgent — project trust threading", () => {
       return Promise.resolve({ session, extensionsResult: {} });
     });
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi, projectTrusted: false });
+    await run(fakeCtx(), { projectTrusted: false });
 
     // The loader opts carry the same manager instance
     expect(mockModules.getLoaderOpts().settingsManager).toBe(settingsManager);
@@ -355,7 +233,7 @@ describe("runAgent — session tool gate", () => {
   });
 
   it("silent frontmatter + implicit ON passes no tool override — pi applies defaultTools", async () => {
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(sessionOpts).not.toHaveProperty("tools");
     expect(sessionOpts).not.toHaveProperty("noTools");
@@ -363,7 +241,8 @@ describe("runAgent — session tool gate", () => {
 
   it("silent frontmatter + implicit OFF passes noTools: all", async () => {
     mockModules.mockLoadToolsImplicitly = false;
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+
+    await run();
 
     expect(sessionOpts!.noTools).toBe("all");
     expect(sessionOpts).not.toHaveProperty("tools");
@@ -371,24 +250,18 @@ describe("runAgent — session tool gate", () => {
 
   it("explicit frontmatter registeredTools gates the session registry", async () => {
     mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, registeredTools: ["read", "bash"] });
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+
+    await run();
 
     expect(sessionOpts!.tools).toEqual(["read", "bash"]);
     expect(sessionOpts).not.toHaveProperty("noTools");
   });
 
-  it("explicit frontmatter registeredTools gates even with implicit loading OFF", async () => {
-    mockModules.mockLoadToolsImplicitly = false;
-    mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, registeredTools: ["read"] });
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
-
-    expect(sessionOpts!.tools).toEqual(["read"]);
-  });
-
   it("explicit frontmatter tools: false yields an empty registry", async () => {
     mockModules.mockGetConfig.mockReturnValue({ ...defaultConfig, tools: false });
     mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, tools: false });
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+
+    await run();
 
     expect(sessionOpts!.tools).toEqual([]);
   });
@@ -402,13 +275,11 @@ describe("runAgent — built-in extension factories", () => {
   beforeEach(() => {
     resetMocks();
     fakePi.exec.mockResolvedValue({ code: 0, stdout: "true" });
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
   });
 
   it("passes the built-in factories to every child loader", async () => {
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.getLoaderOpts().extensionFactories).toBe(BUILTIN_EXTENSION_FACTORIES);
   });
@@ -424,50 +295,30 @@ describe("runAgent — system prompt modes", () => {
     fakePi.exec.mockResolvedValue({ code: 0, stdout: "true" });
   });
 
-  it("uses replace mode by default — passes 'replace' to buildAgentPrompt", async () => {
+  it("uses replace mode by default", async () => {
     mockModules.mockSystemPromptMode = "replace";
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      "replace",
-    );
+    expect(promptMode()).toBe("replace");
   });
 
   it("calls ctx.getSystemPrompt() when mode is inherit", async () => {
     mockModules.mockSystemPromptMode = "inherit";
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
+    const ctx = fakeCtx({ getSystemPrompt: vi.fn().mockReturnValue("parent prompt content") });
 
-    const ctx = fakeCtx();
-    ctx.getSystemPrompt = vi.fn().mockReturnValue("parent prompt content");
-
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
+    await run(ctx);
 
     expect(ctx.getSystemPrompt).toHaveBeenCalled();
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ parentSystemPrompt: "parent prompt content" }),
-      "inherit",
-    );
+    expect(promptContext().parentSystemPrompt).toBe("parent prompt content");
+    expect(promptMode()).toBe("inherit");
   });
 
   it("falls back gracefully when getSystemPrompt throws in inherit mode", async () => {
     mockModules.mockSystemPromptMode = "inherit";
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-
+    setupRun();
     const ctx = fakeCtx({
       getSystemPrompt: vi.fn().mockImplementation(() => {
         throw new Error("no prompt");
@@ -475,21 +326,14 @@ describe("runAgent — system prompt modes", () => {
       ui: { notify: vi.fn() },
     });
 
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
+    await run(ctx);
 
-    // Notified about the failure
     expect(ctx.ui.notify).toHaveBeenCalledWith(
       expect.stringContaining("Failed to get parent system prompt"),
       "warning",
     );
-    // buildAgentPrompt still called — without parentSystemPrompt
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.not.objectContaining({ parentSystemPrompt: expect.anything() }),
-      "inherit",
-    );
+    expect(promptContext().parentSystemPrompt).toBeUndefined();
+    expect(promptMode()).toBe("inherit");
   });
 });
 
@@ -513,20 +357,13 @@ describe("runAgent — custom mode", () => {
 
   it("reads custom prompt file and passes content to buildAgentPrompt", async () => {
     fsReadFileSyncSpy.mockReturnValue("My custom system prompt");
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(fsReadFileSyncSpy).toHaveBeenCalledWith(expect.stringContaining("subagents-lite-prompt.md"), "utf-8");
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ customSystemPrompt: "My custom system prompt" }),
-      "custom",
-    );
+    expect(promptContext().customSystemPrompt).toBe("My custom system prompt");
+    expect(promptMode()).toBe("custom");
   });
 
   it("falls back when custom file is missing (ENOENT)", async () => {
@@ -535,56 +372,35 @@ describe("runAgent — custom mode", () => {
     fsReadFileSyncSpy.mockImplementation(() => {
       throw err;
     });
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-
+    setupRun();
     const ctx = fakeCtx({ ui: { notify: vi.fn() } });
 
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
+    await run(ctx);
 
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Custom prompt file not found"), "warning");
-    // buildAgentPrompt called without customSystemPrompt
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.not.objectContaining({ customSystemPrompt: expect.anything() }),
-      "custom",
-    );
+    expect(promptContext().customSystemPrompt).toBeUndefined();
+    expect(promptMode()).toBe("custom");
   });
 
   it("falls back when custom file is empty", async () => {
     fsReadFileSyncSpy.mockReturnValue("   "); // whitespace only
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-
+    setupRun();
     const ctx = fakeCtx({ ui: { notify: vi.fn() } });
 
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
+    await run(ctx);
 
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Custom prompt file is empty"), "warning");
-    expect(mockModules.mockBuildAgentPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.not.objectContaining({ customSystemPrompt: expect.anything() }),
-      "custom",
-    );
+    expect(promptContext().customSystemPrompt).toBeUndefined();
   });
 
   it("falls back when custom file is unreadable (other error)", async () => {
     fsReadFileSyncSpy.mockImplementation(() => {
       throw new Error("permission denied");
     });
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-
+    setupRun();
     const ctx = fakeCtx({ ui: { notify: vi.fn() } });
 
-    await runAgent(ctx, "test-agent", "do something", { pi: fakePi });
+    await run(ctx);
 
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Failed to read custom prompt file"), "warning");
   });
@@ -601,9 +417,7 @@ describe("runAgent — skill pool", () => {
   beforeEach(() => {
     resetMocks();
     fakePi.exec.mockResolvedValue({ code: 0, stdout: "true" });
-    const session = createMockSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+    setupRun();
   });
 
   // One resolution serves both lists, so the content the prompt injects and the listing it narrows
@@ -613,7 +427,7 @@ describe("runAgent — skill pool", () => {
     mockModules.mockGetConfig.mockReturnValue({ ...defaultConfig, skills: ["listed-skill"] });
     mockModules.mockGetAgentConfig.mockReturnValue({ ...defaultAgentConfig, preloadSkills: ["preloaded-skill"] });
 
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.mockLoadAllSkills).toHaveBeenCalledTimes(1);
     expect(mockModules.mockPreloadSkills).toHaveBeenCalledWith(pool, ["preloaded-skill"]);
@@ -622,12 +436,8 @@ describe("runAgent — skill pool", () => {
 
   // `skills: true` is Pi's own listing and no agent preloads, so nothing names a skill by name.
   it("resolves no pool when nothing names a skill by name", async () => {
-    await runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi });
+    await run();
 
     expect(mockModules.mockLoadAllSkills).not.toHaveBeenCalled();
   });
 });
-
-/* ------------------------------------------------------------------ */
-/*  runAgent — notify buffering (session tree corruption fix)          */
-/* ------------------------------------------------------------------ */

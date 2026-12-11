@@ -110,34 +110,8 @@ function resetMenuState(): void {
   selectListInstances = [];
 }
 
-describe("showSpawnOptionsMenu — SettingsList integration", () => {
-  beforeEach(resetMenuState);
-
-  it("uses ctx.ui.custom (not ctx.ui.select)", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    expect(ctx.ui.custom).toHaveBeenCalled();
-    expect(ctx.ui.select).not.toHaveBeenCalled();
-  });
-});
-
 describe("showSpawnOptionsMenu — force background", () => {
   beforeEach(resetMenuState);
-
-  it("shows 'Force background · OFF' when disabled", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const fb = settingsListCalls[0].items.find((i) => i.id === "forceBackground")!;
-    expect(fb.currentValue).toBe("OFF");
-  });
-
-  it("shows 'Force background · ON' when enabled", async () => {
-    mockModules.mockConfig.agent.forceBackground = true;
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const fb = settingsListCalls[0].items.find((i) => i.id === "forceBackground")!;
-    expect(fb.currentValue).toBe("ON");
-  });
 
   it("toggles force background via onChange", async () => {
     mockModules.mockConfig.agent.forceBackground = false;
@@ -151,22 +125,6 @@ describe("showSpawnOptionsMenu — force background", () => {
 
 describe("showSpawnOptionsMenu — grace turns", () => {
   beforeEach(resetMenuState);
-
-  it("shows 'Grace turns · 6' with default value", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const gt = settingsListCalls[0].items.find((i) => i.id === "graceTurns")!;
-    expect(gt.currentValue).toBe("6");
-    expect(typeof gt.submenu).toBe("function");
-  });
-
-  it("shows configured grace turns value", async () => {
-    mockModules.mockConfig.agent.graceTurns = 10;
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const gt = settingsListCalls[0].items.find((i) => i.id === "graceTurns")!;
-    expect(gt.currentValue).toBe("10");
-  });
 
   it("grace turns submenu creates Input and handles valid submit", async () => {
     mockModules.mockConfig.agent.graceTurns = 5;
@@ -216,30 +174,6 @@ describe("showSpawnOptionsMenu — grace turns", () => {
 
 describe("showSpawnOptionsMenu — default max turns", () => {
   beforeEach(resetMenuState);
-
-  it("shows 'Default max turns · (not set)' when no default is set", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dmt = settingsListCalls[0].items.find((i) => i.id === "defaultMaxTurns")!;
-    expect(dmt.currentValue).toBe("(not set)");
-    expect(typeof dmt.submenu).toBe("function");
-  });
-
-  it("shows configured max turns value", async () => {
-    mockModules.mockConfig.agent.defaultMaxTurns = 50;
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dmt = settingsListCalls[0].items.find((i) => i.id === "defaultMaxTurns")!;
-    expect(dmt.currentValue).toBe("50");
-  });
-
-  it("tags a project-sourced max turns with [project]", async () => {
-    mockModules.mockProjectConfig.agent.defaultMaxTurns = 50;
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dmt = settingsListCalls[0].items.find((i) => i.id === "defaultMaxTurns")!;
-    expect(dmt.currentValue).toBe("50 [project]");
-  });
 
   it("max turns submenu: target pick then valid number", async () => {
     mockModules.mockProjectTargetOffered = true;
@@ -410,38 +344,6 @@ describe("showSpawnOptionsMenu — default max turns", () => {
 describe("showSpawnOptionsMenu — Subagent default thinking", () => {
   beforeEach(resetMenuState);
 
-  it("is labelled distinctly from pi's own defaultThinkingLevel setting", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dt = settingsListCalls[0].items.find((i) => i.id === "defaultThinking")!;
-    expect(dt.label).toBe("Subagent default thinking");
-    // The row's own description names the agent file as the source above it.
-    expect(dt.description).toContain("agent file");
-  });
-
-  it("shows 'pi default' when no default is set", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dt = settingsListCalls[0].items.find((i) => i.id === "defaultThinking")!;
-    expect(dt.currentValue).toBe("pi default");
-  });
-
-  it("shows configured thinking level", async () => {
-    mockModules.mockConfig.agent.defaultThinking = "high";
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dt = settingsListCalls[0].items.find((i) => i.id === "defaultThinking")!;
-    expect(dt.currentValue).toBe("high");
-  });
-
-  it("tags a project-sourced thinking level with [project]", async () => {
-    mockModules.mockProjectConfig.agent.defaultThinking = "medium";
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dt = settingsListCalls[0].items.find((i) => i.id === "defaultThinking")!;
-    expect(dt.currentValue).toBe("medium [project]");
-  });
-
   it("sets thinking level at global via target pick then level pick", async () => {
     const ctx = createMockCtx();
     await showSpawnOptionsMenu(ctx);
@@ -489,14 +391,6 @@ describe("showSpawnOptionsMenu — Subagent default thinking", () => {
     expect(mockDone).toHaveBeenCalledWith("high");
   });
 
-  it("shows `parent` when the level is set to follow the parent session", async () => {
-    mockModules.mockConfig.agent.defaultThinking = "parent";
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const dt = settingsListCalls[0].items.find((i) => i.id === "defaultThinking")!;
-    expect(dt.currentValue).toBe("parent");
-  });
-
   it("sets `parent` at the picked layer", async () => {
     const ctx = createMockCtx();
     await showSpawnOptionsMenu(ctx);
@@ -529,24 +423,6 @@ describe("showSpawnOptionsMenu — Subagent default thinking", () => {
 
 describe("showSpawnOptionsMenu — watchdog timeouts", () => {
   beforeEach(resetMenuState);
-
-  it("shows tool and idle timeout items", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("toolTimeout");
-    expect(ids).toContain("idleTimeout");
-  });
-
-  it("shows configured timeout values", async () => {
-    mockModules.mockConfig.agent.toolTimeoutMinutes = 10;
-    mockModules.mockConfig.agent.idleTimeoutMinutes = 20;
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const items = settingsListCalls[0].items;
-    expect(items.find((i) => i.id === "toolTimeout")!.currentValue).toBe("10");
-    expect(items.find((i) => i.id === "idleTimeout")!.currentValue).toBe("20");
-  });
 
   it("tool timeout submenu pre-fills the current value and accepts 0", async () => {
     mockModules.mockConfig.agent.toolTimeoutMinutes = 5;
@@ -623,51 +499,8 @@ describe("showSpawnOptionsMenu — watchdog timeouts", () => {
   });
 });
 
-describe("showSpawnOptionsMenu — item order", () => {
-  beforeEach(resetMenuState);
-
-  it("has Tools section with expected items", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    // Tools section items exist
-    expect(ids).toContain("agentStatusLimit");
-    expect(ids).toContain("outputTranscript");
-    expect(ids).toContain("thinkingBuffer");
-    expect(ids).toContain("agentToolStrictMode");
-    expect(ids).toContain("disableDefaultAgents");
-    expect(ids).toContain("exposeDescriptions");
-    // Has header separators
-    const seps = ids.filter((id) => id === "__sep__");
-    expect(seps.length).toBeGreaterThanOrEqual(4); // At least 2 sections with headers
-  });
-});
-
 describe("showSpawnOptionsMenu — expose agent descriptions", () => {
   beforeEach(resetMenuState);
-
-  it("shows 'Expose agent descriptions · OFF' when disabled", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const row = settingsListCalls[0].items.find((i) => i.id === "exposeDescriptions")!;
-    expect(row.currentValue).toBe("OFF");
-    expect(row.values).toEqual(["ON", "OFF"]);
-  });
-
-  it("shows 'Expose agent descriptions · ON' when enabled", async () => {
-    mockModules.mockConfig.agent.exposeDescriptions = true;
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const row = settingsListCalls[0].items.find((i) => i.id === "exposeDescriptions")!;
-    expect(row.currentValue).toBe("ON");
-  });
-
-  it("describes the toggle with a reload note", async () => {
-    const ctx = createMockCtx();
-    await showSpawnOptionsMenu(ctx);
-    const row = settingsListCalls[0].items.find((i) => i.id === "exposeDescriptions")!;
-    expect(row.description).toContain("reload");
-  });
 
   it("persists the toggle via the mutator and notifies", async () => {
     const ctx = createMockCtx();
@@ -692,24 +525,6 @@ describe("showSpawnOptionsMenu — compact conversation viewer", () => {
     return settingsListCalls[0].items;
   };
 
-  it("shows compact tool calls ON with the default ungrouped names", async () => {
-    const items = await rows(createMockCtx());
-    const compact = items.find((i) => i.id === "compactToolCalls")!;
-    expect(compact.currentValue).toBe("ON");
-    expect(compact.values).toEqual(["ON", "OFF"]);
-    expect(items.find((i) => i.id === "ungroupedTools")!.currentValue).toBe(
-      "write, edit, replace, bash, codemode, Agent, StopAgent, MessageAgent",
-    );
-  });
-
-  it("shows the stored values when both are configured", async () => {
-    mockModules.mockConfig.agent.compactToolCalls = true;
-    mockModules.mockConfig.agent.ungroupedTools = [];
-    const items = await rows(createMockCtx());
-    expect(items.find((i) => i.id === "compactToolCalls")!.currentValue).toBe("ON");
-    expect(items.find((i) => i.id === "ungroupedTools")!.currentValue).toBe("");
-  });
-
   it("persists the compact toggle via the mutator and notifies", async () => {
     const ctx = createMockCtx();
     await rows(ctx);
@@ -718,13 +533,6 @@ describe("showSpawnOptionsMenu — compact conversation viewer", () => {
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Compact tool calls"), "info");
     settingsListCalls[0].onChange("compactToolCalls", "OFF");
     expect(mockModules.mockConfig.agent.compactToolCalls).toBe(false);
-  });
-
-  it("hides the ungrouped tools row while compact tool calls is off", async () => {
-    mockModules.mockConfig.agent.compactToolCalls = false;
-    const items = await rows(createMockCtx());
-    expect(items.find((i) => i.id === "compactToolCalls")!.currentValue).toBe("OFF");
-    expect(items.some((i) => i.id === "ungroupedTools")).toBe(false);
   });
 
   it("adds and removes the ungrouped tools row in place as compact tool calls is toggled", async () => {

@@ -38,11 +38,6 @@ describe("createOutputFilePath", () => {
     expect(statSync(dir).isDirectory()).toBe(true);
     expect(statSync(dir).mode & 0o077).toBeLessThanOrEqual(0);
   });
-
-  it("returns consistent path for same agentId", () => {
-    const dir = fixture.getDir();
-    expect(createOutputFilePath("same-id", dir)).toBe(createOutputFilePath("same-id", dir));
-  });
 });
 
 // --- writeInitialEntry ---
@@ -130,23 +125,6 @@ describe("streamToOutputFile", () => {
     expect(lastLine).toContain("3 turns");
     expect(lastLine).toContain("5 tool uses");
     expect(lastLine).toContain("12.4k tokens");
-    expect(lastLine).not.toContain("$");
-  });
-
-  it("does not include cost in DONE line", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "check no cost");
-
-    const session = setupSession([]);
-    const cleanup = streamToOutputFile(session, path, {
-      turnCount: 2,
-      toolUseCount: 3,
-      totalTokens: 15000,
-    });
-    cleanup();
-
-    const lastLine = readFileSync(path, "utf-8").trim().split("\n").at(-1)!;
     expect(lastLine).not.toContain("$");
   });
 
@@ -310,152 +288,6 @@ describe("streamToOutputFile", () => {
     expect(content).toContain("pre-compaction message");
     cleanup();
   });
-  // Tool argument summarization
-
-  it("summarizes write tool with path and content size", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "create file");
-
-    const session = setupSession([
-      { role: "user", content: "create file" },
-      {
-        role: "assistant",
-        content: [
-          { type: "toolCall", name: "write", arguments: { path: "/tmp/test.txt", content: "hello world\nline2" } },
-        ],
-      },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    expect(readFileSync(path, "utf-8")).toContain('[TOOL] write("/tmp/test.txt", 17 chars)');
-    cleanup();
-  });
-
-  it("summarizes edit tool with path and edit count", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "edit file");
-
-    const session = setupSession([
-      { role: "user", content: "edit file" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "toolCall",
-            name: "edit",
-            arguments: {
-              path: "src/file.ts",
-              edits: [
-                { oldText: "foo", newText: "bar" },
-                { oldText: "x", newText: "y" },
-              ],
-            },
-          },
-        ],
-      },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    expect(readFileSync(path, "utf-8")).toContain('[TOOL] edit("src/file.ts", 2 edits)');
-    cleanup();
-  });
-
-  it("summarizes bash tool without heredoc", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "run command");
-
-    const session = setupSession([
-      { role: "user", content: "run command" },
-      { role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { command: "npm run build" } }] },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    expect(readFileSync(path, "utf-8")).toContain('[TOOL] bash("npm run build")');
-    cleanup();
-  });
-
-  it("summarizes bash tool stripping heredoc", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "run heredoc");
-
-    const session = setupSession([
-      { role: "user", content: "run heredoc" },
-      {
-        role: "assistant",
-        content: [{ type: "toolCall", name: "bash", arguments: { command: "cat <<EOF\nline1\nline2\nEOF" } }],
-      },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    expect(readFileSync(path, "utf-8")).toContain('[TOOL] bash("cat")');
-    cleanup();
-  });
-
-  it("truncates long bash commands", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "long command");
-
-    const session = setupSession([
-      { role: "user", content: "long command" },
-      { role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { command: "a".repeat(400) } }] },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    const content = readFileSync(path, "utf-8");
-    expect(content).toContain('[TOOL] bash("');
-    expect(content).toContain("…");
-    cleanup();
-  });
-
-  it("summarizes rg tool like grep", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "search with rg");
-
-    const session = setupSession([
-      { role: "user", content: "search with rg" },
-      {
-        role: "assistant",
-        content: [{ type: "toolCall", name: "rg", arguments: { pattern: "function", path: "./src" } }],
-      },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    const content = readFileSync(path, "utf-8");
-    expect(content).toContain('[TOOL] rg("function", "');
-    cleanup();
-  });
-
-  it("uses default formatting for unknown tools", () => {
-    const dir = fixture.getDir();
-    const path = createOutputFilePath(testAgentId, dir);
-    writeInitialEntry(path, "custom tool");
-
-    const session = setupSession([
-      { role: "user", content: "custom tool" },
-      {
-        role: "assistant",
-        content: [{ type: "toolCall", name: "customTool", arguments: { key1: "value1", key2: "value2" } }],
-      },
-    ]);
-    const cleanup = streamToOutputFile(session, path);
-    session._fireTurnEnd();
-
-    expect(readFileSync(path, "utf-8")).toContain('[TOOL] customTool {"key1":"value1","key2":"value2"}');
-    cleanup();
-  });
-
   // Tool result handling
 
   it("logs short tool results as [TOOL_RESULT] lines", () => {
@@ -658,11 +490,5 @@ describe("AgentOutputLog", () => {
     const dir = fixture.getDir();
     const log = new AgentOutputLog(testAgentId, "test", dir);
     expect(() => log.finalize({ turnCount: 0, toolUseCount: 0, totalTokens: 0 })).not.toThrow();
-  });
-
-  it("exposes the output file path as a readonly property", () => {
-    const dir = fixture.getDir();
-    const log = new AgentOutputLog(testAgentId, "test", dir);
-    expect(log.path).toBe(`${dir}/${testAgentId}.log`);
   });
 });

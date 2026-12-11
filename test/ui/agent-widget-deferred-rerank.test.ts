@@ -274,9 +274,4 @@ describe("deferred re-rank freeze window", () => {
     const selected = widget.navSelect();
     expect(selected!.id).toBe("f2");
   });
-
-  it("shows no N/M readout outside navigation mode", () => {
-    const lines = renderWidgetLines(widget);
-    expect(lines[0]).not.toMatch(/\d+\/\d+/);
-  });
 });

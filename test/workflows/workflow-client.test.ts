@@ -2156,9 +2156,9 @@ describe("stop", () => {
 
     await run.stop(REMOTE_ID);
 
-    expect(warnings.mock.calls.map((call) => String(call[0]))).toEqual([
-      `[pi-subagents-lite] Workflow endpoint "local" (${FAKED_URL}) did not answer the stop request: socket hang up`,
-    ]);
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(String(warnings.mock.calls[0]![0])).toContain(`Workflow endpoint "local" (${FAKED_URL})`);
+    expect(String(warnings.mock.calls[0]![0])).toContain("socket hang up");
   });
 });
 

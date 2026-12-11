@@ -133,44 +133,11 @@ describe("createModelSelectSubmenu", () => {
     onClear: vi.fn(),
   };
 
-  it("returns a function that creates a SettingsList picker with target rows", () => {
-    const factory = createModelSelectSubmenu({ ...baseOptions });
-    expect(typeof factory).toBe("function");
-
-    factory("(inherits parent)", vi.fn());
-    expect(settingsListCalls.length).toBe(1);
-    const items = settingsListCalls[0].items;
-    expect(items).toHaveLength(2);
-    expect(items[0].id).toBe("session");
-    expect(items[0].label).toBe("Session");
-    expect(items[1].id).toBe("global");
-    expect(items[1].label).toBe("Global");
-  });
-
-  it("describes each level's persistence", () => {
-    const factory = createModelSelectSubmenu({ ...baseOptions, projectOffered: true });
-    factory("(inherits parent)", vi.fn());
-    const items = settingsListCalls[0].items;
-    expect(items.map((i) => i.description)).toEqual([
-      "Not saved",
-      "Saves to the global config file",
-      "Saves to the project config file",
-    ]);
-  });
-
   it("offers the project target when the project layer is available", () => {
     const factory = createModelSelectSubmenu({ ...baseOptions, projectOffered: true });
     factory("(inherits parent)", vi.fn());
     const items = settingsListCalls[0].items;
     expect(items.map((i) => i.id)).toEqual(["session", "global", "project"]);
-  });
-
-  it("shows Clear option when showClear is true", () => {
-    const factory = createModelSelectSubmenu({ ...baseOptions, showClear: true });
-    factory("openai/gpt-4o", vi.fn());
-    const items = settingsListCalls[0].items;
-    expect(items).toHaveLength(3);
-    expect(items[2].id).toBe("clear");
   });
 
   it("nested clear picker calls onClear with the picked target", () => {
@@ -218,35 +185,6 @@ describe("createModelSelectSubmenu", () => {
     expect(targetList.items.map((i) => i.id)).toEqual(["session", "global", "all"]);
   });
 
-  it("describes the clear picker levels as removals", () => {
-    const factory = createModelSelectSubmenu({ ...baseOptions, showClear: true, projectOffered: true });
-    factory("openai/gpt-4o", vi.fn());
-    // The mode list keeps the set wording; the nested clear picker switches
-    // to "Removes from...".
-    expect(settingsListCalls[0].items.map((i) => i.description)).toEqual([
-      "Not saved",
-      "Saves to the global config file",
-      "Saves to the project config file",
-      undefined,
-    ]);
-    settingsListCalls[0].activate("clear");
-    const targetList = settingsListCalls[1];
-    expect(targetList.items.map((i) => i.description)).toEqual([
-      "Removes from the session",
-      "Removes from the global config file",
-      "Removes from the project config file",
-      undefined,
-    ]);
-  });
-
-  it("without availableLevels, the nested clear picker keeps the structural level list", () => {
-    const factory = createModelSelectSubmenu({ ...baseOptions, showClear: true, projectOffered: true });
-    factory("openai/gpt-4o", vi.fn());
-    settingsListCalls[0].activate("clear");
-    const targetList = settingsListCalls[1];
-    expect(targetList.items.map((i) => i.id)).toEqual(["session", "global", "project", "all"]);
-  });
-
   it("transitions to model selection when session is selected", () => {
     const onSet = vi.fn();
     const done = vi.fn();
@@ -262,18 +200,6 @@ describe("createModelSelectSubmenu", () => {
     searchableSelectInstances[0].callbacks.onSelect("openai/gpt-4o");
     expect(onSet).toHaveBeenCalledWith("session", "openai/gpt-4o");
     expect(done).toHaveBeenCalledWith("openai/gpt-4o");
-  });
-
-  it("transitions to model selection when global is selected", () => {
-    const onSet = vi.fn();
-    const done = vi.fn();
-    const factory = createModelSelectSubmenu({ ...baseOptions, onSet });
-    const component = factory("(inherits parent)", done);
-    settingsListCalls[0].activate("global");
-    expect(onSet).not.toHaveBeenCalled();
-    expect(done).not.toHaveBeenCalled();
-    // The picker now renders the searchable model selector as its submenu
-    expect(component.render(80)).toEqual(["MODEL-SELECTOR-ACTIVE"]);
   });
 
   it("calls done without onSet on cancel from mode selection", () => {

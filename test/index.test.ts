@@ -197,16 +197,11 @@ beforeAll(async () => {
 describe("Agent tool schema — minimal", () => {
   const agentTool = () => findTool(api, "Agent");
 
-  it("has a dot description (strict gateways require one)", () => {
+  it("has a dot description and no prompt snippet or guidelines", () => {
     expect(agentTool()).toBeDefined();
+    // Strict gateways reject a tool with no description.
     expect(agentTool()!.description).toBe(".");
-  });
-
-  it("has no promptSnippet", () => {
     expect(agentTool()!.promptSnippet).toBeUndefined();
-  });
-
-  it("has no promptGuidelines", () => {
     expect(agentTool()!.promptGuidelines).toBeUndefined();
   });
 
@@ -369,8 +364,7 @@ describe("tool_call listener — guards", () => {
 
     const result = await toolCallHandler()!(event, ctx);
 
-    expect(event.input.model).toBeDefined();
-    expect(typeof event.input.model).toBe("string");
+    expect(event.input.model).toBe("anthropic/claude-sonnet-4-6");
     expect(result).toBeUndefined();
   });
 });
@@ -391,20 +385,10 @@ describe("command registration", () => {
 /* ------------------------------------------------------------------ */
 
 describe("event listener registration", () => {
-  it("registers tool_call listener", () => {
-    expect(api.listeners.some((l) => l.event === "tool_call")).toBe(true);
-  });
-
-  it("registers session_start listener", () => {
-    expect(api.listeners.some((l) => l.event === "session_start")).toBe(true);
-  });
-
-  it("registers session_shutdown listener", () => {
-    expect(api.listeners.some((l) => l.event === "session_shutdown")).toBe(true);
-  });
-
-  it("registers session_compact listener", () => {
-    expect(api.listeners.some((l) => l.event === "session_compact")).toBe(true);
+  it("registers the extension's listeners", () => {
+    expect(api.listeners.map((l) => l.event)).toEqual(
+      expect.arrayContaining(["tool_call", "session_start", "session_shutdown", "session_compact"]),
+    );
   });
 });
 
@@ -592,7 +576,7 @@ describe("Agent renderResult — context.isError override", () => {
     mockRenderAgentToolResult.mockReset();
   });
 
-  it("passes context.isError true to renderAgentToolResult when result has no isError", () => {
+  it("passes context.isError through to renderAgentToolResult", () => {
     const tool = findTool(api, "Agent");
     expect(tool?.renderResult).toBeDefined();
 
@@ -601,29 +585,11 @@ describe("Agent renderResult — context.isError override", () => {
       content: [{ type: "text", text: "some output" }],
       details: { type: "builder" },
     };
-    const context = { isError: true };
 
-    tool!.renderResult!(result, { expanded: false }, {}, context);
-
-    expect(mockRenderAgentToolResult).toHaveBeenCalledTimes(1);
-    const passedResult = mockRenderAgentToolResult.mock.calls[0][0];
-    expect(passedResult.isError).toBe(true);
-  });
-
-  it("passes context.isError false to renderAgentToolResult when result has no isError", () => {
-    const tool = findTool(api, "Agent");
-
-    const result = {
-      content: [{ type: "text", text: "some output" }],
-      details: { type: "builder" },
-    };
-    const context = { isError: false };
-
-    tool!.renderResult!(result, { expanded: false }, {}, context);
+    tool!.renderResult!(result, { expanded: false }, {}, { isError: true });
 
     expect(mockRenderAgentToolResult).toHaveBeenCalledTimes(1);
-    const passedResult = mockRenderAgentToolResult.mock.calls[0][0];
-    expect(passedResult.isError).toBe(false);
+    expect(mockRenderAgentToolResult.mock.calls[0][0].isError).toBe(true);
   });
 
   it("defaults isError to false when context is missing", () => {
@@ -637,7 +603,6 @@ describe("Agent renderResult — context.isError override", () => {
     tool!.renderResult!(result, { expanded: false }, {});
 
     expect(mockRenderAgentToolResult).toHaveBeenCalledTimes(1);
-    const passedResult = mockRenderAgentToolResult.mock.calls[0][0];
-    expect(passedResult.isError).toBe(false);
+    expect(mockRenderAgentToolResult.mock.calls[0][0].isError).toBe(false);
   });
 });

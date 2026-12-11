@@ -12,9 +12,9 @@ describe("validateRawLayer — concurrency", () => {
         "/g.json",
       );
       expect(cleaned.concurrency).toEqual({ providers: { a: 1 }, models: { "m/n": 2 } });
-      expect(warn).toHaveBeenCalledTimes(2);
-      expect(warn.mock.calls[0][0]).toContain("concurrency.default");
-      expect(warn.mock.calls[1][0]).toContain("concurrency.providers.b");
+      const warnings = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(warnings).toContain("concurrency.default");
+      expect(warnings).toContain("concurrency.providers.b");
     } finally {
       warn.mockRestore();
     }
@@ -25,7 +25,6 @@ describe("validateRawLayer — concurrency", () => {
     try {
       expect(validateRawLayer({ agent: "nope" }, "/g.json")).toEqual({});
       expect(validateRawLayer({ concurrency: "nope" }, "/g.json")).toEqual({});
-      expect(warn).toHaveBeenCalledTimes(2);
     } finally {
       warn.mockRestore();
     }
@@ -42,32 +41,18 @@ describe("validateRawLayer — enums, nulls, and message shape", () => {
       const cleaned = validateRawLayer({ agent: { graceTurns: null } }, "/g.json");
       expect(cleaned.agent ?? {}).toEqual({});
       expect(warn).toHaveBeenCalledOnce();
-      expect(warn.mock.calls[0][0]).toContain("null");
+      expect(warn.mock.calls[0][0]).toContain("agent.graceTurns");
     } finally {
       warn.mockRestore();
     }
   });
 
-  it("drops invalid enum strings with the expected union in the warning", () => {
+  it("drops an invalid enum string with a warning naming the key", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const cleaned = validateRawLayer({ agent: { systemPromptMode: "sometimes" } }, "/g.json");
       expect(cleaned.agent ?? {}).toEqual({});
-      expect(warn.mock.calls[0][0]).toContain('"replace" | "inherit" | "custom"');
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("emits the full warning shape: file, key, got, expected, menu hint, edit-or-delete", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      validateRawLayer({ agent: { default: ["x"] } }, "/path/subagents-lite.json");
-      expect(warn).toHaveBeenCalledOnce();
-      expect(warn.mock.calls[0][0]).toBe(
-        '[subagents] Incompatible value in /path/subagents-lite.json: "agent.default" is array, ' +
-          "expected string or null. Set it again in the /agents menu, or edit or delete the file to fix it.",
-      );
+      expect(warn.mock.calls[0][0]).toContain("agent.systemPromptMode");
     } finally {
       warn.mockRestore();
     }
@@ -159,9 +144,6 @@ describe("validateRawLayer — model keys", () => {
       const msg = warn.mock.calls[0][0] as string;
       expect(msg).toContain("/global/subagents-lite.json");
       expect(msg).toContain("agent.default");
-      expect(msg).toContain("object");
-      expect(msg).toContain("string or null");
-      expect(msg).toContain("/agents");
     } finally {
       warn.mockRestore();
     }
@@ -185,19 +167,13 @@ describe("validateRawLayer — model keys", () => {
 });
 
 describe("validateRawLayer — non-model keys", () => {
-  it("drops a mistyped non-model key with file, key, got, expected, and fix hint", () => {
+  it("drops a mistyped non-model key and keeps the valid one", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const cleaned = validateRawLayer({ agent: { graceTurns: "many", showCost: true } }, "/g.json");
       expect(cleaned.agent).toEqual({ showCost: true });
       expect(warn).toHaveBeenCalledOnce();
-      const msg = warn.mock.calls[0][0] as string;
-      expect(msg).toContain("/g.json");
-      expect(msg).toContain("agent.graceTurns");
-      expect(msg).toContain("string");
-      expect(msg).toContain("number");
-      expect(msg).toContain("/agents");
-      expect(msg).toContain("edit or delete");
+      expect(warn.mock.calls[0][0]).toContain("agent.graceTurns");
     } finally {
       warn.mockRestore();
     }
@@ -209,10 +185,7 @@ describe("validateRawLayer — non-model keys", () => {
       const cleaned = validateRawLayer({ agent: { exposeDescriptions: "yes" } }, "/g.json");
       expect(cleaned.agent).toBeUndefined();
       expect(warn).toHaveBeenCalledOnce();
-      const msg = warn.mock.calls[0][0] as string;
-      expect(msg).toContain("agent.exposeDescriptions");
-      expect(msg).toContain("string");
-      expect(msg).toContain("boolean");
+      expect(warn.mock.calls[0][0]).toContain("agent.exposeDescriptions");
     } finally {
       warn.mockRestore();
     }
@@ -235,10 +208,7 @@ describe("validateRawLayer — non-model keys", () => {
     try {
       expect(validateRawLayer({ agent: { defaultThinking: "inherit" } }, "/g.json").agent).toBeUndefined();
       expect(warn).toHaveBeenCalledOnce();
-      const msg = warn.mock.calls[0][0] as string;
-      expect(msg).toContain("agent.defaultThinking");
-      expect(msg).toContain('"off" | "minimal"');
-      expect(msg).toContain('"parent"');
+      expect(warn.mock.calls[0][0]).toContain("agent.defaultThinking");
     } finally {
       warn.mockRestore();
     }

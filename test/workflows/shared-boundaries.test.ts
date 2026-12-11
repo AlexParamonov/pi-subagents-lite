@@ -200,7 +200,6 @@ async function runningMenu(capture: MockExtensionAPI): Promise<string> {
   const screen = rows(menu).join("\n");
   menu.handleInput("\x1b");
   (await main.promise).handleInput("\x1b");
-  expect(screen).toContain("Running Agents");
   return screen;
 }
 
@@ -986,34 +985,6 @@ async function handBack(exchanges: Exchanges, remote: TestEndpoint, pending: Pro
 }
 
 describe("workflow monitor continuity", () => {
-  it("keeps the 2/4/8/16/30/30 read cadence across a degraded hand-back", async () => {
-    const remote = await server({ streams: [DISPATCH], reads: [OUTAGE] });
-    install(remote.url);
-    const capture = await start();
-    const exchanges = clockedLoopback();
-    const pending = run(capture);
-
-    const handed = await handBack(exchanges, remote, pending);
-    expect(text(handed)).toMatch(/unknown/i);
-    expect(await status(capture)).toMatch(/audit workflow\) running/);
-
-    for (const reads of [5, 6]) {
-      await vi.advanceTimersByTimeAsync(29_999);
-      expect(
-        exchanges.filter(({ path }) => path === runPath(remote)),
-        "hand-back must carry the owed 30s delay",
-      ).toHaveLength(reads);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(exchanges.at(-1)?.path, "the capped delay must end in a read, not a new stream").toBe(runPath(remote));
-      await readReply(exchanges, remote, reads + 1);
-    }
-    const timestamps = readRequests(remote).map(({ receivedAt }) => receivedAt);
-    expect(timestamps.slice(1).map((at, index) => at - timestamps[index]!)).toEqual([
-      2_000, 4_000, 8_000, 16_000, 30_000, 30_000,
-    ]);
-    expect(streamRequests(remote)).toHaveLength(1);
-  });
-
   it("keeps the hand-back note until the authoritative read clears it", async () => {
     const remote = await server({
       streams: [

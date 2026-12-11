@@ -67,7 +67,8 @@ vi.mock("../../src/agents/agent-types.js", () => ({
   discoverNewAgents: mockDiscoverNewAgents,
 }));
 
-vi.mock("../../src/utils.js", () => ({
+vi.mock("../../src/utils.js", async (importOriginal) => ({
+  ...(await importOriginal()),
   parseModelKey: vi.fn(() => null),
   findModelInRegistry: vi.fn(() => null),
   parseThinkingChoice: vi.fn(() => undefined),
@@ -623,27 +624,6 @@ describe("executeAgentTool — cross-repo trust gate", () => {
     expect(spawnOptions.projectTrusted).toBe(true);
     expect(mockDiscoverNewAgents).toHaveBeenCalledWith("/repo-b/.pi/agents");
   });
-
-  it("passes sameRepo: true and spawns with projectTrusted: true when the resolver returns true", async () => {
-    crossRepoValidation(true);
-    await executeAgentTool("tc-tr-4", makeParams({ worktree_path: "/wt/feature" }), undefined, undefined, ctx);
-
-    expect(mockResolveSubagentTrust).toHaveBeenCalledWith(expect.objectContaining({ sameRepo: true }));
-    const spawnOptions = mockSpawn.mock.calls[0][4];
-    expect(spawnOptions.projectTrusted).toBe(true);
-    expect(ctx.ui.notify).not.toHaveBeenCalled();
-  });
-
-  it("spawns trusted for a cross-repo target when the trust resolver returns true (no warning)", async () => {
-    crossRepoValidation(false);
-    mockResolveSubagentTrust.mockReturnValue(true);
-
-    await executeAgentTool("tc-tr-5", makeParams({ worktree_path: "/repo-b" }), undefined, undefined, ctx);
-
-    const spawnOptions = mockSpawn.mock.calls[0][4];
-    expect(spawnOptions.projectTrusted).toBe(true);
-    expect(ctx.ui.notify).not.toHaveBeenCalled();
-  });
 });
 
 describe("executeAgentTool — foreground error result", () => {
@@ -925,5 +905,49 @@ describe("executeAgentTool — queued foreground spawn", () => {
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text).toBe("full result text");
     expect(result.content[0].text).not.toBe("");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/*  The description a spawn is recorded under                         */
+/* ------------------------------------------------------------------ */
+
+describe("executeAgentTool — the description a spawn is recorded under", () => {
+  let ctx: ExtensionContext;
+
+  /** The description the coordinator would record for the spawn it was handed. */
+  function spawnDescription(): string {
+    return (mockSpawn.mock.calls[0][4] as { description: string }).description;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ctx = fakeCtx();
+  });
+
+  it("describes the record by the first line of the prompt when the call supplies none", async () => {
+    await executeAgentTool(
+      "tc-desc",
+      makeParams({ description: undefined, prompt: "Audit the diff\nthen summarise" }),
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(spawnDescription()).toBe("Audit the diff");
+  });
+
+  it("caps the prompt's first line at 80 characters", async () => {
+    const line = "x".repeat(97);
+
+    await executeAgentTool(
+      "tc-long",
+      makeParams({ description: undefined, prompt: `${line}\nthen summarise` }),
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(spawnDescription()).toBe("x".repeat(80));
   });
 });

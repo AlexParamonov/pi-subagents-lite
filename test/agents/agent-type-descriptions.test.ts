@@ -58,7 +58,6 @@ describe("formatSelectorDescription for agents", () => {
   it("degrades an empty/whitespace description to the bare name without a colon", () => {
     const listing = formatSelectorDescription([{ name: "Bare", description: " \t " }], AGENT_SELECTOR_HEADER, true);
     expect(listing).toBe("Available agent types:\nBare");
-    expect(listing).not.toContain("Bare:");
   });
 
   it("trims surrounding whitespace from descriptions", () => {

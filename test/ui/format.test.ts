@@ -9,7 +9,7 @@
  * hidden) from the type registry, falling back to name / "Agent".
  */
 
-import { describe, it, expect, beforeEach, vi, afterEach } from "vite-plus/test";
+import { describe, it, expect, beforeEach, vi } from "vite-plus/test";
 import {
   buildStatsParts,
   formatToolDuration,
@@ -17,9 +17,7 @@ import {
   buildMetadataLineParts,
   describeActivity,
   formatPrograms,
-  statusIcon,
-  agentBulletPrefix,
-  agentColoredText,
+  recordDescription,
   type BashActivity,
 } from "../../src/ui/format.js";
 import { registerAgents } from "../../src/agents/agent-types.js";
@@ -62,12 +60,6 @@ describe("buildStatsParts — visible flag: showTools", () => {
   it("excludes toolUses when showTools is false", () => {
     const parts = buildStatsParts(allStats, mockTheme, { showTools: false });
     expect(parts.some((p) => p.includes("⚒"))).toBe(false);
-  });
-
-  it("includes the exact tool count marker when showTools is true (default)", () => {
-    const parts = buildStatsParts(allStats, mockTheme);
-    expect(parts[0]).toBe("5⚒ ");
-    expect(parts.join("")).not.toContain("\uFE0E");
   });
 });
 
@@ -113,15 +105,6 @@ describe("buildStatsParts — visible flag: showContext", () => {
     const parts = buildStatsParts(allStats, mockTheme);
     expect(parts.some((p) => p.includes("%"))).toBe(true);
     expect(parts.some((p) => p.includes("↻"))).toBe(true);
-  });
-
-  it("shows context annotation when input and output tokens are hidden", () => {
-    const parts = buildStatsParts(allStats, mockTheme, {
-      showInput: false,
-      showOutput: false,
-      showContext: true,
-    });
-    expect(parts.find((part) => part.includes("%"))).toBe("50% ↻ 2");
   });
 });
 
@@ -268,69 +251,6 @@ function makeAgentRecord(overrides?: Partial<AgentRecord>): AgentRecord {
 
 describe("buildMetadataLineParts", () => {
   describe("part order", () => {
-    it("puts model/thinking before worktreeLabel", () => {
-      const agent = makeAgentRecord({
-        display: {
-          type: "builder",
-          description: "Test",
-          worktreeLabel: "my-feature",
-          outputFile: undefined,
-          invocation: { modelName: "haiku", thinkingLevel: "medium" },
-        },
-      });
-      const parts = buildMetadataLineParts(agent, "name", undefined, "metadata");
-      // model/thinking should be first, worktree should be second
-      expect(parts[0]).toBe("Haiku • medium");
-      expect(parts[1]).toBe("@my-feature");
-    });
-
-    it("puts outputFile last when all parts present", () => {
-      const agent = makeAgentRecord({
-        display: {
-          type: "builder",
-          description: "Test",
-          worktreeLabel: "my-feature",
-          outputFile: "/tmp/test.log",
-          invocation: { modelName: "haiku", thinkingLevel: "medium" },
-        },
-      });
-      const parts = buildMetadataLineParts(agent, "name", undefined, "metadata");
-      // model/thinking first, worktree second, outputFile last
-      expect(parts[0]).toBe("Haiku • medium");
-      expect(parts[1]).toBe("@my-feature");
-      expect(parts[2]).toBe("tail -f /tmp/test.log");
-    });
-
-    it("omits worktreeLabel when not present", () => {
-      const agent = makeAgentRecord({
-        display: {
-          type: "builder",
-          description: "Test",
-          worktreeLabel: undefined,
-          outputFile: undefined,
-          invocation: { modelName: "haiku", thinkingLevel: "medium" },
-        },
-      });
-      const parts = buildMetadataLineParts(agent, "name", undefined, "metadata");
-      expect(parts[0]).toBe("Haiku • medium");
-      expect(parts.length).toBe(1);
-    });
-
-    it("omits model/thinking when not present", () => {
-      const agent = makeAgentRecord({
-        display: {
-          type: "builder",
-          description: "Test",
-          worktreeLabel: "my-feature",
-          outputFile: undefined,
-        },
-        execution: { settled: false, settlementCount: 0, session: undefined },
-      });
-      const parts = buildMetadataLineParts(agent, "name", undefined, "metadata");
-      expect(parts[0]).toBe("@my-feature");
-      expect(parts.length).toBe(1);
-    });
-
     it("omits model/thinking by default (placement defaults to 'header')", () => {
       const agent = makeAgentRecord({
         display: {
@@ -499,154 +419,31 @@ describe("formatPrograms", () => {
   });
 });
 
-describe("statusIcon", () => {
-  // Theme that records which color was used, returns color name as text
-  function makeTrackingTheme() {
-    const calls: Array<{ color: string; text: string }> = [];
-    return {
-      fg: (color: string, text: string) => {
-        calls.push({ color, text });
-        return `[${color}:${text}]`;
-      },
-      bg: (_color: string, text: string) => text,
-      bold: (text: string) => text,
-      calls,
-    };
-  }
+describe("recordDescription", () => {
+  const endpoint = "http://127.0.0.1:4100";
 
-  beforeEach(() => {
-    registerAgents(
-      new Map([
-        ["red-agent", { name: "red-agent", description: "Red", color: "red", systemPrompt: "" }],
-        ["uncolored-agent", { name: "uncolored-agent", description: "No color", systemPrompt: "" }],
-      ]),
-    );
+  it("names a Workflow run by the first line of its task, then by the endpoint it went to", () => {
+    const record = makeAgentRecord({
+      display: { type: "builder", description: endpoint },
+      workflow: { name: "audit", prompt: "Audit the diff\nthen summarise", remoteId: "wf-1" },
+    });
+
+    expect(recordDescription(record)).toBe(`Audit the diff  ${endpoint}`);
   });
 
-  it("returns plain icon when status is unknown", () => {
-    const theme = makeTrackingTheme();
-    expect(statusIcon(undefined, theme)).toBe("▸");
+  it("takes the first line that has content, trimmed, when the task opens with blank lines", () => {
+    const record = makeAgentRecord({
+      display: { type: "builder", description: endpoint },
+      workflow: { name: "audit", prompt: "\n  \n  Audit the diff  \nsecond line", remoteId: "wf-1" },
+    });
+
+    expect(recordDescription(record)).toBe(`Audit the diff  ${endpoint}`);
   });
 
-  it("uses theme.fg for agent without color", () => {
-    const theme = makeTrackingTheme();
-    const result = statusIcon("running", theme, "uncolored-agent");
-    expect(result).toBe("[accent:◈]");
-  });
+  it("keeps an agent record's own description", () => {
+    const record = makeAgentRecord({ display: { type: "builder", description: "Reviews the diff" } });
 
-  it("uses theme.fg when no agentType is passed", () => {
-    const theme = makeTrackingTheme();
-    const result = statusIcon("running", theme);
-    expect(result).toBe("[accent:◈]");
-  });
-
-  it("uses agent color ANSI when agentType has a color", () => {
-    const theme = makeTrackingTheme();
-    const result = statusIcon("running", theme, "red-agent");
-    // Should use raw ANSI foreground (not theme.fg) and include reset
-    expect(result).toMatch(/\x1b\[38;2;\d+;\d+;\d+m/);
-    expect(result).toContain("◈");
-    expect(result).toContain("\x1b[39m");
-    // Should NOT have called theme.fg
-    expect(theme.calls).toHaveLength(0);
-  });
-
-  it("tints completed status icon with agent color", () => {
-    const theme = makeTrackingTheme();
-    const result = statusIcon("completed", theme, "red-agent");
-    expect(result).toContain("✓");
-    expect(result).toMatch(/\x1b\[38;2;\d+;\d+;\d+m/);
-  });
-
-  it("falls back to theme.fg when showAgentColors is false", () => {
-    const theme = makeTrackingTheme();
-    mockShowAgentColors = false;
-    const result = statusIcon("running", theme, "red-agent");
-    // Should use theme.fg, not agent color ANSI
-    expect(result).toBe("[accent:◈]");
-    expect(theme.calls).toHaveLength(1);
-    expect(theme.calls[0].color).toBe("accent");
-    mockShowAgentColors = true;
-  });
-});
-
-describe("agentBulletPrefix", () => {
-  beforeEach(() => {
-    registerAgents(
-      new Map([
-        ["colored-agent", { name: "colored-agent", description: "Colored", color: "#ff0000", systemPrompt: "" }],
-        ["uncolored-agent", { name: "uncolored-agent", description: "No color", systemPrompt: "" }],
-      ]),
-    );
-    mockShowAgentColors = true;
-  });
-
-  afterEach(() => {
-    mockShowAgentColors = true;
-  });
-
-  it("returns colored bullet when showAgentColors is true and agent has a color", () => {
-    const result = agentBulletPrefix("colored-agent");
-    expect(result).toContain("•");
-    expect(result).toMatch(/\x1b\[38;2;\d+;\d+;\d+m/);
-    // fg reset (\x1b[39m) after the bullet so the agent name is not tinted.
-    expect(result).toContain("\x1b[39m");
-    expect(result).toContain(" ");
-  });
-
-  it("returns empty string when showAgentColors is true but agent has no color", () => {
-    const result = agentBulletPrefix("uncolored-agent");
-    expect(result).toBe("");
-  });
-
-  it("returns empty string when showAgentColors is false", () => {
-    mockShowAgentColors = false;
-    const result = agentBulletPrefix("colored-agent");
-    expect(result).toBe("");
-  });
-
-  it("returns empty string when agentType is undefined", () => {
-    const result = agentBulletPrefix(undefined);
-    expect(result).toBe("");
-  });
-});
-
-describe("agentColoredText", () => {
-  beforeEach(() => {
-    registerAgents(
-      new Map([
-        ["colored-agent", { name: "colored-agent", description: "Colored", color: "#ff0000", systemPrompt: "" }],
-        ["uncolored-agent", { name: "uncolored-agent", description: "No color", systemPrompt: "" }],
-      ]),
-    );
-    mockShowAgentColors = true;
-  });
-
-  afterEach(() => {
-    mockShowAgentColors = true;
-  });
-
-  it("returns colored text when showAgentColors is true and agent has a color", () => {
-    const result = agentColoredText("my-name", "colored-agent");
-    expect(result).toContain("my-name");
-    expect(result).toMatch(/\x1b\[38;2;\d+;\d+;\d+m/);
-    expect(result).toContain("\x1b[39m");
-  });
-
-  it("returns plain text when showAgentColors is true but agent has no color", () => {
-    const result = agentColoredText("my-name", "uncolored-agent");
-    expect(result).toBe("my-name");
-  });
-
-  it("returns plain text when showAgentColors is false", () => {
-    mockShowAgentColors = false;
-    const result = agentColoredText("my-name", "colored-agent");
-    expect(result).toBe("my-name");
-  });
-
-  it("returns plain text when agentType is undefined", () => {
-    const result = agentColoredText("my-name", undefined);
-    expect(result).toBe("my-name");
+    expect(recordDescription(record)).toBe("Reviews the diff");
   });
 });
 

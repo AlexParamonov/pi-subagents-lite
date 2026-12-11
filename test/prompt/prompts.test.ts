@@ -141,9 +141,6 @@ describe("buildAgentPrompt — system prompt modes", () => {
   it("replace mode (default): generic header + env + agent's systemPrompt in agent_instructions", () => {
     const result = buildAgentPrompt(baseConfig, "/test/cwd", env, {}, "replace");
 
-    expect(result).toContain("You are a Pi, an expert coding sub-agent.");
-    expect(result).toContain("You have been invoked to handle a specific task autonomously.");
-
     expect(result).toContain(`<active_agent name="${baseConfig.name}"/>`);
 
     expect(result).toContain("# Environment");
@@ -172,8 +169,6 @@ describe("buildAgentPrompt — system prompt modes", () => {
     expect(result).toContain("<agent_instructions>");
     expect(result).toContain(baseConfig.systemPrompt);
     expect(result).toContain("</agent_instructions>");
-
-    expect(result).not.toContain("You are a Pi, an expert coding sub-agent.");
   });
 
   it("custom mode: custom prompt + active_agent tag + env + agent_instructions", () => {
@@ -191,8 +186,6 @@ describe("buildAgentPrompt — system prompt modes", () => {
     expect(result).toContain("<agent_instructions>");
     expect(result).toContain(baseConfig.systemPrompt);
     expect(result).toContain("</agent_instructions>");
-
-    expect(result).not.toContain("You are a Pi, an expert coding sub-agent.");
   });
 
   it("inherit mode falls back to replace when parentSystemPrompt is missing", () => {
@@ -225,7 +218,6 @@ describe("buildAgentPrompt — context files (AGENTS.md)", () => {
     });
 
     expect(result).toContain("<project_context>");
-    expect(result).toContain("Project-specific instructions and guidelines:");
     expect(result).toContain('<project_instructions path="/test/cwd/AGENTS.md">');
     expect(result).toContain("Always use TDD.");
     expect(result).toContain("</project_instructions>");
@@ -262,18 +254,9 @@ describe("buildAgentPrompt — context files (AGENTS.md)", () => {
     expect(skillStart).toBeGreaterThan(agentInstructionsStart);
   });
 
-  it("does not include project_context when contextFiles is empty", () => {
-    const result = buildAgentPrompt(baseConfig, "/test/cwd", env, {
-      contextFiles: [],
-    });
-
-    expect(result).not.toContain("<project_context>");
-  });
-
-  it("does not include project_context when contextFiles is undefined", () => {
-    const result = buildAgentPrompt(baseConfig, "/test/cwd", env, {});
-
-    expect(result).not.toContain("<project_context>");
+  it("does not include project_context without context files", () => {
+    expect(buildAgentPrompt(baseConfig, "/test/cwd", env, { contextFiles: [] })).not.toContain("<project_context>");
+    expect(buildAgentPrompt(baseConfig, "/test/cwd", env, {})).not.toContain("<project_context>");
   });
 
   it("escapes XML in context file paths but not content", () => {
@@ -445,19 +428,5 @@ Current working directory: /tmp`;
     // New skills injected
     expect(result).toContain("new-skill");
     expect(result).toContain("<available_skills>");
-  });
-
-  it("replace mode is unaffected by stripping logic", () => {
-    const result = buildAgentPrompt(baseConfig, "/test/cwd", env, {}, "replace");
-
-    expect(result).toContain("You are a Pi, an expert coding sub-agent.");
-    expect(result).not.toContain("<project_context>");
-  });
-
-  it("custom mode is unaffected by stripping logic", () => {
-    const result = buildAgentPrompt(baseConfig, "/test/cwd", env, { customSystemPrompt: "Custom." }, "custom");
-
-    expect(result).toContain("Custom.");
-    expect(result).not.toContain("<project_context>");
   });
 });

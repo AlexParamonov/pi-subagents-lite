@@ -157,40 +157,23 @@ describe("getSessionContextPercent", () => {
 /* ------------------------------------------------------------------ */
 
 describe("formatTokens", () => {
-  it("formats values below 1000 as raw number", () => {
-    expect(formatTokens(0)).toBe("0");
-    expect(formatTokens(500)).toBe("500");
-    expect(formatTokens(999)).toBe("999");
-  });
-
-  it("formats values >= 1000 with k suffix (1 decimal)", () => {
-    expect(formatTokens(1000)).toBe("1.0k");
-    expect(formatTokens(12300)).toBe("12.3k");
-    expect(formatTokens(100500)).toBe("100.5k");
-  });
-
-  it("formats values >= 1000000 with M suffix (1 decimal)", () => {
-    expect(formatTokens(1_000_000)).toBe("1.0M");
-    expect(formatTokens(1_200_000)).toBe("1.2M");
-    expect(formatTokens(12_345_678)).toBe("12.3M");
-  });
-
-  it("rounds down (no decimal rounding issues)", () => {
-    // 1234 → 1.234 → 1.2k
-    expect(formatTokens(1234)).toBe("1.2k");
-  });
-  it("compact mode rounds thousands to whole k", () => {
-    expect(formatTokens(999, true)).toBe("999");
-    expect(formatTokens(12300, true)).toBe("12k");
-    expect(formatTokens(12500, true)).toBe("13k");
-  });
-
-  it("compact mode leaves the M range at 1 decimal", () => {
-    expect(formatTokens(1_200_000, true)).toBe("1.2M");
-  });
-
-  it("handles exactly 1 million", () => {
-    expect(formatTokens(1_000_000)).toBe("1.0M");
+  it.each([
+    [0, false, "0"],
+    [500, false, "500"],
+    [999, false, "999"],
+    [1000, false, "1.0k"],
+    [12300, false, "12.3k"],
+    [100500, false, "100.5k"],
+    [1_000_000, false, "1.0M"],
+    [1_200_000, false, "1.2M"],
+    [12_345_678, false, "12.3M"],
+    [1234, false, "1.2k"],
+    [999, true, "999"],
+    [12300, true, "12k"],
+    [12500, true, "13k"],
+    [1_200_000, true, "1.2M"],
+  ])("formats %i (compact=%s) as %s", (value, compact, expected) => {
+    expect(formatTokens(value, compact)).toBe(expected);
   });
 });
 
@@ -199,27 +182,14 @@ describe("formatTokens", () => {
 /* ------------------------------------------------------------------ */
 
 describe("formatCost", () => {
-  it("formats zero as $0.00", () => {
-    expect(formatCost(0)).toBe("$0.00");
-  });
-
-  it("formats small cost with 2 decimal places", () => {
-    expect(formatCost(0.008)).toBe("$0.01");
-  });
-
-  it("formats $1.23", () => {
-    expect(formatCost(1.23)).toBe("$1.23");
-  });
-
-  it("formats $0.01", () => {
-    expect(formatCost(0.01)).toBe("$0.01");
-  });
-
-  it("formats $12.34", () => {
-    expect(formatCost(12.345)).toBe("$12.35");
-  });
-
-  it("formats very small cost as $0.00", () => {
-    expect(formatCost(0.001)).toBe("$0.00");
+  it.each([
+    [0, "$0.00"],
+    [0.008, "$0.01"],
+    [1.23, "$1.23"],
+    [0.01, "$0.01"],
+    [12.345, "$12.35"],
+    [0.001, "$0.00"],
+  ])("formats %d as %s", (cost, expected) => {
+    expect(formatCost(cost)).toBe(expected);
   });
 });

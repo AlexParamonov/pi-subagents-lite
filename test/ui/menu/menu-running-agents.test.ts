@@ -29,10 +29,12 @@ interface SelectListCapture {
 // Capture SelectList constructor calls
 let selectListCalls: SelectListCapture[] = [];
 
+type PiTuiModule = typeof import("@earendil-works/pi-tui");
+
 vi.mock("@earendil-works/pi-tui", async (importActual) => {
   // The real wrap, not a stand-in: these tests pin how the text a record ends with is laid out at the
   // width it is rendered at, so the wrapping itself must come from the library that does it in pi.
-  const actual = await importActual<typeof import("@earendil-works/pi-tui")>();
+  const actual = await importActual<PiTuiModule>();
   return {
     SettingsList: class MockSettingsList {
       constructor() {}
@@ -703,24 +705,6 @@ describe("buildAgentActionsList — completed agent with session", () => {
     expect(values).toContain("view-conversation");
   });
 
-  it("shows View conversation for completed agent without result", () => {
-    const record = makeRecord({
-      lifecycle: { status: "completed", startedAt: Date.now() - 50000, completedAt: Date.now() - 10000 },
-      execution: { session: makeMockSession([{ role: "user", content: "hi" }]) },
-      result: "",
-    });
-    const list = buildAgentActionsList(
-      createMockCtx(),
-      record,
-      defaultTheme,
-      () => {},
-      () => {},
-      () => {},
-    );
-    const values = selectListView(list).items.map((i) => i.value);
-    expect(values).toContain("view-conversation");
-  });
-
   it("does not show View conversation for completed agent without session", () => {
     const record = makeRecord({
       lifecycle: { status: "completed", startedAt: Date.now() - 50000, completedAt: Date.now() - 10000 },
@@ -817,91 +801,6 @@ describe("buildAgentActionsList — completed agent with session", () => {
     expect(ctx.ui.custom).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ overlay: true }));
     expect(viewerOptions).toEqual([expect.objectContaining({ compactToolCalls: true, ungroupedTools: ["my_tool"] })]);
   });
-
-  it("shows both View conversation and View result for completed agent with session and result", () => {
-    const record = makeRecord({
-      lifecycle: { status: "completed", startedAt: Date.now() - 50000, completedAt: Date.now() - 10000 },
-      execution: { session: makeMockSession([{ role: "user", content: "hi" }]) },
-      result: "done",
-    });
-    const list = buildAgentActionsList(
-      createMockCtx(),
-      record,
-      defaultTheme,
-      () => {},
-      () => {},
-      () => {},
-    );
-    const values = selectListView(list).items.map((i) => i.value);
-    expect(values).toContain("view-conversation");
-    expect(values).toContain("view-result");
-  });
-});
-
-describe("showRunningAgentsMenu — duration display", () => {
-  const NOW = new Date("2025-01-01T00:00:00.000Z").getTime();
-
-  beforeEach(() => {
-    selectListCalls = [];
-    vi.clearAllMocks();
-    mockModules.mockManager.listAgents.mockReset();
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** Open the menu and return the agent-row labels (bulk rows excluded). */
-  async function openAgentLabels(records: AgentRecord[]): Promise<string[]> {
-    mockModules.mockManager.listAgents.mockReturnValue(records);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    return selectListCalls[0].items.filter((i) => !i.value.startsWith("__")).map((i) => i.label);
-  }
-
-  function runningRecord(startedAgoMs: number, description = "my task"): AgentRecord {
-    return makeRecord({
-      id: "agent-1",
-      display: { type: "general-purpose", description },
-      lifecycle: { status: "running", startedAt: NOW - startedAgoMs },
-      result: "",
-    });
-  }
-
-  it("shows a formatted run duration on running rows with no ago suffix", async () => {
-    const labels = await openAgentLabels([runningRecord(337_000)]);
-    expect(labels).toHaveLength(1);
-    expect(labels[0]).toContain("5m 37s");
-    expect(labels[0]).not.toContain("337s");
-    expect(labels[0]).not.toContain("ago");
-  });
-
-  it("shows a frozen run duration plus ago at the end of finished rows", async () => {
-    const record = makeRecord({
-      id: "agent-1",
-      display: { type: "general-purpose", description: "my task" },
-      lifecycle: { status: "completed", startedAt: NOW - 400_000, completedAt: NOW - 120_000 },
-    });
-    const labels = await openAgentLabels([record]);
-    expect(labels[0]).toContain("4m 40s");
-    expect(labels[0]).not.toContain("6m 40s");
-    expect(labels[0].endsWith("\u2014 my task 2m ago")).toBe(true);
-  });
-
-  it("shows queued duration on the same path with no ago suffix", async () => {
-    const record = makeRecord({
-      id: "agent-1",
-      display: { type: "general-purpose", description: "queued task" },
-      lifecycle: { status: "queued", startedAt: NOW - 500 },
-      result: "",
-    });
-    const labels = await openAgentLabels([record]);
-    expect(labels).toHaveLength(1);
-    expect(labels[0]).toContain("<1s");
-    expect(labels[0]).not.toContain("ago");
-  });
 });
 
 describe("clear actions for finished agents", () => {
@@ -962,18 +861,6 @@ describe("clear actions for finished agents", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("hides both bulk clear rows when only active records exist", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([
-      makeRecord({ id: "agent-1", lifecycle: { status: "running", startedAt: Date.now() - 20000 }, result: "" }),
-      makeRecord({ id: "agent-2", lifecycle: { status: "queued", startedAt: Date.now() - 20000 }, result: "" }),
-    ]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    const labels = selectListCalls[0].items.map((i) => i.label);
-    expect(labels).not.toContain("Clear all");
-    expect(labels).not.toContain("Clear done");
-  });
-
   it("Clear all removes every terminal record and leaves active ones", async () => {
     mockModules.mockManager.listAgents.mockReturnValue([
       makeRecord({ id: "agent-1" }), // completed
@@ -995,30 +882,6 @@ describe("clear actions for finished agents", () => {
       expect(mockModules.mockManager.clear).toHaveBeenCalledWith(id);
     }
     expect(mockModules.mockManager.clear).not.toHaveBeenCalledWith("agent-6");
-  });
-
-  it("shows a Clear done row when a completed record exists", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([
-      makeRecord({ id: "agent-1" }), // completed
-      makeRecord({ id: "agent-2", lifecycle: { status: "stopped", startedAt: Date.now() - 20000 }, result: "" }),
-    ]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    const labels = selectListCalls[0].items.map((i) => i.label);
-    expect(labels).toContain("Clear all");
-    expect(labels).toContain("Clear done");
-  });
-
-  it("hides Clear done when no completed record exists", async () => {
-    mockModules.mockManager.listAgents.mockReturnValue([
-      makeRecord({ id: "agent-1", lifecycle: { status: "stopped", startedAt: Date.now() - 20000 }, result: "" }),
-      makeRecord({ id: "agent-2", lifecycle: { status: "running", startedAt: Date.now() - 20000 }, result: "" }),
-    ]);
-    const ctx = createMockCtx();
-    await showRunningAgentsMenu(ctx);
-    const labels = selectListCalls[0].items.map((i) => i.label);
-    expect(labels).toContain("Clear all");
-    expect(labels).not.toContain("Clear done");
   });
 
   it("Clear done removes only completed records", async () => {

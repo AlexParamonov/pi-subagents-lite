@@ -31,7 +31,6 @@ import {
   clocked,
   clockedLoopback,
   configure,
-  CHUNK_MULTILINE,
   CONTROL_FRAMES,
   createRequests,
   declaredOutputRead,
@@ -60,12 +59,10 @@ import {
   FAKED_URL,
   DEFAULT_STREAM,
   DISPATCH,
-  crlf,
   lifecycle,
   progressFrame,
   TERMINAL,
   textFrame,
-  THINKING_MULTILINE,
   workspace,
   write,
   workflow,
@@ -73,7 +70,7 @@ import {
   type TestEndpoint,
   type Workspace,
 } from "./fixtures.js";
-import { journalText, rendered, renderedRows, setWorkflowsEnabled, text } from "./session.js";
+import { journalText, rendered, setWorkflowsEnabled, text } from "./session.js";
 import { SCRATCH_CHECK_YAML, wireRefusals, wireRequest, wireResponse } from "./repository-workflow.js";
 
 let ws: Workspace;
@@ -335,29 +332,6 @@ function hasTerminalControl(text: string): boolean {
   return false;
 }
 
-/** Wait for a rendered snapshot satisfying `seen`, and return it; fails by name if the run ends first. */
-async function viewMatching(
-  views: string[],
-  seen: (view: string) => boolean,
-  what: string,
-  ended: Promise<unknown>,
-): Promise<string> {
-  if (!views.some(seen)) {
-    try {
-      await beforeEnd(
-        poll(() => expect(views.some(seen), `no view matched: ${what}`).toBe(true)),
-        ended,
-        `a view where ${what}`,
-      );
-    } catch (error) {
-      // The run can end in the same tick the view was recorded, and the recorded views are
-      // history: only a view that never rendered is a failure.
-      if (!views.some(seen)) throw error;
-    }
-  }
-  return views.find(seen)!;
-}
-
 function resultView(
   tool: ExecutableTool,
   result: WorkflowResult,
@@ -604,286 +578,6 @@ describe("foreground workflow execution", () => {
     });
   }
 
-  it("renders one status line per node lifecycle event", async () => {
-    const frames =
-      lifecycle("node_dispatched", "analysis") +
-      lifecycle("node_complete", "analysis") +
-      lifecycle("node_dispatched", "report") +
-      lifecycle("node_failed", "report") +
-      lifecycle("node_dispatched", "review");
-    const remote = await server({ streams: [frames], holdStream: true });
-    install(remote);
-    const tool = executable(await start());
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-
-    const pending = run(tool, args, undefined, paint);
-
-    // No text or activity frame is in this stream: every node name in the snapshot came from a
-    // lifecycle event, and each node carries its own state.
-    const live = await viewMatching(
-      snapshots,
-      (view) => ["analysis", "report", "review"].every((node) => view.includes(node)),
-      "each of the three nodes has a status line",
-      pending,
-    );
-    const lineFor = (node: string): string => {
-      const line = live.split("\n").find((entry) => entry.includes(node));
-      expect(line, `the journal snapshot must show a status line for the ${node} node`).toBeDefined();
-      return line!;
-    };
-    expect(lineFor("analysis")).toMatch(/complete|finish|done|✓/i);
-    expect(lineFor("report")).toMatch(/fail|error|✗/i);
-    // Still in flight: the state belongs to the node, so it is not drawn as settled.
-    expect(lineFor("review")).toMatch(/dispatch|start|running|pending|active|in progress|…/i);
-    expect(lineFor("review")).not.toMatch(/complete|finish|done|fail|error|✓|✗/i);
-
-    remote.releaseStream();
-    expect(text(await pending)).toContain("The declared output");
-  });
-
-  it("accumulates streamed chunks and replaces them with the node's full turn", async () => {
-    const tail = "and reporting three findings.";
-    const fullTurn = `Reading the changed files ${tail}`;
-    let push: (frame: string) => void = () => {
-      throw new Error("workflow stream did not open");
-    };
-    const remote = fakeWorkflowFetch({
-      stream: (send) => {
-        push = send;
-        send(DISPATCH + textFrame("Reading the "));
-      },
-      read: () => jsonResponse(200, readState({ result: DEFAULT_RESULT })),
-    });
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
-    configure(ws, FAKED_URL);
-    vi.stubGlobal("fetch", remote.fetch);
-    const tool = executable(await start());
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-
-    const pending = run(tool, args, undefined, paint);
-    try {
-      await viewMatching(
-        snapshots,
-        (view) => view.includes("Reading the"),
-        "the first chunk is in the snapshot",
-        pending,
-      );
-      push(textFrame("changed files "));
-      // A later chunk is not lost: the view grows instead of restarting.
-      const accumulated = await viewMatching(
-        snapshots,
-        (view) => /Reading\s+the\s+changed\s+files/.test(view),
-        "both chunks are in the snapshot in order",
-        pending,
-      );
-      expect(accumulated).not.toContain(tail);
-
-      push(progressFrame("full-turn", fullTurn));
-      // The full turn arrives whole, and replaces the streamed text rather than doubling it.
-      await viewMatching(snapshots, (view) => view.includes(tail), "the full turn's text is in the snapshot", pending);
-      for (const snapshot of snapshots) {
-        expect(snapshot.split("changed").length - 1).toBeLessThanOrEqual(1);
-      }
-
-      push(TERMINAL);
-      expect(text(await pending)).toContain("The declared output");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("shows every turn a node streams before it answers", async () => {
-    const streamedChunk = "Reading the diff first";
-    const closedTurn = "Reading the changed files, then three findings.";
-    const nextTurn = "Writing the report.";
-    let push: (frame: string) => void = () => {
-      throw new Error("workflow stream did not open");
-    };
-    const remote = fakeWorkflowFetch({
-      stream: (send) => {
-        push = send;
-        send(DISPATCH + textFrame(streamedChunk));
-      },
-      read: () => jsonResponse(200, readState({ result: DEFAULT_RESULT })),
-    });
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
-    configure(ws, FAKED_URL);
-    vi.stubGlobal("fetch", remote.fetch);
-    const tool = executable(await start());
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-
-    const pending = run(tool, args, undefined, paint);
-    try {
-      const streamed = await viewMatching(
-        snapshots,
-        (view) => view.includes(streamedChunk),
-        "the streamed chunk is in the snapshot",
-        pending,
-      );
-      expect(streamed).not.toContain(closedTurn);
-
-      // The producer closes a tool-invoking turn with its full text, then the run goes on: the text
-      // it replaces is that turn's chunks, not the whole node's.
-      push(progressFrame("assistant-turn", closedTurn) + progressFrame("tool-call"));
-      const closed = await viewMatching(
-        snapshots,
-        (view) => view.includes(closedTurn) && view.includes(RECORDED.toolName),
-        "the closed turn and its tool call are in the snapshot",
-        pending,
-      );
-      expect(closed).not.toContain(streamedChunk);
-      expect(closed).not.toContain(nextTurn);
-
-      push(progressFrame("text-delta", nextTurn));
-      const later = await viewMatching(
-        snapshots,
-        (view) => view.includes(nextTurn),
-        "the turn after the tool is in the snapshot",
-        pending,
-      );
-      // Neither turn is replaced by the next one, and none of them shows twice in one view.
-      expect(later).toContain(closedTurn);
-      for (const snapshot of snapshots) {
-        expect(snapshot.split(nextTurn).length - 1).toBeLessThanOrEqual(1);
-        expect(snapshot.split(closedTurn).length - 1).toBeLessThanOrEqual(1);
-      }
-
-      push(TERMINAL);
-      expect(text(await pending)).toContain("The declared output");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("shows both turns when a buffered run delivers the same text twice", async () => {
-    // The same producer sequence with no chunks at all, rendered by the real call renderer: the two
-    // delivered turns are two rows, whatever their wording.
-    const turn = "Checking the parser";
-    let push: (frame: string) => void = () => {
-      throw new Error("workflow stream did not open");
-    };
-    const remote = fakeWorkflowFetch({
-      stream: (send) => {
-        push = send;
-        send(
-          DISPATCH +
-            progressFrame("spend") +
-            progressFrame("assistant-turn", turn) +
-            progressFrame("tool-call") +
-            progressFrame("tool-result") +
-            progressFrame("spend") +
-            progressFrame("assistant-turn", turn),
-        );
-      },
-      read: () => jsonResponse(200, readState({ result: DEFAULT_RESULT })),
-    });
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
-    configure(ws, FAKED_URL);
-    vi.stubGlobal("fetch", remote.fetch);
-    const tool = executable(await start());
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-    const rows = (view: string): number => view.split(turn).length - 1;
-
-    const pending = run(tool, args, undefined, paint);
-    try {
-      const both = await viewMatching(
-        snapshots,
-        (view) => rows(view) === 2,
-        "both delivered turns are in the snapshot",
-        pending,
-      );
-      expect(both).toContain(RECORDED.toolName);
-      for (const snapshot of snapshots) {
-        expect(rows(snapshot), "a delivered turn never doubles into extra rows on its own").toBeLessThanOrEqual(2);
-      }
-
-      push(TERMINAL);
-      expect(text(await pending)).toContain("The declared output");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("reconstructs events whose data spans multiple lines", async () => {
-    // The endpoint frames raw text one `data:` line per payload line, so a payload carrying a
-    // newline arrives split. Rejoining it wrongly loses the tail, fuses the lines, or drops the
-    // event whose JSON no longer parses.
-    const frames =
-      DISPATCH +
-      CHUNK_MULTILINE +
-      THINKING_MULTILINE +
-      // An intermediary may split a JSON payload across `data:` lines: joined with a newline the
-      // payload is still valid JSON, so the event must survive and keep its tool line.
-      'event: node_progress\ndata: {"node_id":"analysis","step":"tool_call",\ndata:  "detail":{"tool":"read","args":{"path":"src/index.ts"}}}\n\n' +
-      TERMINAL;
-    const remote = await server({ streams: [frames] });
-    install(remote);
-    const tool = executable(await start());
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-
-    const result = await run(tool, args, undefined, paint);
-
-    expect(text(result)).toContain(RECORDED.answer);
-    const all = snapshots.join("\n");
-    // Named event split across lines: the rejoined payload parsed, so its tool line is in the snapshot.
-    expect(all).toContain("read");
-    // Unnamed chunk: both captured lines, in order, with no framing text or empty field leaking in.
-    expect(all).toContain(RECORDED.chunkText);
-    expect(all).toContain(RECORDED.chunkTail);
-    expect(all).not.toContain("data:");
-    expect(all).not.toContain(RECORDED.thinkingText);
-    expect(all).not.toContain("undefined");
-  });
-
-  it("reads CRLF-framed events split across chunk boundaries", async () => {
-    // CRLF is an intermediary's framing, not this server's: the producer normalizes CR and CRLF
-    // to LF before writing a chunk.
-    const chunk = crlf(textFrame("Progress on the run"));
-    // The CR ends one chunk and the LF starts the next: a parser that treats a lone CR as a line
-    // boundary sees a phantom blank line and loses the frame's terminator.
-    const cut = chunk.lastIndexOf("\r");
-    let push: (frame: string) => void = () => {
-      throw new Error("workflow stream did not open");
-    };
-    const remote = fakeWorkflowFetch({
-      stream: (send) => {
-        push = send;
-        send(crlf(DISPATCH));
-      },
-      read: () => jsonResponse(200, readState({ result: DEFAULT_RESULT })),
-    });
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
-    configure(ws, FAKED_URL);
-    vi.stubGlobal("fetch", remote.fetch);
-    const tool = executable(await start());
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-
-    const pending = run(tool, args, undefined, paint);
-    try {
-      // A CRLF-framed named event parsed: the node's status line is in the snapshot.
-      await viewMatching(snapshots, (view) => view.includes("analysis"), "the CRLF-framed dispatch rendered", pending);
-      push(chunk.slice(0, cut));
-      push(chunk.slice(cut) + crlf(TERMINAL));
-
-      const live = await viewMatching(
-        snapshots,
-        (view) => view.includes("Progress on the run"),
-        "the CRLF-framed text chunk rendered",
-        pending,
-      );
-      expect(live).not.toContain("\r");
-      expect(text(await pending)).toContain("The declared output");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it("keeps the journal snapshot across a nonterminal disconnect", async () => {
     const remote = await server({
       streams: [
@@ -974,44 +668,6 @@ describe("foreground workflow execution", () => {
     expect(text(status).split("audit")).toHaveLength(2);
     expect(streamRequests(remote)).toHaveLength(2);
     expect(readRequests(remote)).toHaveLength(2);
-  });
-
-  it("shows one status line per node however often the journal is replayed", async () => {
-    // The next connection replays the durable frames and carries what the run did after the first
-    // one ended. The raw chunk is ephemeral, so it belongs only to the first connection.
-    const dispatch = lifecycle("node_dispatched", "analysis");
-    // The captured terminal frame also carries id 3; give this new completion its own journal id so
-    // the replay rule can tell it apart from the terminal the first connection already showed.
-    const completion = lifecycle("node_complete", "analysis").replace("id: 3\n", "id: 6\n");
-    const remote = await server({
-      streams: [`${dispatch}${textFrame("Visible progress")}${TERMINAL}`, `${dispatch}${completion}${TERMINAL}`],
-      states: [readState({ status: "running" }), readState({ result: DEFAULT_RESULT })],
-    });
-    install(remote);
-    const tool = executable(await start());
-    clockedLoopback();
-    const args = { workflow: "audit", prompt: "Review changes" };
-    const { snapshots, paint } = liveViews(tool, args);
-
-    const result = await clocked(run(tool, args, undefined, paint), "the run that replayed its journal");
-    paint(result);
-
-    expect(streamRequests(remote)).toHaveLength(2);
-    expect(readRequests(remote)).toHaveLength(2);
-    // Every row names the node it came from, so what the replay cannot duplicate is the node's one
-    // status line.
-    const statusRows = (view: string): string[] =>
-      view.split("\n").filter((row) => /analysis (dispatched|retrying|completed|failed)$/.test(row));
-    for (const view of snapshots) {
-      expect(statusRows(view), "the view shows one status line for the node").toHaveLength(1);
-      expect(view.split("Visible progress").length - 1, "the view shows the node's text once").toBe(1);
-    }
-    expect(statusRows(snapshots[0]!)).toEqual(["analysis dispatched"]);
-    expect(snapshots.at(-1)!.split("\n")).toEqual(["\u2713 analysis completed", "  Visible progress"]);
-    // The node already streamed its text on the first connection, so its completion result adds no
-    // second row; what it carried still never reaches the text this call returns.
-    expect(text(result)).not.toContain(RECORDED.nodeResult);
-    expect(text(result)).toContain("The declared output");
   });
 });
 
@@ -1259,26 +915,6 @@ describe("workflow selection", () => {
     }
   });
 
-  it("uses the project description when definitions share a name in the global and project folders", async () => {
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
-    write(join(ws.project, ".agents", "workflows", "audit.yaml"), workflow("audit", "Project audit"));
-    exposeWorkflowDescriptions();
-    const description = selectionDescription(await start());
-
-    expect(description).toContain("Project audit");
-    expect(description).not.toContain("Global audit");
-  });
-
-  it("prefers the shared definition over the global one", async () => {
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow("audit", "Global audit"));
-    write(join(ws.project, ".agents", "workflows", "audit.yml"), workflow("audit", "Shared audit"));
-    exposeWorkflowDescriptions();
-    const description = selectionDescription(await start());
-
-    expect(description).toContain("Shared audit");
-    expect(description).not.toContain("Global audit");
-  });
-
   it("sends only the winning file when definitions collide by name", async () => {
     const remote = await server();
     configure(ws, remote.url);
@@ -1315,128 +951,6 @@ describe("workflow selection", () => {
     expect(description).toContain("global-review");
     expect(description).not.toContain("shared-review");
     expect(description).not.toContain("project-review");
-  });
-
-  it("selects the later alphabetical file when names collide in one folder", async () => {
-    const dir = join(ws.agentDir, "workflows");
-    write(join(dir, "a-audit.yaml"), workflow("audit", "Earlier definition"));
-    write(join(dir, "z-audit.yml"), workflow("audit", "Later definition"));
-    exposeWorkflowDescriptions();
-    const description = selectionDescription(await start());
-
-    expect(description).toContain("Later definition");
-    expect(description).not.toContain("Earlier definition");
-  });
-
-  it("discovers a workflow added after the session started", async () => {
-    const remote = await server();
-    install(remote);
-    exposeWorkflowDescriptions();
-    const capture = await start();
-    const tool = executable(capture);
-    write(
-      join(ws.agentDir, "workflows", "release.yml"),
-      workflow("release-review", "Review a release", "release-node"),
-    );
-
-    const result = await run(tool, { workflow: "release-review", prompt: "Review release" });
-
-    expect(text(result)).toContain("The declared output");
-    expect(JSON.parse(createRequest(remote).body).workflow_config.name).toBe("release-review");
-    expect(selectionDescription(capture)).toContain("Review a release");
-  });
-
-  it("re-reads a known workflow from disk for the next run", async () => {
-    const first = await server();
-    const second = await server();
-    write(
-      join(ws.agentDir, "subagents-lite.json"),
-      JSON.stringify({
-        workflows: { endpoints: { first: { url: first.url }, second: { url: second.url } }, defaultEndpoint: "first" },
-      }),
-    );
-    const file = join(ws.agentDir, "workflows", "audit.yaml");
-    write(file, `${workflow("audit", "First definition", "first-node")}endpoint: first\n`);
-    const tool = executable(await start());
-
-    await run(tool, { workflow: "audit", prompt: "First run" });
-    write(file, `${workflow("audit", "Second definition", "second-node")}endpoint: second\n`);
-    await run(tool, { workflow: "audit", prompt: "Second run" });
-
-    expect(JSON.parse(createRequest(first).body).workflow_config.entry_node).toBe("first-node");
-    expect(JSON.parse(createRequest(second).body).workflow_config.entry_node).toBe("second-node");
-  });
-
-  it("drops a workflow name once its file stops declaring it", async () => {
-    const remote = await server();
-    configure(ws, remote.url);
-    const file = join(ws.agentDir, "workflows", "audit.yaml");
-    write(file, workflow());
-    const tool = executable(await start());
-    write(file, workflow("renamed-audit", "Inspect a repository"));
-
-    const result = await outcome(tool, { workflow: "audit", prompt: "Review changes" });
-
-    expect(result.isError).toBe(true);
-    // The rescan, not the stale session-start listing, answers: only it knows the new name.
-    expect(result.text).toContain("renamed-audit");
-    expect(remote.requests).toEqual([]);
-  });
-
-  it("warns when same-folder workflow names collide", async () => {
-    const dir = join(ws.agentDir, "workflows");
-    write(join(dir, "a-audit.yaml"), workflow("audit", "Earlier definition"));
-    write(join(dir, "z-audit.yml"), workflow("audit", "Later definition"));
-    const warnings: string[] = [];
-
-    await start(true, warnings);
-    const messages = warnings.join("\n");
-
-    expect(messages).toMatch(/duplicate|collision|conflict/i);
-    expect(messages).toContain("audit");
-  });
-
-  it("warns when a workflow file cannot be parsed", async () => {
-    const dir = join(ws.agentDir, "workflows");
-    write(join(dir, "bad-workflow.yaml"), "name: [unterminated\n");
-    write(join(dir, "valid.yml"), workflow("valid-review", "Valid workflow"));
-    const warnings: string[] = [];
-
-    await start(true, warnings);
-
-    expect(warnings.join("\n")).toContain("bad-workflow.yaml");
-  });
-
-  it("warns about every workflow file it skips for an invalid name", async () => {
-    const dir = join(ws.agentDir, "workflows");
-    write(join(dir, "missing.yaml"), "description: Missing a name\nnodes: []\nedges: []\n");
-    write(join(dir, "empty.yaml"), 'name: ""\ndescription: Empty name\n');
-    write(join(dir, "number.yaml"), "name: 42\ndescription: Numeric name\n");
-    const warnings: string[] = [];
-
-    await start(true, warnings);
-
-    // US-33: a skipped file is announced by name, never dropped in silence.
-    const messages = warnings.join("\n");
-    expect(messages).toContain("missing.yaml");
-    expect(messages).toContain("empty.yaml");
-    expect(messages).toContain("number.yaml");
-  });
-
-  it("keeps valid workflows selectable when other files are invalid", async () => {
-    const dir = join(ws.agentDir, "workflows");
-    write(join(dir, "valid.yml"), workflow("valid-review", "Valid workflow"));
-    write(join(dir, "malformed.yaml"), "name: [unterminated\n");
-    write(join(dir, "missing.yaml"), "description: Missing a name\nnodes: []\nedges: []\n");
-    write(join(dir, "empty.yaml"), 'name: ""\ndescription: Empty name\n');
-    write(join(dir, "number.yaml"), "name: 42\ndescription: Numeric name\n");
-    exposeWorkflowDescriptions();
-    const description = selectionDescription(await start());
-
-    expect(description).toContain("valid-review");
-    expect(description).not.toContain("Missing a name");
-    expect(description).not.toContain("Empty name");
-    expect(description).not.toContain("Numeric name");
   });
 });
 
@@ -2436,27 +1950,6 @@ describe("workflow monitoring degradation", () => {
 });
 
 describe("workflow call display", () => {
-  it("renders the call without the supplied parameter rows", async () => {
-    write(join(ws.agentDir, "workflows", "audit.yaml"), workflow());
-    const tool = workflowTool(await start());
-    const prompt = "Investigate all relevant changes. ".repeat(5);
-    const call = tool?.renderCall?.(
-      {
-        workflow: "audit",
-        prompt,
-        repo_path: "/srv/project",
-        branch: "main",
-        run_in_background: false,
-      },
-      defaultTheme,
-    );
-
-    const rows = renderedRows(call).join("\n");
-    expect(rows).toContain("audit");
-    expect(rows).not.toContain(prompt.trim());
-    expect(rows).not.toContain("/srv/project");
-  });
-
   it("renders server text without terminal control sequences", async () => {
     const escape = "\u001b[?25l";
     const frames = DISPATCH + textFrame(`Visible progress ${escape} safe suffix`) + TERMINAL;

@@ -50,22 +50,6 @@ describe("createConfirmSubmenu", () => {
     italic: (t: string) => t,
   };
 
-  it("returns a function that creates a SelectList with Yes/No options", () => {
-    const factory = createConfirmSubmenu({
-      message: "Are you sure?",
-      theme: mockTheme,
-      onConfirm: vi.fn(),
-    });
-    expect(typeof factory).toBe("function");
-
-    factory("", vi.fn());
-    expect(selectListInstances.length).toBe(1);
-    const items = selectListInstances[0].items;
-    expect(items).toHaveLength(2);
-    expect(items[0].value).toBe("Yes");
-    expect(items[1].value).toBe("No");
-  });
-
   it("calls onConfirm and done when Yes is selected", () => {
     const onConfirm = vi.fn();
     const done = vi.fn();

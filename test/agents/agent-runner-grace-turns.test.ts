@@ -11,98 +11,39 @@ describe("runAgent — grace turns", () => {
     fakePi.exec.mockResolvedValue({ code: 0, stdout: "true" });
   });
 
-  it("uses default grace turns (6) when not specified in options", async () => {
-    const { session, promptStarted, resolvePrompt } = createPendingPromptSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
+  it.each([
+    // maxTurns=1, no graceTurns → default 6 → steer at turn 1, abort at turn 7
+    { maxTurns: 1, graceTurns: undefined, abortAt: 7 },
+    // maxTurns=2, graceTurns=3 → steer at turn 2, abort at turn 5
+    { maxTurns: 2, graceTurns: 3, abortAt: 5 },
+    // graceTurns=0 → steer at turn 2, abort one turn later (if/else-if: never both on one turn)
+    { maxTurns: 2, graceTurns: 0, abortAt: 3 },
+  ])(
+    "steers at the max turn and aborts at maxTurns+graceTurns ($maxTurns+$graceTurns)",
+    async ({ maxTurns, graceTurns, abortAt }) => {
+      const { session, promptStarted, resolvePrompt } = createPendingPromptSession();
+      session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
+      mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
 
-    // maxTurns=1, no graceTurns → default 6 → steer at turn 1, abort at turn 1+6=7
-    const promise = runAgent(fakeCtx(), "test-agent", "do something", {
-      pi: fakePi,
-      maxTurns: 1,
-    });
+      const promise = runAgent(fakeCtx(), "test-agent", "do something", { pi: fakePi, maxTurns, graceTurns });
 
-    await promptStarted;
+      await promptStarted;
 
-    // Fire 6 turns (within default grace period) — should not abort
-    for (let i = 0; i < 6; i++) {
+      for (let turn = 1; turn < abortAt; turn++) {
+        session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
+      }
+
+      expect(session.steer).toHaveBeenCalled();
+      expect(session.abort).not.toHaveBeenCalled();
+
       session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
-    }
+      expect(session.abort).toHaveBeenCalled();
 
-    expect(session.steer).toHaveBeenCalled();
-    expect(session.abort).not.toHaveBeenCalled();
-
-    // Now fire the 7th turn — should abort (maxTurns=1 + graceTurns=6 = 7)
-    session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
-    expect(session.abort).toHaveBeenCalled();
-
-    resolvePrompt();
-    const result = await promise;
-    expect(result.aborted).toBe(true);
-  });
-
-  it("uses custom grace turns from options", async () => {
-    const { session, promptStarted, resolvePrompt } = createPendingPromptSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-
-    // maxTurns=2, graceTurns=3 → steer at turn 2, abort at turn 2+3=5
-    const promise = runAgent(fakeCtx(), "test-agent", "do something", {
-      pi: fakePi,
-      maxTurns: 2,
-      graceTurns: 3,
-    });
-
-    await promptStarted;
-
-    // Fire 4 turns (within custom grace period) — should not abort
-    for (let i = 0; i < 4; i++) {
-      session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
-    }
-
-    expect(session.steer).toHaveBeenCalled();
-    expect(session.abort).not.toHaveBeenCalled();
-
-    // Now fire the 5th turn — should abort (maxTurns=2 + graceTurns=3 = 5)
-    session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
-    expect(session.abort).toHaveBeenCalled();
-
-    resolvePrompt();
-    const result = await promise;
-    expect(result.aborted).toBe(true);
-  });
-
-  it("graceTurns=0 allows one turn after steer then aborts", async () => {
-    const { session, promptStarted, resolvePrompt } = createPendingPromptSession();
-    session.getActiveToolNames.mockReturnValue(["read", "bash", "edit"]);
-    mockModules.mockCreateAgentSession.mockResolvedValue({ session, extensionsResult: {} });
-
-    // maxTurns=2, graceTurns=0 → steer at turn 2, abort at turn 3
-    // (steer and abort can't fire on same turn due to if/else-if structure)
-    const promise = runAgent(fakeCtx(), "test-agent", "do something", {
-      pi: fakePi,
-      maxTurns: 2,
-      graceTurns: 0,
-    });
-
-    await promptStarted;
-
-    // Fire 2 turns — steer fires at turn 2, no abort yet
-    for (let i = 0; i < 2; i++) {
-      session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
-    }
-
-    expect(session.steer).toHaveBeenCalled();
-    expect(session.abort).not.toHaveBeenCalled();
-
-    // Fire 1 more turn — abort fires at turn 3 (maxTurns + graceTurns = 2)
-    session._getListeners().forEach((fn) => fn({ type: "turn_end" }));
-    expect(session.abort).toHaveBeenCalled();
-
-    resolvePrompt();
-    const result = await promise;
-    expect(result.aborted).toBe(true);
-  });
+      resolvePrompt();
+      const result = await promise;
+      expect(result.aborted).toBe(true);
+    },
+  );
 
   it("attaches rejection handlers to steer and abort", async () => {
     const { session, promptStarted, resolvePrompt } = createPendingPromptSession();

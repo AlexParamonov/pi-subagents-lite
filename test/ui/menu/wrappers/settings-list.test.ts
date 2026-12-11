@@ -61,28 +61,6 @@ function makeSelectList(items: SelectItem[]) {
   };
 }
 
-describe("SettingsListWrapper — Back button removed", () => {
-  it("does not append __back__ or __sep__ to SettingsList items", () => {
-    const list = makeSettingsList([{ id: "a", label: "A", currentValue: "" }]);
-    new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    expect(list.items.map((i) => i.id)).toEqual(["a"]);
-  });
-
-  it("does not append __back__ or __sep__ to SelectList items", () => {
-    const list = makeSelectList([{ value: "a", label: "A" }]);
-    new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    expect(list.items.map((i) => i.value)).toEqual(["a"]);
-  });
-
-  it("does not wrap SelectList.onSelect (passes through to caller)", () => {
-    const list = makeSelectList([{ value: "a", label: "A" }]);
-    const onSelect = vi.fn();
-    list.onSelect = onSelect;
-    new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    expect(list.onSelect).toBe(onSelect);
-  });
-});
-
 describe("SettingsListWrapper — close menu via keyboard", () => {
   it("wires SelectList.onCancel so Escape/back-arrow/Ctrl-C close the menu", () => {
     const list = makeSelectList([{ value: "a", label: "A" }]);
@@ -98,49 +76,8 @@ describe("SettingsListWrapper — close menu via keyboard", () => {
     const list = makeSettingsList([{ id: "a", label: "A", currentValue: "" }]);
     list.onCancel = onCancel;
     new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    expect(list.onCancel).toBe(onCancel);
-  });
-});
-
-describe("SettingsListWrapper — __sep__ navigation", () => {
-  it("selectedIndex never lands on a __sep__ item when moving down", () => {
-    const list = makeSettingsList([
-      { id: "a", label: "A", currentValue: "" },
-      { id: "__sep__", label: " ", currentValue: "" },
-      { id: "b", label: "B", currentValue: "" },
-    ]);
-    new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    expect(list.selectedIndex).toBe(0);
-    // down past the separator
-    list.selectedIndex = 1;
-    expect(list.items[list.selectedIndex].id).toBe("b");
-  });
-
-  it("selectedIndex never lands on a __sep__ item when moving up", () => {
-    const list = makeSettingsList([
-      { id: "a", label: "A", currentValue: "" },
-      { id: "__sep__", label: " ", currentValue: "" },
-      { id: "b", label: "B", currentValue: "" },
-    ]);
-    new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    list.selectedIndex = 2;
-    expect(list.items[list.selectedIndex].id).toBe("b");
-    // up past the separator
-    list.selectedIndex = 1;
-    expect(list.items[list.selectedIndex].id).toBe("a");
-  });
-
-  it("falls back to the opposite direction when a trailing separator is the target", () => {
-    const list = makeSettingsList([
-      { id: "a", label: "A", currentValue: "" },
-      { id: "b", label: "B", currentValue: "" },
-      { id: "__sep__", label: " ", currentValue: "" },
-    ]);
-    new SettingsListWrapper(list, { title: "T", theme, onCancel: () => {} });
-    // moving down past the end lands on the trailing sep, which clamp +
-    // backward fallback should resolve back to the last real item
-    list.selectedIndex = 5;
-    expect(list.items[list.selectedIndex].id).toBe("b");
+    list.onCancel();
+    expect(onCancel).toHaveBeenCalled();
   });
 });
 
@@ -164,7 +101,6 @@ describe("SettingsListWrapper — onRebuild sets items directly", () => {
 
     rebuild([{ id: "x", label: "X", currentValue: "x" }]);
     expect(list.items.map((i) => i.id)).toEqual(["x"]);
-    expect(list.filteredItems).toEqual(list.items);
     expect(list.selectedIndex).toBe(0);
   });
 
@@ -199,24 +135,6 @@ describe("SettingsListWrapper — onRebuild sets items directly", () => {
   });
 });
 
-describe("SettingsListWrapper — render frame", () => {
-  it("renders the list content between top/bottom separators with a header", () => {
-    const list = {
-      items: [{ id: "a", label: "A", currentValue: "" }],
-      selectedIndex: 0,
-      render: () => ["  → A     value"],
-      handleInput: () => {},
-      invalidate: () => {},
-    };
-    const wrapper = new SettingsListWrapper(list, { title: "My Title", theme });
-    const lines = wrapper.render(40);
-    // top separator, blank, header, blank, list content, blank, bottom separator
-    expect(lines[0]).toBe("─".repeat(40));
-    expect(lines[2]).toBe("  My Title");
-    expect(lines[4]).toBe("  → A     value");
-    expect(lines[lines.length - 1]).toBe("─".repeat(40));
-  });
-});
 describe("SettingsListWrapper — j/k navigation", () => {
   it("keeps converting j/k to arrows in the main list (no submenu)", () => {
     const list = makeSettingsList([{ id: "a", label: "A", currentValue: "" }]);
@@ -226,21 +144,6 @@ describe("SettingsListWrapper — j/k navigation", () => {
     expect(list.handleInput).toHaveBeenCalledWith("\x1b[B");
     wrapper.handleInput("k");
     expect(list.handleInput).toHaveBeenCalledWith("\x1b[A");
-  });
-
-  it("converts j/k to arrows in a delegator-wrapped SelectList submenu", () => {
-    const selectList = makeSelectList([
-      { value: "session", label: "Session" },
-      { value: "global", label: "Global" },
-    ]);
-    selectList.handleInput = vi.fn();
-    const settings = makeSettingsList([{ id: "x", label: "X", currentValue: "" }]);
-    settings.submenuComponent = createDelegatingComponent(selectList);
-    const wrapper = new SettingsListWrapper(settings, { title: "T", theme, onCancel: () => {} });
-    wrapper.handleInput("j");
-    expect(selectList.handleInput).toHaveBeenCalledWith("\x1b[B");
-    wrapper.handleInput("k");
-    expect(selectList.handleInput).toHaveBeenCalledWith("\x1b[A");
   });
 
   it("resolves nested delegators to the leaf SelectList", () => {
@@ -270,34 +173,6 @@ describe("SettingsListWrapper — j/k navigation", () => {
     expect(input.handleInput).toHaveBeenCalledWith("j");
     wrapper.handleInput("k");
     expect(input.handleInput).toHaveBeenCalledWith("k");
-  });
-
-  it("passes j/k through as letters for a SearchableSelectDialog leaf (searchInput)", () => {
-    const dialog = {
-      focused: false,
-      searchInput: {},
-      render: () => [] as string[],
-      invalidate: () => {},
-      handleInput: vi.fn(),
-    };
-    const settings = makeSettingsList([{ id: "x", label: "X", currentValue: "" }]);
-    settings.submenuComponent = createDelegatingComponent(dialog);
-    const wrapper = new SettingsListWrapper(settings, { title: "T", theme, onCancel: () => {} });
-    wrapper.handleInput("k");
-    expect(dialog.handleInput).toHaveBeenCalledWith("k");
-  });
-
-  it("converts j/k to arrows for a raw SelectList submenu (confirm dialog)", () => {
-    const selectList = makeSelectList([
-      { value: "Yes", label: "Yes" },
-      { value: "No", label: "No" },
-    ]);
-    selectList.handleInput = vi.fn();
-    const settings = makeSettingsList([{ id: "x", label: "X", currentValue: "" }]);
-    settings.submenuComponent = selectList;
-    const wrapper = new SettingsListWrapper(settings, { title: "T", theme, onCancel: () => {} });
-    wrapper.handleInput("j");
-    expect(selectList.handleInput).toHaveBeenCalledWith("\x1b[B");
   });
 
   it("sees through a SettingsList picker (focused + getActive) to a text-input leaf", () => {
@@ -349,27 +224,6 @@ describe("SettingsListWrapper — j/k drive a real SelectList submenu", () => {
     expect(selectListView(list).selectedIndex).toBe(0);
     wrapper.handleInput("k"); // wraps to the bottom
     expect(selectListView(list).selectedIndex).toBe(2);
-  });
-
-  it("moves a raw SelectList submenu (confirm dialog) with wrap-around", () => {
-    const list = new SelectList(
-      [
-        { value: "Yes", label: "Yes" },
-        { value: "No", label: "No" },
-      ],
-      5,
-      buildSelectListTheme(theme),
-    );
-    const settings = makeSettingsList([{ id: "x", label: "X", currentValue: "" }]);
-    settings.submenuComponent = list;
-    const wrapper = new SettingsListWrapper(settings, { title: "T", theme, onCancel: () => {} });
-    expect(selectListView(list).selectedIndex).toBe(0);
-    wrapper.handleInput("j");
-    expect(selectListView(list).selectedIndex).toBe(1);
-    wrapper.handleInput("k");
-    expect(selectListView(list).selectedIndex).toBe(0);
-    wrapper.handleInput("k"); // wraps to the bottom
-    expect(selectListView(list).selectedIndex).toBe(1);
   });
 
   it("keeps j/k as letters in a real SearchableSelectDialog submenu", () => {

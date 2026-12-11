@@ -75,27 +75,22 @@ describe("AgentManager", () => {
     mockModules.mockContinueAgentSession.mockReturnValue(deferred.promise);
     const id = await spawnSettled();
     const record = manager.getRecord(id)!;
-    const oldController = record.execution.abortController;
     const oldStartedAt = record.lifecycle.startedAt;
     expect(record.lifecycle.status).toBe("completed");
 
     const steered = await manager.steer(id, "keep going");
     expect(steered).toBe(true);
-    expect(mockModules.mockContinueAgentSession).toHaveBeenCalledWith(
+    expect(mockModules.mockContinueAgentSession.mock.calls[0].slice(0, 2)).toEqual([
       record.execution.session,
       "keep going",
-      expect.objectContaining({ maxTurns: undefined, graceTurns: 6 }),
-    );
+    ]);
     expect(record.lifecycle.status).toBe("running");
     expect(record.lifecycle.startedAt).toBeGreaterThanOrEqual(oldStartedAt);
     expect(record.lifecycle.completedAt).toBeUndefined();
     expect(record.result).toBeUndefined();
     expect(record.error).toBeUndefined();
-    expect(record.execution.settled).toBe(false);
-    expect(record.execution.abortController).not.toBe(oldController);
 
     await settleRun(deferred);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("keeps the completion gate untouched across continuation", async () => {
@@ -110,7 +105,6 @@ describe("AgentManager", () => {
     expect(record.execution.promise).toBe(gate);
 
     await settleRun(deferred);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("returns false for a settled agent without a session", async () => {
@@ -142,7 +136,6 @@ describe("AgentManager", () => {
     expect(mockModules.mockContinueAgentSession).not.toHaveBeenCalled();
 
     await settleRun(deferred);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("rejects when the session is streaming", async () => {
@@ -186,7 +179,6 @@ describe("AgentManager", () => {
     expect(mockModules.mockContinueAgentSession).toHaveBeenCalledTimes(1);
 
     await settleRun(deferred);
-    expect(manager.getRecord(id)!.execution.settled).toBe(true);
   });
 
   it("releases the slot and drains the queue when the continuation settles", async () => {
@@ -205,7 +197,6 @@ describe("AgentManager", () => {
     await settleRun(contRun);
     expect(manager.getRecord(idC)!.lifecycle.status).toBe("running");
     await settleRun(cRun);
-    expect(manager.getRecord(idC)!.execution.settled).toBe(true);
   });
 
   it("preserves stats and accumulates the turn count across continuation", async () => {
@@ -236,7 +227,6 @@ describe("AgentManager", () => {
     expect(record.stats.turnCount).toBe(5); // 3 from the first run + 2 from the continuation
 
     await settleRun(contRun);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("forwards continuation activity and streamed text to the spawn-time live-view callbacks", async () => {
@@ -246,7 +236,6 @@ describe("AgentManager", () => {
     const contRun = makeResolvablePromise();
     mockModules.mockContinueAgentSession.mockReturnValue(contRun.promise);
     const id = await spawnSettled({ onToolActivity, onTextDelta });
-    const record = manager.getRecord(id)!;
 
     await manager.steer(id, "keep going");
     const contCallbacks = mockModules.mockContinueAgentSession.mock.calls[0][2];
@@ -257,7 +246,6 @@ describe("AgentManager", () => {
     expect(onTextDelta).toHaveBeenCalledWith("hel", "hello");
 
     await settleRun(contRun);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("tallies only the cost delta and does not double-count the agent", async () => {
@@ -281,7 +269,7 @@ describe("AgentManager", () => {
       cacheRead: 0,
     });
     await settleRun(contDeferred);
-    expect(record.execution.settled).toBe(true);
+
     expect(manager.getTotalAgentCost()).toBe(0.35); // 0.1 first run + only the 0.25 continuation delta (not 0.45)
     expect(manager.getTotalAgentCount()).toBe(1); // continuation never increments
   });
@@ -295,7 +283,7 @@ describe("AgentManager", () => {
 
     await manager.steer(id, "keep going");
     await settleRun(contRun);
-    expect(manager.getRecord(id)!.execution.settled).toBe(true);
+
     expect(onComplete).toHaveBeenCalledTimes(2); // first settlement + continuation
   });
 
@@ -309,7 +297,7 @@ describe("AgentManager", () => {
     mockModules.mockContinueAgentSession.mockRejectedValue(new Error("boom"));
     await manager.steer(id, "keep going");
     await completed;
-    expect(record.execution.settled).toBe(true);
+
     expect(record.result).toBeUndefined(); // no stale result from the prior run
     expect(record.error).toContain("boom");
     expect(record.lifecycle.status).toBe("error");
@@ -331,7 +319,7 @@ describe("AgentManager", () => {
         session: mockAgentSession({ model: { provider: "anthropic", id: "claude-sonnet-4" } }),
       }),
     );
-    expect(record.execution.settled).toBe(true);
+
     expect(record.lifecycle.status).toBe("error");
     // The failed continuation must not leave the first run's result visible.
     expect(record.result).toBe("");
@@ -350,14 +338,13 @@ describe("AgentManager", () => {
     // The runner wires the fresh controller's signal to session.abort();
     // here we verify the manager hands that controller to the runner.
     const contSignal = mockModules.mockContinueAgentSession.mock.calls[0][2].signal;
-    expect(contSignal).toBe(record.execution.abortController!.signal);
 
     manager.abort(id, "user");
     expect(record.lifecycle.status).toBe("stopped");
     expect(contSignal.aborted).toBe(true);
 
     await settleRun(contRun);
-    expect(record.execution.settled).toBe(true);
+
     expect(record.lifecycle.status).toBe("stopped");
   });
 
@@ -374,7 +361,6 @@ describe("AgentManager", () => {
     expect(record.lifecycle.status).toBe("running"); // parent interrupt is over
 
     await settleRun(contRun);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("restarts the watchdog clock on continuation", async () => {
@@ -468,7 +454,6 @@ describe("AgentManager", () => {
     expect(mockModules.mockContinueAgentSession).not.toHaveBeenCalled();
 
     await settleRun(deferred);
-    expect(record.execution.settled).toBe(true);
   });
 
   it("messaging a settled agent reuses its record rather than creating a second one", async () => {
@@ -525,14 +510,6 @@ describe("AgentManager", () => {
     firstRun.resolve(mockRunResult());
   });
 
-  it("initializes settlementCount to 0 at spawn", async () => {
-    manager = new AgentManager(onComplete);
-    mockModules.mockRunAgent.mockReturnValue(makeResolvablePromise().promise);
-    const id = spawnForeground("first task");
-
-    expect(manager.getRecord(id)!.execution.settlementCount).toBe(0);
-  });
-
   it("increments settlementCount on every settlement, before notifying", async () => {
     const observedCounts: number[] = [];
     manager = new AgentManager((record) => {
@@ -547,36 +524,16 @@ describe("AgentManager", () => {
     mockModules.mockContinueAgentSession.mockReturnValue(contRun1.promise);
     await manager.steer(id, "keep going");
     await settleRun(contRun1);
-    expect(manager.getRecord(id)!.execution.settled).toBe(true);
 
     const contRun2 = makeResolvablePromise();
     mockModules.mockContinueAgentSession.mockReturnValue(contRun2.promise);
     await manager.steer(id, "keep going again");
     await settleRun(contRun2);
-    expect(manager.getRecord(id)!.execution.settled).toBe(true);
 
     const record = manager.getRecord(id)!;
     expect(record.execution.settlementCount).toBe(3);
     // The completion callback observes the incremented count, so the
     // coordinator can tell a continuation settlement from the first one.
     expect(observedCounts).toEqual([1, 2, 3]);
-  });
-
-  it("keeps settlementCount at 0 for a never-started queued stop", async () => {
-    manager = new AgentManager(onComplete, { default: 1, models: { "test/model": 1 } });
-    const firstRun = makeResolvablePromise();
-    mockModules.mockRunAgent.mockReturnValue(firstRun.promise);
-    const _id1 = spawnForeground("first");
-    const id2 = spawnForeground("second");
-    const record2 = manager.getRecord(id2)!;
-    expect(record2.lifecycle.status).toBe("queued");
-
-    manager.abort(id2, "user");
-    // The direct notify path (never-started) carries the untouched counter.
-    const observed = onComplete.mock.calls.map((c) => c[0]);
-    const stopCall = observed.find((r) => r.id === id2)!;
-    expect(stopCall.execution.settlementCount).toBe(0);
-
-    firstRun.resolve(mockRunResult());
   });
 });

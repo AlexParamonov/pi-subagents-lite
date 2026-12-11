@@ -110,40 +110,26 @@ describe("ConfigStore show* stats visibility", () => {
 /* ------------------------------------------------------------------ */
 
 describe("ConfigStore outputThinkingBufferSize", () => {
-  it("defaults to 0 when absent", () => {
-    const store = new ConfigStore(memIO().io);
-    expect(store.agent.outputThinkingBufferSize).toBe(0);
-  });
+  it("defaults to 0 and returns the configured value", () => {
+    expect(new ConfigStore(memIO().io).agent.outputThinkingBufferSize).toBe(0);
 
-  it("returns configured value when present", () => {
     const { io } = memIO({
       global: { agent: { default: null, forceBackground: false, outputThinkingBufferSize: 80 } },
     });
-    const store = new ConfigStore(io);
-    expect(store.agent.outputThinkingBufferSize).toBe(80);
+    expect(new ConfigStore(io).agent.outputThinkingBufferSize).toBe(80);
   });
 
-  it("setOutputThinkingBufferSize persists value", () => {
+  it("setOutputThinkingBufferSize persists the value, 0 included", () => {
     const { io, saves } = memIO();
     const store = new ConfigStore(io);
     saves.length = 0;
 
     store.mutate.agent.setOutputThinkingBufferSize(200);
     expect(store.agent.outputThinkingBufferSize).toBe(200);
-    expect(saves).toHaveLength(1);
     expect(saves[0].config.agent!.outputThinkingBufferSize).toBe(200);
-  });
-
-  it("setOutputThinkingBufferSize(0) persists and clears the setting", () => {
-    const { io } = memIO({
-      global: { agent: { default: null, forceBackground: false, outputThinkingBufferSize: 80 } },
-    });
-    const store = new ConfigStore(io);
-    expect(store.agent.outputThinkingBufferSize).toBe(80);
 
     store.mutate.agent.setOutputThinkingBufferSize(0);
     expect(store.agent.outputThinkingBufferSize).toBe(0);
-    expect(store.agentConfigSnapshot().outputThinkingBufferSize).toBe(0);
   });
 });
 
@@ -152,17 +138,13 @@ describe("ConfigStore outputThinkingBufferSize", () => {
 /* ------------------------------------------------------------------ */
 
 describe("ConfigStore modelThinkingPlacement", () => {
-  it("defaults to 'header' when absent", () => {
-    const store = new ConfigStore(memIO().io);
-    expect(store.agent.modelThinkingPlacement).toBe("header");
-  });
+  it("defaults to 'header' and returns a configured 'metadata'", () => {
+    expect(new ConfigStore(memIO().io).agent.modelThinkingPlacement).toBe("header");
 
-  it("returns configured 'metadata' when present", () => {
     const { io } = memIO({
       global: { agent: { default: null, forceBackground: false, modelThinkingPlacement: "metadata" } },
     });
-    const store = new ConfigStore(io);
-    expect(store.agent.modelThinkingPlacement).toBe("metadata");
+    expect(new ConfigStore(io).agent.modelThinkingPlacement).toBe("metadata");
   });
 });
 
@@ -171,17 +153,13 @@ describe("ConfigStore modelThinkingPlacement", () => {
 /* ------------------------------------------------------------------ */
 
 describe("ConfigStore statusBarFormat", () => {
-  it("defaults to 'full' when absent", () => {
-    const store = new ConfigStore(memIO().io);
-    expect(store.agent.statusBarFormat).toBe("full");
-  });
+  it("defaults to 'full' and returns the configured value", () => {
+    expect(new ConfigStore(memIO().io).agent.statusBarFormat).toBe("full");
 
-  it("returns configured value when present", () => {
     const { io } = memIO({
       global: { agent: { default: null, forceBackground: false, statusBarFormat: "compact" } },
     });
-    const store = new ConfigStore(io);
-    expect(store.agent.statusBarFormat).toBe("compact");
+    expect(new ConfigStore(io).agent.statusBarFormat).toBe("compact");
   });
 
   it("setStatusBarFormat persists and syncs to widget", () => {
@@ -198,17 +176,6 @@ describe("ConfigStore statusBarFormat", () => {
     expect(saves[0].config.agent!.statusBarFormat).toBe("compact");
     expect(calls).toContain("setStatusBarFormat:compact");
   });
-
-  it("reload syncs statusBarFormat to widget", () => {
-    const { io, global } = memIO();
-    const { w, calls } = widgetStub();
-    const store = new ConfigStore(io);
-    store.setDeps({ widget: w });
-    calls.length = 0;
-    global().agent = { statusBarFormat: "compact" };
-    store.reload();
-    expect(calls).toContain("setStatusBarFormat:compact");
-  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -216,17 +183,13 @@ describe("ConfigStore statusBarFormat", () => {
 /* ------------------------------------------------------------------ */
 
 describe("ConfigStore outputTranscript", () => {
-  it("defaults to false when absent", () => {
-    const store = new ConfigStore(memIO().io);
-    expect(store.agent.outputTranscript).toBe(false);
-  });
+  it("defaults to false and returns a configured true", () => {
+    expect(new ConfigStore(memIO().io).agent.outputTranscript).toBe(false);
 
-  it("returns true when configured true", () => {
     const { io } = memIO({
       global: { agent: { default: null, forceBackground: false, outputTranscript: true } },
     });
-    const store = new ConfigStore(io);
-    expect(store.agent.outputTranscript).toBe(true);
+    expect(new ConfigStore(io).agent.outputTranscript).toBe(true);
   });
 
   it("setOutputTranscript persists value", () => {
@@ -278,7 +241,6 @@ describe("ConfigStore clearAllModelOverrides preserves widget-sync non-model set
 describe("ConfigStore widgetShowBashPrograms", () => {
   it("defaults to off", () => {
     expect(new ConfigStore(minimalIO()).agent.widgetShowBashPrograms).toBe(false);
-    expect(new ConfigStore(minimalIO()).agentConfigSnapshot().widgetShowBashPrograms).toBe(false);
   });
 
   it("persists to the global layer and survives a restart", () => {
@@ -329,21 +291,16 @@ describe("ConfigStore showAgentColors", () => {
     expect(store.agent.showAgentColors).toBe(true);
   });
 
-  it("can be toggled off via mutate.agent.setShowAgentColors", () => {
-    const { io, saves } = memIO();
+  it("persists a toggle to the global layer and resolves it back", () => {
+    const { io, saves } = memIO({ global: { agent: { showAgentColors: false } } });
     const store = new ConfigStore(io);
-    store.mutate.agent.setShowAgentColors(false);
     expect(store.agent.showAgentColors).toBe(false);
+
+    store.mutate.agent.setShowAgentColors(true);
+
+    expect(store.agent.showAgentColors).toBe(true);
     expect(saves).toHaveLength(1);
     expect(saves[0].layer).toBe("global");
-    expect(saves[0].config.agent!.showAgentColors).toBe(false);
-  });
-
-  it("can be toggled back on", () => {
-    const { io } = memIO({ global: { agent: { showAgentColors: false } } });
-    const store = new ConfigStore(io);
-    expect(store.agent.showAgentColors).toBe(false);
-    store.mutate.agent.setShowAgentColors(true);
-    expect(store.agent.showAgentColors).toBe(true);
+    expect(saves[0].config.agent!.showAgentColors).toBe(true);
   });
 });

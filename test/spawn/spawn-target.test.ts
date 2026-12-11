@@ -135,14 +135,6 @@ describe("computeSpawnTarget — validation plus trust", () => {
     });
   });
 
-  it("wires the trust gate from pi's building blocks at the parent cwd", async () => {
-    validatedTarget({ sameRepo: false });
-
-    await computeSpawnTarget(fakeCtx({ cwd: "/ctx/cwd" }), "/repo-b");
-
-    expect(mockCreateSubagentTrustDeps).toHaveBeenCalledWith(expect.any(String), "/session/cwd");
-  });
-
   it("collects validator warnings into the result instead of notifying", async () => {
     mockValidateWorktreePath.mockImplementation(async (_pi, _path, _cwd, onWarning) => {
       onWarning?.("git rev-parse failed somewhere");

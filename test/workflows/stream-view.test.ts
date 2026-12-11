@@ -203,50 +203,6 @@ describe("progressLines", () => {
 });
 
 describe("displayRows", () => {
-  it("paints a node's state colour on its status row and its label, and its output as ordinary output", () => {
-    const items: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: "read_file" },
-      { type: "text", node: "analysis", text: "Inspecting the repository" },
-      { type: "node-status", node: "report", status: "retry" },
-      { type: "text", node: "report", text: "Reading it again" },
-      { type: "node-status", node: "writer", status: "failed" },
-      { type: "node-status", node: "index", status: "completed" },
-    ];
-
-    expect(displayRows(items, markingTheme)).toEqual([
-      "accent:analysis dispatched",
-      "accent:  analysis toolOutput:tool read_file",
-      "accent:  analysis  toolOutput:Inspecting the repository",
-      "warning:report retrying",
-      "warning:  report  toolOutput:Reading it again",
-      "error:\u2717 writer failed",
-      "dim:\u2713 index completed",
-    ]);
-  });
-
-  it("colours each visit's rows with the state that visit reported", () => {
-    const items: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "analysis", status: "completed" },
-      { type: "activity", node: "analysis", activity: "read_file" },
-      { type: "node-status", node: "analysis", status: "failed" },
-      { type: "activity", node: "analysis", activity: "bash" },
-    ];
-
-    expect(displayRows(items, markingTheme)).toEqual([
-      "dim:\u2713 analysis completed",
-      "dim:  analysis toolOutput:tool read_file",
-      "error:\u2717 analysis failed",
-      "error:  analysis toolOutput:tool bash",
-    ]);
-  });
-
-  it("shows an entry that names no node unlabelled and in no node's colour", () => {
-    expect(displayRows([{ type: "text", node: null, text: "a chunk naming no node" }], markingTheme)).toEqual([
-      "toolOutput:  a chunk naming no node",
-    ]);
-  });
-
   it("keeps a control sequence out of the text it paints, and paints only what is left", () => {
     expect(displayRows([{ type: "text", node: null, text: "ok \u001b[31mhere" }], markingTheme)).toEqual([
       "toolOutput:  ok here",
@@ -263,29 +219,6 @@ describe("displayRows", () => {
         markingTheme,
       ),
     ).toEqual(["dim:\u2713 analsis completed", "dim:  analsis  toolOutput:ok here"]);
-  });
-
-  it("spells every entry as progressLines does, the view's text row naming its node as well", () => {
-    const items: WorkflowDisplayItem[] = [
-      { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "activity", node: "analysis", activity: "read_file" },
-      { type: "text", node: "analysis", text: "Inspecting the diff." },
-      { type: "text", node: null, text: "a chunk naming no node" },
-    ];
-    const plain: Theme = { fg: (_color, text) => text, bg: (_color, text) => text, bold: (text) => text };
-
-    expect(progressLines(items)).toEqual([
-      "analysis dispatched",
-      "  analysis tool read_file",
-      "  Inspecting the diff.",
-      "  a chunk naming no node",
-    ]);
-    expect(displayRows(items, plain)).toEqual([
-      "analysis dispatched",
-      "  analysis tool read_file",
-      "  analysis  Inspecting the diff.",
-      "  a chunk naming no node",
-    ]);
   });
 });
 

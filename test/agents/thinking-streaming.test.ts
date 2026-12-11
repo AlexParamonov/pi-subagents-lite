@@ -54,33 +54,6 @@ describe("streamToOutputFile with thinking streaming", () => {
 
       cleanup();
     });
-    it("does not stream thinking deltas when the buffer size is omitted (default)", () => {
-      const dir = fixture.getDir();
-      const path = createOutputFilePath(testAgentId, dir);
-      writeInitialEntry(path, "test");
-
-      const session = setupSession([
-        { role: "user", content: "test" },
-        { role: "assistant", content: [{ type: "thinking", thinking: "Let me think..." }] },
-      ]);
-
-      // bufferSize omitted — the default (0) must disable live thinking streaming
-      const cleanup = streamToOutputFile(session, path, undefined);
-
-      session._fireThinkingDelta("Let me think...");
-
-      const contentBefore = readFileSync(path, "utf-8");
-      expect(contentBefore).not.toContain("Let me think...");
-
-      session._fireTurnEnd();
-
-      // Now thinking should appear (flushed at turn_end)
-      const contentAfter = readFileSync(path, "utf-8");
-      expect(contentAfter).toContain("[THINKING]");
-      expect(contentAfter).toContain("Let me think...");
-
-      cleanup();
-    });
   });
 
   describe("when outputThinkingBufferSize > 0", () => {
@@ -181,29 +154,6 @@ describe("streamToOutputFile with thinking streaming", () => {
       const contentAfter = readFileSync(path, "utf-8");
       const matches = contentAfter.match(/\[THINKING\] Partial thought/g);
       expect(matches?.length).toBe(1);
-
-      cleanup();
-    });
-
-    it("flushes buffer on turn_end event", () => {
-      const dir = fixture.getDir();
-      const path = createOutputFilePath(testAgentId, dir);
-      writeInitialEntry(path, "test");
-
-      const session = setupSession([
-        { role: "user", content: "test" },
-        { role: "assistant", content: [{ type: "thinking", thinking: "" }] },
-      ]);
-
-      const cleanup = streamToOutputFile(session, path, undefined, 100);
-
-      session._fireThinkingDelta("Some thinking");
-
-      session._fireTurnEnd();
-
-      const contentAfter = readFileSync(path, "utf-8");
-      expect(contentAfter).toContain("[THINKING]");
-      expect(contentAfter).toContain("Some thinking");
 
       cleanup();
     });

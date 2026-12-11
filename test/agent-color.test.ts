@@ -10,78 +10,52 @@ import type { AgentConfig } from "../src/agents/types.js";
 const HEX_RE = /^#[0-9A-F]{6}$/;
 
 describe("resolveAgentColor", () => {
-  describe("named colors", () => {
-    it.each(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"])(
-      "resolves '%s' to a valid hex",
-      (name) => {
-        const hex = resolveAgentColor(name);
-        expect(hex).toMatch(HEX_RE);
-      },
-    );
-
-    it("is case-insensitive", () => {
-      expect(resolveAgentColor("RED")).toBe(resolveAgentColor("red"));
-      expect(resolveAgentColor("Red")).toBe(resolveAgentColor("red"));
-    });
+  // The documented named colors and palette aliases (README) all resolve.
+  it.each([
+    "red",
+    "blue",
+    "green",
+    "yellow",
+    "purple",
+    "orange",
+    "pink",
+    "cyan",
+    "amber",
+    "teal",
+    "indigo",
+    "gold",
+    "neon-green",
+    "neon-cyan",
+    "metallic-blue",
+    "violet",
+    "rose",
+    "lime",
+    "gray",
+    "grey",
+    "fuchsia",
+    "slate",
+    "navy",
+  ])("resolves the documented name '%s'", (name) => {
+    expect(resolveAgentColor(name)).toMatch(HEX_RE);
   });
 
-  describe("agency agents palette aliases", () => {
-    it.each([
-      "amber",
-      "teal",
-      "indigo",
-      "gold",
-      "neon-green",
-      "neon-cyan",
-      "metallic-blue",
-      "violet",
-      "rose",
-      "lime",
-      "gray",
-      "grey",
-      "fuchsia",
-      "slate",
-      "navy",
-    ])("resolves '%s' to a valid hex", (name) => {
-      const hex = resolveAgentColor(name);
-      expect(hex).toMatch(HEX_RE);
-    });
+  it("resolves names case-insensitively", () => {
+    expect(resolveAgentColor("RED")).toBe("#DC2626");
+    expect(resolveAgentColor("Red")).toBe("#DC2626");
   });
 
-  describe("hex colors", () => {
-    it("returns 6-digit hex unchanged", () => {
-      expect(resolveAgentColor("#FF5733")).toBe("#FF5733");
-    });
-
-    it("returns lowercase hex unchanged", () => {
-      expect(resolveAgentColor("#aabbcc")).toBe("#aabbcc");
-    });
+  it("returns 6-digit hex unchanged", () => {
+    expect(resolveAgentColor("#FF5733")).toBe("#FF5733");
+    expect(resolveAgentColor("#aabbcc")).toBe("#aabbcc");
   });
 
-  describe("invalid/missing", () => {
-    it("returns undefined for undefined", () => {
-      expect(resolveAgentColor(undefined)).toBeUndefined();
-    });
-
-    it("returns undefined for empty string", () => {
-      expect(resolveAgentColor("")).toBeUndefined();
-    });
-
-    it("returns undefined for unknown named color", () => {
-      expect(resolveAgentColor("notacolor")).toBeUndefined();
-    });
-
-    it("returns undefined for invalid hex (too short)", () => {
-      expect(resolveAgentColor("#fff")).toBeUndefined();
-    });
-
-    it("returns undefined for invalid hex (no hash)", () => {
-      expect(resolveAgentColor("FF5733")).toBeUndefined();
-    });
-
-    it("returns undefined for invalid hex (8-digit)", () => {
-      expect(resolveAgentColor("#FF573300")).toBeUndefined();
-    });
+  it("returns undefined for missing or invalid values", () => {
+    expect(resolveAgentColor(undefined)).toBeUndefined();
+    expect(resolveAgentColor("")).toBeUndefined();
+    expect(resolveAgentColor("notacolor")).toBeUndefined();
+    expect(resolveAgentColor("#fff")).toBeUndefined();
+    expect(resolveAgentColor("FF5733")).toBeUndefined();
+    expect(resolveAgentColor("#FF573300")).toBeUndefined();
   });
 });
 
@@ -96,15 +70,9 @@ describe("hexToAnsi", () => {
     expect(result).toBe("\x1b[38;2;0;255;0m");
   });
 
-  it("returns empty string for undefined", () => {
+  it("returns empty string for missing or invalid hex", () => {
     expect(hexToAnsi(undefined)).toBe("");
-  });
-
-  it("returns empty string for empty string", () => {
     expect(hexToAnsi("")).toBe("");
-  });
-
-  it("returns empty string for invalid hex", () => {
     expect(hexToAnsi("#xyz")).toBe("");
   });
 });
@@ -120,29 +88,15 @@ describe("agentColorAnsi", () => {
     );
   });
 
-  it("returns ANSI escape for agent with named color", () => {
-    const result = agentColorAnsi("color-agent");
-    expect(result).toMatch(/^\x1b\[38;2;\d+;\d+;\d+m$/);
+  it("returns ANSI escape for agent with named or hex color", () => {
+    expect(agentColorAnsi("color-agent")).toMatch(/^\x1b\[38;2;\d+;\d+;\d+m$/);
+    expect(agentColorAnsi("hex-agent")).toMatch(/^\x1b\[38;2;\d+;\d+;\d+m$/);
   });
 
-  it("returns ANSI escape for agent with hex color", () => {
-    const result = agentColorAnsi("hex-agent");
-    expect(result).toMatch(/^\x1b\[38;2;\d+;\d+;\d+m$/);
-  });
-
-  it("returns empty string for agent without color", () => {
+  it("returns empty string for an agent without a color or an unknown type", () => {
     expect(agentColorAnsi("no-color-agent")).toBe("");
-  });
-
-  it("returns empty string for unknown agent type", () => {
     expect(agentColorAnsi("nonexistent")).toBe("");
-  });
-
-  it("returns empty string for undefined type", () => {
     expect(agentColorAnsi(undefined)).toBe("");
-  });
-
-  it("returns empty string for empty type", () => {
     expect(agentColorAnsi("")).toBe("");
   });
 });

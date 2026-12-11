@@ -114,9 +114,10 @@ describe("getConfig — fallback when defaults disabled", () => {
 
   it("falls back to generic config when defaults disabled and general-purpose missing", () => {
     registerAgents(new Map(), { disableDefaultAgents: true });
-    const config = getConfig("some-unknown-type");
-    // Should fall through to the absolute fallback (generic config)
-    expect(config.displayName).toBe("Agent");
-    expect(config.description).toBe("General-purpose agent for complex, multi-step tasks");
+    const config = getConfig("some-unknown-type", false, false);
+    // The absolute fallback applies the global defaults and leaves tools to pi.
+    expect(config.skills).toBe(false);
+    expect(config.extensions).toBe(false);
+    expect(config.registeredTools).toBeUndefined();
   });
 });

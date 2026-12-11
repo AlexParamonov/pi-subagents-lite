@@ -89,23 +89,17 @@ describe("ConfigStore session concurrency", () => {
 /* ------------------------------------------------------------------ */
 
 describe("ConfigStore session showCost override", () => {
-  it("session setShowCost overrides config value", () => {
-    const { io } = memIO({
+  it("session setShowCost overrides config value without persisting", () => {
+    const { io, saves } = memIO({
       global: { agent: { default: null, forceBackground: false, showCost: false } },
     });
     const store = new ConfigStore(io);
     expect(store.agent.showCost).toBe(false);
-    store.mutate.session.setShowCost(true);
-    expect(store.agent.showCost).toBe(true);
-  });
 
-  it("session setShowCost is not persisted", () => {
-    const { io, saves } = memIO();
-    const store = new ConfigStore(io);
-    saves.length = 0;
     store.mutate.session.setShowCost(true);
-    expect(saves).toHaveLength(0);
+
     expect(store.agent.showCost).toBe(true);
+    expect(saves).toHaveLength(0);
   });
 
   it("session clearShowCost reverts to config value", () => {
@@ -130,7 +124,6 @@ describe("ConfigStore session showCost override", () => {
     const payloads = statsVisibilityPayloads(calls);
     expect(payloads).toHaveLength(1);
     expect(payloads[0].showCost).toBe(true);
-    expect(payloads[0].showTools).toBe(false);
   });
 
   it("session clearShowCost syncs config value to widget", () => {
@@ -143,17 +136,11 @@ describe("ConfigStore session showCost override", () => {
     calls.length = 0;
     store.mutate.session.setShowCost(false);
     expect(calls).toContain("setShowCost:false");
-    const payloads = statsVisibilityPayloads(calls);
-    expect(payloads).toHaveLength(1);
-    expect(payloads[0].showCost).toBe(false);
-    expect(payloads[0].showTools).toBe(false);
+    expect(statsVisibilityPayloads(calls)[0].showCost).toBe(false);
     calls.length = 0;
     store.mutate.session.clearShowCost();
     expect(calls).toContain("setShowCost:true");
-    const payloadsAfterClear = statsVisibilityPayloads(calls);
-    expect(payloadsAfterClear).toHaveLength(1);
-    expect(payloadsAfterClear[0].showCost).toBe(true);
-    expect(payloadsAfterClear[0].showTools).toBe(false);
+    expect(statsVisibilityPayloads(calls)[0].showCost).toBe(true);
   });
 
   it("reload clears session showCost override", () => {

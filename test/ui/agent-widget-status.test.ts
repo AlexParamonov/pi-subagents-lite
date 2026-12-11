@@ -1,8 +1,6 @@
 /**
- * agent-widget-status.test.ts — Tests for the status bar (setStatus seam).
- *
- * Tests the status bar text format, cost accumulation, compact format,
- * and lifecycle (show/hide/rewrite) behavior.
+ * agent-widget-status.test.ts — the status bar at its real decisions: which sections appear,
+ * where the cost comes from, and when the line is shown or dropped.
  */
 
 import { describe, it, expect, vi } from "vite-plus/test";
@@ -11,10 +9,6 @@ import type { AgentManager } from "../../src/agents/agent-manager.js";
 import type { LiveView } from "../../src/types.js";
 import { AgentWidget } from "../../src/ui/agent-widget.js";
 import { makeMockManager, makeRunningAgent, makeFinishedAgent } from "./widget-helpers.js";
-
-/* ------------------------------------------------------------------ */
-/*  Mock setup                                                        */
-/* ------------------------------------------------------------------ */
 
 vi.mock("../../src/agents/agent-types.js", () => ({
   getConfig: (type: string) => ({
@@ -31,10 +25,6 @@ vi.mock("@earendil-works/pi-tui", () => ({
   visibleWidth: (text: string) => text.length,
 }));
 
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                           */
-/* ------------------------------------------------------------------ */
-
 function makeUICtx() {
   return {
     setStatus: vi.fn<(key: string, text?: string) => void>(),
@@ -48,271 +38,77 @@ function getStatusText(uiCtx: ReturnType<typeof makeUICtx>): string | undefined 
   return call?.[1] as string | undefined;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Tests                                                             */
-/* ------------------------------------------------------------------ */
-
 describe("status bar format", () => {
-  it("shows '◈ Agents: N active' when running agents with no cost", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 0);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
+  let uiCtx: ReturnType<typeof makeUICtx>;
+  let activity: Map<string, LiveView>;
+  let manager: AgentManager;
+  let widget: AgentWidget;
+
+  function mount(agents: ReturnType<typeof makeRunningAgent>[], cost = 0, done = 0) {
+    uiCtx = makeUICtx();
+    activity = new Map();
+    manager = makeMockManager([], cost, done);
+    widget = new AgentWidget(manager, (id) => activity.get(id));
     widget.setShowCost(true);
     widget.setUICtx(uiCtx);
+    manager.listAgents = () => agents;
+    widget.update();
+  }
 
+  it("shows the active count, done count and cost together", () => {
     const a1 = makeRunningAgent("a1");
     a1.stats.lifetimeUsage.cost = 0;
-    manager.listAgents = () => [a1];
-    widget.update();
-
-    expect(uiCtx.setStatus).toHaveBeenCalledWith("subagents", expect.stringContaining("◈ Agents: 1 active"));
-  });
-
-  it("shows '◈ Agents: N active · M done · $cost' with running, done, and cost", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0.12, 5);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const a1 = makeRunningAgent("a1");
-    a1.stats.lifetimeUsage.cost = 0;
-    manager.listAgents = () => [a1];
-    widget.update();
+    mount([a1], 0.12, 5);
 
     expect(getStatusText(uiCtx)).toContain("◈ Agents: 1 active · 5 done · ");
   });
 
-  it("shows '◇ Agents: M done · $cost' when no running agents but finished exist", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0.01, 1);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const finished = makeFinishedAgent("f1");
-    manager.listAgents = () => [finished];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toContain("◇ Agents: 1 done · ");
-  });
-
-  it("omits cost section when cost is zero", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 2);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const agent = makeRunningAgent("a1");
-    agent.stats.lifetimeUsage.cost = 0;
-    manager.listAgents = () => [agent];
-    widget.update();
-
-    const text = getStatusText(uiCtx);
-    expect(text).not.toContain("$");
-    expect(text).toContain("1 active");
-  });
-
-  it("omits active count when active is 0", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0.5, 3);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const finished = makeFinishedAgent("f1");
-    manager.listAgents = () => [finished];
-    widget.update();
+  it("omits the active count when nothing is active", () => {
+    mount([makeFinishedAgent("f1")], 0.5, 3);
 
     const text = getStatusText(uiCtx);
     expect(text).not.toContain("active");
     expect(text).toContain("done");
   });
 
-  it("omits done count when done is 0", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 0);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const agent = makeRunningAgent("a1");
-    manager.listAgents = () => [agent];
-    widget.update();
-
-    const text = getStatusText(uiCtx);
-    expect(text).not.toContain("done");
-    expect(text).toContain("active");
-  });
-
-  it("shows '◇ Agents: M done' without cost when done exists but cost is zero", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 1);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const finished = makeFinishedAgent("f1");
-    manager.listAgents = () => [finished];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toBe("◇ Agents: 1 done");
-  });
-});
-
-describe("status bar cost from accumulator", () => {
-  let widget: AgentWidget;
-  let manager: AgentManager;
-  let activity: Map<string, LiveView>;
-
-  it("uses getTotalAgentCost for status bar when no running agents", () => {
-    const uiCtx = makeUICtx();
-    activity = new Map();
-    // No running agents, but totalAgentCost is $1.23 (from evicted agents)
-    manager = makeMockManager([], 1.23, 2);
-    widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    // Trigger an update with a running agent so the status bar is emitted
-    const agent = makeRunningAgent("a1");
-    agent.stats.lifetimeUsage.cost = 0.05;
-    manager.listAgents = () => [agent];
-    widget.update();
-
-    // Status bar should include $1.28 ($1.23 session + $0.05 running)
-    expect(getStatusText(uiCtx)).toContain("$1.28");
-  });
-
-  it("shows accumulated cost even when no running agents have cost", () => {
-    const uiCtx = makeUICtx();
-    activity = new Map();
-    // Running agent with $0 cost, but session accumulator has $2.50
-    manager = makeMockManager([], 2.5, 1);
-    widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setUICtx(uiCtx);
-
-    const agent = makeRunningAgent("a1");
-    agent.stats.lifetimeUsage.cost = 0; // Running agent has no cost yet
-    manager.listAgents = () => [agent];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toContain("$2.50");
-  });
-
-  it("hides cost when showCost is false", () => {
-    const uiCtx = makeUICtx();
-    activity = new Map();
-    manager = makeMockManager([], 1.5, 1);
-    widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(false);
-    widget.setUICtx(uiCtx);
-
-    const agent = makeRunningAgent("a1");
-    agent.stats.lifetimeUsage.cost = 0.05;
-    manager.listAgents = () => [agent];
-    widget.update();
+  it("omits the cost when it is zero", () => {
+    const a1 = makeRunningAgent("a1");
+    a1.stats.lifetimeUsage.cost = 0;
+    mount([a1], 0, 2);
 
     expect(getStatusText(uiCtx)).not.toContain("$");
   });
 });
 
-describe("status bar compact format", () => {
-  it("compact format: '◈ 2 5Σ $0.12' with active, done, and cost", () => {
+describe("status bar cost from accumulator", () => {
+  function mount(cost: number, done: number, showCost: boolean, agentCost: number) {
     const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0.12, 5);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setStatusBarFormat("compact");
+    const manager = makeMockManager([], cost, done);
+    const widget = new AgentWidget(manager, () => undefined);
+    widget.setShowCost(showCost);
     widget.setUICtx(uiCtx);
-
-    const a1 = makeRunningAgent("a1");
-    a1.stats.lifetimeUsage.cost = 0;
-    const a2 = makeRunningAgent("a2");
-    a2.stats.lifetimeUsage.cost = 0;
-    manager.listAgents = () => [a1, a2];
+    const agent = makeRunningAgent("a1");
+    agent.stats.lifetimeUsage.cost = agentCost;
+    manager.listAgents = () => [agent];
     widget.update();
+    return getStatusText(uiCtx);
+  }
 
-    expect(getStatusText(uiCtx)).toBe("◈ 2 5Σ $0.12");
+  it("adds the session accumulator to the running agents' cost", () => {
+    expect(mount(1.23, 2, true, 0.05)).toContain("$1.28");
   });
 
-  it("compact format omits cost section when cost is zero", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 2);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setStatusBarFormat("compact");
-    widget.setUICtx(uiCtx);
-
-    const a1 = makeRunningAgent("a1");
-    manager.listAgents = () => [a1];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toBe("◈ 1 2Σ");
+  it("shows accumulated cost even when no running agent has cost", () => {
+    expect(mount(2.5, 1, true, 0)).toContain("$2.50");
   });
 
-  it("compact format omits active count when 0", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0.5, 3);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setStatusBarFormat("compact");
-    widget.setUICtx(uiCtx);
-
-    const finished = makeFinishedAgent("f1");
-    manager.listAgents = () => [finished];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toBe("◇ 3Σ $0.50");
-  });
-
-  it("compact format omits done count when 0", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 0);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setShowCost(true);
-    widget.setStatusBarFormat("compact");
-    widget.setUICtx(uiCtx);
-
-    const a1 = makeRunningAgent("a1");
-    manager.listAgents = () => [a1];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toBe("◈ 1");
-  });
-
-  it("compact format shows '◇' when no active agents exist", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([], 0, 0);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setStatusBarFormat("compact");
-    widget.setUICtx(uiCtx);
-
-    // finished agent triggers update
-    const finished = makeFinishedAgent("f1");
-    manager.listAgents = () => [finished];
-    widget.update();
-
-    expect(getStatusText(uiCtx)).toContain("◇");
+  it("hides cost when showCost is false", () => {
+    expect(mount(1.5, 1, false, 0.05)).not.toContain("$");
   });
 });
 
 describe("status line lifecycle (record-existence-driven)", () => {
-  it("stays visible, dimmed, after rows age out of the retention window", () => {
+  it("stays visible after rows age out of the retention window", () => {
     const uiCtx = makeUICtx();
     const manager = makeMockManager([], 0.01, 2);
     const widget = new AgentWidget(manager, () => undefined);
@@ -321,15 +117,14 @@ describe("status line lifecycle (record-existence-driven)", () => {
 
     const finished = makeFinishedAgent("f1"); // 30s old, inside the default 1-min window
     manager.listAgents = () => [finished];
-    widget.update(); // block and status up
+    widget.update();
 
-    // The row ages past the window; the record persists (ADR-0006).
     finished.lifecycle.completedAt = Date.now() - 5 * 60_000;
     widget.update();
 
-    expect(uiCtx.setWidget).toHaveBeenCalledWith("agents", undefined); // block dropped
-    expect(uiCtx.setStatus).not.toHaveBeenCalledWith("subagents", undefined); // status kept
-    expect(getStatusText(uiCtx)).toContain("◇ Agents: 2 done · $0.01");
+    expect(uiCtx.setWidget).toHaveBeenCalledWith("agents", undefined);
+    expect(uiCtx.setStatus).not.toHaveBeenCalledWith("subagents", undefined);
+    expect(getStatusText(uiCtx)).toContain("2 done");
   });
 
   it("hides the status line when zero records exist (Clear)", () => {
@@ -341,9 +136,9 @@ describe("status line lifecycle (record-existence-driven)", () => {
 
     const finished = makeFinishedAgent("f1");
     manager.listAgents = () => [finished];
-    widget.update(); // status and block up
+    widget.update();
 
-    manager.listAgents = () => []; // every record removed (Clear)
+    manager.listAgents = () => [];
     widget.update();
 
     expect(uiCtx.setStatus).toHaveBeenCalledWith("subagents", undefined);

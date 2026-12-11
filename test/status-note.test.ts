@@ -12,20 +12,10 @@ describe("getStatusNote", () => {
     expect(getStatusNote(lifecycle({ status: "completed" }))).toBe("");
   });
 
-  it("returns user stop message when stoppedBy is user", () => {
+  it("names the stop initiator, defaulting to the agent", () => {
     expect(getStatusNote(lifecycle({ stoppedBy: "user" }))).toMatch(/STOPPED BY THE USER/);
-  });
-
-  it("returns agent stop message when stoppedBy is agent", () => {
     expect(getStatusNote(lifecycle({ stoppedBy: "agent" }))).toMatch(/STOPPED BY YOU/);
-  });
-
-  it("returns agent stop message when stoppedBy is undefined", () => {
     expect(getStatusNote(lifecycle())).toMatch(/STOPPED BY YOU/);
-  });
-
-  it("wraps known notes with space-parentheses", () => {
-    expect(getStatusNote(lifecycle({ stoppedBy: "user" }))).toMatch(/^ \(.+\)$/);
   });
 });
 
@@ -87,30 +77,16 @@ describe("formatWatchdogSummary", () => {
 });
 
 describe("getStatusNote — never-started stopped records", () => {
-  it("renders the never-started note for a user stop that never started", () => {
-    const note = getStatusNote(lifecycle({ stoppedBy: "user", started: false }));
-    expect(note).toContain("before the agent started");
-    expect(note).toContain("NOT attempted");
-    expect(note).not.toContain("output is partial");
-  });
+  it("reports a never-started stop as not attempted, and a started one as partial output", () => {
+    for (const stoppedBy of ["user", "agent", "watchdog"] as const) {
+      const note = getStatusNote(lifecycle({ stoppedBy, started: false }));
+      expect(note).toContain("before the agent started");
+      expect(note).toContain("NOT attempted");
+      expect(note).not.toContain("output is partial");
+    }
 
-  it("renders the never-started note for an agent stop that never started", () => {
-    const note = getStatusNote(lifecycle({ stoppedBy: "agent", started: false }));
-    expect(note).toContain("STOPPED BY YOU");
-    expect(note).toContain("before the agent started");
-    expect(note).not.toContain("output is partial");
-  });
-
-  it("keeps the ran-then-stopped note once the record started", () => {
-    const note = getStatusNote(lifecycle({ stoppedBy: "user" }));
-    expect(note).toContain("before completion");
-    expect(note).toContain("output is partial");
-  });
-
-  it("renders the never-started note for a watchdog stop that never started", () => {
-    const note = getStatusNote(lifecycle({ stoppedBy: "watchdog", started: false }));
-    expect(note).toContain("STOPPED BY WATCHDOG");
-    expect(note).toContain("before the agent started");
-    expect(note).not.toContain("output is partial");
+    const started = getStatusNote(lifecycle({ stoppedBy: "user" }));
+    expect(started).toContain("before completion");
+    expect(started).toContain("output is partial");
   });
 });

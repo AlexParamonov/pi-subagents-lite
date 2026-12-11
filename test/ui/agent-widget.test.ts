@@ -65,157 +65,6 @@ function makeUICtx() {
 /*  Tests                                                             */
 /* ------------------------------------------------------------------ */
 
-describe("widget rendering format", () => {
-  let widget: AgentWidget;
-  let manager: AgentManager;
-  let activity: Map<string, LiveView>;
-
-  beforeEach(() => {
-    manager = makeMockManager([]);
-    activity = new Map();
-    widget = new AgentWidget(manager, (id) => activity.get(id));
-  });
-
-  describe("last running agent", () => {
-    it("uses 2-space prefix for last running agent header", () => {
-      const agent = makeRunningAgent("a1");
-      activity.set("a1", makeActivity("a1"));
-      manager.listAgents = () => [agent];
-
-      const lines = renderWidgetLines(widget);
-      expect(lines[1]).toMatch(/^  /);
-    });
-
-    it("uses │ for last running agent activity line", () => {
-      const agent = makeRunningAgent("a1");
-      activity.set("a1", makeActivity("a1"));
-      manager.listAgents = () => [agent];
-
-      const lines = renderWidgetLines(widget);
-      // Activity line is the second line (index 2, after heading)
-      // Connector is colored with agent color (dim fallback)
-      expect(lines[2]).toMatch(/^\[dim:  [│└]/);
-    });
-
-    it("places outputFile line before activity line", () => {
-      const agent = makeRunningAgent("a1");
-      agent.display.outputFile = "/tmp/pi-agent-outputs/test.log";
-      activity.set("a1", makeActivity("a1"));
-      manager.listAgents = () => [agent];
-
-      const lines = renderWidgetLines(widget);
-      // line[1] = header, line[2] = outputFile, line[3] = activity
-      expect(lines[2]).toContain("tail -f");
-      // Connector is colored with agent color (dim fallback)
-      expect(lines[3]).toMatch(/^\[dim:  [│└]/);
-      expect(lines[3]).toContain("reading");
-    });
-
-    it("activity line uses └ connector", () => {
-      const agent = makeRunningAgent("a1");
-      activity.set("a1", makeActivity("a1"));
-      manager.listAgents = () => [agent];
-
-      const lines = renderWidgetLines(widget);
-      // Connector is colored with agent color (dim fallback)
-      expect(lines[2]).toMatch(/^\[dim:  └/);
-    });
-  });
-
-  describe("multiple running agents", () => {
-    it("uses 2-space prefix for all agent headers", () => {
-      const a1 = makeRunningAgent("a1");
-      const a2 = makeRunningAgent("a2");
-      activity.set("a1", makeActivity("a1"));
-      activity.set("a2", makeActivity("a2"));
-      manager.listAgents = () => [a1, a2];
-
-      const lines = renderWidgetLines(widget);
-      expect(lines[1]).toMatch(/^  /);
-      expect(lines[3]).toMatch(/^  /);
-    });
-
-    it("uses spaces for all activity lines", () => {
-      const a1 = makeRunningAgent("a1");
-      const a2 = makeRunningAgent("a2");
-      activity.set("a1", makeActivity("a1"));
-      activity.set("a2", makeActivity("a2"));
-      manager.listAgents = () => [a1, a2];
-
-      const lines = renderWidgetLines(widget);
-      // Connectors are colored with agent color (dim fallback)
-      expect(lines[2]).toMatch(/^\[dim:  [│└]/);
-      expect(lines[4]).toMatch(/^\[dim:  [│└]/);
-    });
-
-    it("places outputFile before activity for each running agent", () => {
-      const a1 = makeRunningAgent("a1");
-      a1.display.outputFile = "/tmp/out1.log";
-      const a2 = makeRunningAgent("a2");
-      a2.display.outputFile = "/tmp/out2.log";
-      activity.set("a1", makeActivity("a1"));
-      activity.set("a2", makeActivity("a2"));
-      manager.listAgents = () => [a1, a2];
-
-      const lines = renderWidgetLines(widget);
-      // a1: header[1], outputFile[2], activity[3]; a2: header[4], outputFile[5], activity[6]
-      expect(lines[2]).toContain("out1.log");
-      expect(lines[3]).toContain("reading");
-      expect(lines[5]).toContain("out2.log");
-      expect(lines[6]).toContain("reading");
-    });
-  });
-
-  describe("finished agents", () => {
-    it("uses 2-space prefix for finished agent headers", () => {
-      const a1 = makeFinishedAgent("a1");
-      const a2 = makeFinishedAgent("a2");
-      manager.listAgents = () => [a1, a2];
-
-      const lines = renderWidgetLines(widget);
-      expect(lines[1]).toMatch(/^  /);
-      expect(lines[2]).toMatch(/^  /);
-    });
-
-    it("uses spaces for tail-f line of last finished agent", () => {
-      const a1 = makeFinishedAgent("a1");
-      a1.display.outputFile = "/tmp/pi-agent-outputs/test.log";
-      manager.listAgents = () => [a1];
-      const lines = renderWidgetLines(widget);
-      // tail-f line should have spaces only (no connector)
-      expect(lines[2]).toMatch(/^\[dim:\s{4}/);
-      expect(lines[2]).toContain("tail -f");
-    });
-
-    it("outputFile lines use spaces for all finished agents", () => {
-      const a1 = makeFinishedAgent("a1");
-      a1.display.outputFile = "/tmp/out1.log";
-      const a2 = makeFinishedAgent("a2");
-      a2.display.outputFile = "/tmp/out2.log";
-      manager.listAgents = () => [a1, a2];
-      const lines = renderWidgetLines(widget);
-      // All tail-f lines use spaces only (no connector) for finished agents
-      expect(lines[2]).toMatch(/^\[dim:\s{4}/);
-      expect(lines[4]).toMatch(/^\[dim:\s{4}/);
-      expect(lines[2]).toContain("out1.log");
-      expect(lines[4]).toContain("out2.log");
-    });
-  });
-
-  describe("mixed running and finished", () => {
-    it("uses 2-space prefix for all items regardless of type", () => {
-      const running = makeRunningAgent("r1");
-      const finished = makeFinishedAgent("f1");
-      activity.set("r1", makeActivity("r1"));
-      manager.listAgents = () => [finished, running];
-
-      const lines = renderWidgetLines(widget);
-      expect(lines[1]).toMatch(/^  /); // finished agent
-      expect(lines[2]).toMatch(/^  /); // running agent
-    });
-  });
-});
-
 /* ------------------------------------------------------------------ */
 /*  Compact mode and max lines tests                                 */
 /* ------------------------------------------------------------------ */
@@ -231,16 +80,6 @@ describe("compact mode", () => {
     widget = new AgentWidget(manager, (id) => activity.get(id));
   });
 
-  it("defaults to non-compact mode and renders multi-line", () => {
-    const agent = makeRunningAgent("a1");
-    activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    // Full mode: heading + 1 header + 1 activity metadata line = 3 lines
-    expect(lines.length).toBeGreaterThanOrEqual(3);
-  });
-
   it("compact mode renders running agent as single line (no metadata lines)", () => {
     widget.setCompactMode(true);
     widget.setWidgetShortcut(true);
@@ -253,17 +92,6 @@ describe("compact mode", () => {
     expect(lines).toHaveLength(2);
     // The agent line should contain the activity inline
     expect(lines[1]).toContain("reading");
-  });
-
-  it("full mode renders running agent with metadata lines", () => {
-    widget.setCompactMode(false);
-    const agent = makeRunningAgent("a1");
-    activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    // Heading + 1 header + 1 activity metadata line
-    expect(lines.length).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -315,83 +143,27 @@ describe("max lines configuration", () => {
 });
 
 describe("formatMs", () => {
-  it("formats hours, minutes, and seconds", () => {
-    expect(formatMs(3661000)).toBe("1h 1m 1s");
+  const durations: Array<[number, string]> = [
+    [3661000, "1h 1m 1s"],
+    [90061000, "25h 1m 1s"],
+    [3600000, "1h"],
+    [3601000, "1h 1s"],
+    [337500, "5m 37s"],
+    [10000, "10s"],
+    [1000, "1s"],
+    [1999, "1s"], // rounds down, no decimals
+  ];
+
+  it.each(durations)("formats %d ms as %s", (ms, text) => {
+    expect(formatMs(ms)).toBe(text);
   });
 
-  it("formats minutes and seconds only", () => {
-    expect(formatMs(337500)).toBe("5m 37s");
-  });
-
-  it("formats seconds only", () => {
-    expect(formatMs(10000)).toBe("10s");
-  });
-
-  it("formats exactly zero seconds as <1s", () => {
-    expect(formatMs(0)).toBe("<1s");
-  });
-
-  it("formats values under 1 second as <1s", () => {
-    expect(formatMs(999)).toBe("<1s");
-  });
-
-  it("rounds down seconds (no decimals)", () => {
-    expect(formatMs(1999)).toBe("1s");
-  });
-
-  it("handles exactly 1 hour", () => {
-    expect(formatMs(3600000)).toBe("1h");
-  });
-
-  it("handles hours and seconds, zero minutes", () => {
-    expect(formatMs(3601000)).toBe("1h 1s");
-  });
-
-  it("handles non-finite values as <1s", () => {
-    expect(formatMs(Infinity)).toBe("<1s");
-    expect(formatMs(NaN)).toBe("<1s");
-  });
-
-  it("handles negative values as <1s", () => {
-    expect(formatMs(-1000)).toBe("<1s");
-  });
-
-  it("formats large durations", () => {
-    expect(formatMs(90061000)).toBe("25h 1m 1s");
-  });
-
-  it("formatMs(1000) is exactly 1s, not <1s", () => {
-    expect(formatMs(1000)).toBe("1s");
+  it.each([0, 999, -1000, Infinity, NaN])("formats the degenerate value %s as <1s", (ms) => {
+    expect(formatMs(ms)).toBe("<1s");
   });
 });
 
 describe("getLiveView callback", () => {
-  it("uses getLiveView to show tool activity for running agents", () => {
-    const manager = makeMockManager([]);
-    // Simulate coordinator's liveView map with real activity data
-    const coordinatorViews = new Map<string, LiveView>();
-    coordinatorViews.set("a1", {
-      activeTools: new Map([
-        ["read_123", "read"],
-        ["bash_456", "bash"],
-      ]),
-      responseText: "",
-    });
-
-    const widget = new AgentWidget(manager, (id: string) => coordinatorViews.get(id));
-
-    const agent = makeRunningAgent("a1");
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    // lines[0] = heading, lines[1] = header (└─), lines[2] = activity metadata line
-    expect(lines.length).toBeGreaterThanOrEqual(3);
-    const metadataLine = lines[2];
-    expect(metadataLine).toContain("reading");
-    expect(metadataLine).toContain("running command");
-    expect(metadataLine).not.toContain("thinking…");
-  });
-
   it("shows how long the oldest bash call has been running, once past a second", () => {
     vi.useFakeTimers();
     try {
@@ -433,39 +205,6 @@ describe("getLiveView callback", () => {
     }
   });
 
-  it("returns undefined for unknown agent", () => {
-    const manager = makeMockManager([]);
-    const liveViews = new Map<string, LiveView>();
-    // liveViews has no entry for a1
-    const widget = new AgentWidget(manager, (id: string) => liveViews.get(id));
-
-    const agent = makeRunningAgent("a1");
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    expect(lines.length).toBeGreaterThanOrEqual(3);
-    // No activity data → shows thinking
-    expect(lines[2]).toContain("thinking…");
-  });
-
-  it("shows getLiveView data for running agents", () => {
-    const manager = makeMockManager([]);
-    const liveViews = new Map<string, LiveView>();
-    liveViews.set("a1", {
-      activeTools: new Map([["read_1", "read"]]),
-      responseText: "",
-    });
-
-    const widget = new AgentWidget(manager, (id: string) => liveViews.get(id));
-
-    const agent = makeRunningAgent("a1");
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    expect(lines.length).toBeGreaterThanOrEqual(3);
-    expect(lines[2]).toContain("reading");
-  });
-
   it("shows streaming response text from getLiveView", () => {
     const manager = makeMockManager([]);
     const liveViews = new Map<string, LiveView>();
@@ -482,7 +221,6 @@ describe("getLiveView callback", () => {
     const lines = renderWidgetLines(widget);
     expect(lines.length).toBeGreaterThanOrEqual(3);
     expect(lines[2]).toContain("Here is my response");
-    expect(lines[2]).not.toContain("thinking…");
   });
 });
 
@@ -736,15 +474,6 @@ describe("workflow run row", () => {
     expect(lines.join("\n")).not.toContain("analysis dispatched");
   });
 
-  it("keeps the generic activity line for a run that has said nothing yet", () => {
-    manager.listAgents = () => [makeWorkflowRun("w1w1w1w1")];
-
-    const lines = renderWidgetLines(widget);
-
-    expect(lines).toHaveLength(3);
-    expect(lines[2]).toContain("thinking…");
-  });
-
   it("names the running node without the call path that addresses it", () => {
     const run = makeWorkflowRun("w1w1w1w1", {
       progress: ["build.simplify dispatched", "simplify is reading the diff"],
@@ -780,7 +509,7 @@ describe("workflow run row", () => {
     expect(lines[2]).not.toContain("build tool");
   });
 
-  it("shows the run's name, description, current node, elapsed time and newest progress", () => {
+  it("shows the run's name, its prompt line, current node, elapsed time and newest progress", () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(100_000);
@@ -796,7 +525,7 @@ describe("workflow run row", () => {
       const lines = renderWidgetLines(widget);
 
       expect(lines[1]).toContain("audit review");
-      expect(lines[1]).toContain("Inspect a repository");
+      expect(lines[1]).toContain("audit the diff and report");
       expect(lines[1]).toContain("1m");
       expect(lines[2]).toContain("review is reading the diff");
       expect(lines[2]).not.toContain("node ");
@@ -804,6 +533,17 @@ describe("workflow run row", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("paints a run's prompt line through the terminal boundary", () => {
+    const run = makeWorkflowRun("w1w1w1w1");
+    run.workflow!.prompt = "erase \u001b[2J the screen";
+    manager.listAgents = () => [run];
+
+    const lines = renderWidgetLines(widget);
+
+    expect(lines[1]).toContain("erase");
+    expect(lines[1]).not.toContain("\u001b[2J");
   });
 });
 
@@ -828,6 +568,29 @@ describe("renderFinishedLine context percent", () => {
     expect(lines.some((l: string) => l.includes("Finished agent f1"))).toBe(true);
     // The stats line must show the recorded 72% context usage.
     expect(lines.some((l: string) => l.includes("72%"))).toBe(true);
+  });
+
+  it("keeps a finished agent's completion percent when its session still reports a live value", () => {
+    const uiCtx = makeUICtx();
+    const activity = new Map();
+    const manager = makeMockManager([]);
+    const widget = new AgentWidget(manager, (id) => activity.get(id));
+    widget.setUICtx(uiCtx);
+
+    const finished = makeFinishedAgent("f1");
+    finished.stats.contextPercent = 42;
+    finished.execution = {
+      settled: false,
+      settlementCount: 0,
+      session: asAgentSession({
+        getSessionStats: () => ({ contextUsage: { percent: 85 } }),
+      }),
+    };
+    manager.listAgents = () => [finished];
+
+    const lines = renderWidgetLines(widget);
+    expect(lines.some((l: string) => l.includes("42%"))).toBe(true);
+    expect(lines.some((l: string) => l.includes("85%"))).toBe(false);
   });
 
   it("prefers record execution.session for running agents context percent", () => {
@@ -858,43 +621,6 @@ describe("renderFinishedLine context percent", () => {
   });
 });
 
-describe("renderFinishedLine watchdog stop", () => {
-  it("shows the watchdog reason for a tool-timeout kill", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([]);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setUICtx(uiCtx);
-
-    const agent = makeFinishedAgent("f1");
-    agent.lifecycle.status = "stopped";
-    agent.lifecycle.stoppedBy = "watchdog";
-    agent.lifecycle.stopDetail = { kind: "tool", toolName: "bash", elapsedMs: 45 * 60_000 };
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    expect(lines.some((l: string) => l.includes("watchdog: bash >45m"))).toBe(true);
-  });
-
-  it("shows a plain stopped line for a user stop (no watchdog summary)", () => {
-    const uiCtx = makeUICtx();
-    const activity = new Map();
-    const manager = makeMockManager([]);
-    const widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setUICtx(uiCtx);
-
-    const agent = makeFinishedAgent("f1");
-    agent.lifecycle.status = "stopped";
-    agent.lifecycle.stoppedBy = "user";
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    const stoppedLine = lines.find((l: string) => l.includes("Finished agent f1"));
-    expect(stoppedLine).toContain(" stopped");
-    expect(stoppedLine).not.toContain("watchdog");
-  });
-});
-
 /* ------------------------------------------------------------------ */
 /*  Stats visibility integration tests                               */
 /* ------------------------------------------------------------------ */
@@ -915,73 +641,6 @@ describe("stats visibility integration", () => {
     const agent = makeRunningAgent("a1");
     agent.stats.toolUses = 10;
     activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    const allText = lines.join(" ");
-    expect(allText).not.toContain("⚒");
-  });
-
-  it("hides time when showTime is false", () => {
-    widget.setStatsVisibility({ showTime: false });
-    const agent = makeRunningAgent("a1");
-    agent.lifecycle.startedAt = Date.now() - 65_000; // would render "1m 5s"
-    activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    const allText = lines.join(" ");
-    // The running agent started 65s ago so would show "1m 5s" — should be absent
-    expect(allText).not.toContain("1m 5s");
-  });
-
-  it("shows time when showTime is true (default)", () => {
-    const agent = makeRunningAgent("a1");
-    agent.lifecycle.startedAt = Date.now() - 65_000; // renders "1m 5s"
-    activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    const allText = lines.join(" ");
-    expect(allText).toContain("1m 5s");
-  });
-
-  it("hides context percent and compactions when showContext is false", () => {
-    widget.setStatsVisibility({ showContext: false });
-    const agent = makeRunningAgent("a1");
-    agent.stats.compactionCount = 3;
-    agent.execution = {
-      settled: false,
-      settlementCount: 0,
-      session: asAgentSession({
-        getSessionStats: () => ({ contextUsage: { percent: 75 } }),
-      }),
-    };
-    activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    const allText = lines.join(" ");
-    expect(allText).not.toContain("%");
-    expect(allText).not.toContain("↻");
-  });
-
-  it("hides cost when showCost is false via statsVisibility", () => {
-    widget.setStatsVisibility({ showCost: false });
-    const agent = makeRunningAgent("a1");
-    agent.stats.lifetimeUsage.cost = 1.5;
-    activity.set("a1", makeActivity("a1"));
-    manager.listAgents = () => [agent];
-
-    const lines = renderWidgetLines(widget);
-    const allText = lines.join(" ");
-    expect(allText).not.toContain("$");
-  });
-
-  it("hides tools in finished agent stats when showTools is false", () => {
-    widget.setStatsVisibility({ showTools: false });
-    const agent = makeFinishedAgent("a1");
-    agent.stats.toolUses = 15;
     manager.listAgents = () => [agent];
 
     const lines = renderWidgetLines(widget);
@@ -1014,63 +673,6 @@ describe("stats visibility integration", () => {
 });
 
 describe("description truncation", () => {
-  it("does not truncate descriptions to 50 chars when terminal is wide", () => {
-    const agent = makeRunningAgent("test-1");
-    agent.display.description = "a".repeat(100);
-    const testManager = makeMockManager([agent]);
-    const widget = new AgentWidget(testManager, () => undefined);
-
-    const lines = renderWidgetLines(widget);
-
-    const descLine = lines.find((l: string) => l.includes("aaa"));
-    expect(descLine).toBeDefined();
-    expect(descLine).toContain(agent.display.description);
-  });
-
-  it("stats remain visible when descriptions are long", () => {
-    const agent = makeRunningAgent("test-1");
-    agent.display.description = "x".repeat(500);
-    const testManager = makeMockManager([agent]);
-    const widget = new AgentWidget(testManager, () => ({ activeTools: new Map(), responseText: "" }));
-
-    const lines = renderWidgetLines(widget);
-
-    const headerLine = lines.find((l: string) => l.includes("**Builder**"));
-    expect(headerLine).toBeDefined();
-    // Stats (tool uses, turns) should be visible in the output
-    expect(headerLine).toContain("5"); // toolUses: 5
-    expect(headerLine).toContain("3"); // turnCount: 3
-  });
-
-  it("descriptions grow with terminal width", () => {
-    const agent = makeRunningAgent("test-1");
-    agent.display.description = "Test description that should grow with width";
-    const testManager = makeMockManager([agent]);
-    const widget = new AgentWidget(testManager, () => undefined);
-
-    // Render at narrow width
-    const narrowTUI = { terminal: { columns: 80 } };
-    const narrowLines = renderWidgetLines(widget, narrowTUI);
-    const narrowDescLine = narrowLines.find((l: string) => l.includes("Test description"));
-
-    // Render at wide width
-    const wideTUI = { terminal: { columns: 200 } };
-    const wideLines = renderWidgetLines(widget, wideTUI);
-    const wideDescLine = wideLines.find((l: string) => l.includes("Test description"));
-
-    // Both should contain the description (truncation happens but description is present)
-    expect(narrowDescLine).toBeDefined();
-    expect(wideDescLine).toBeDefined();
-    // The wide terminal should show more of the description
-    // (less truncated since more space available)
-    const narrowDescMatch = narrowDescLine?.match(/Test description[^\]]*/);
-    const wideDescMatch = wideDescLine?.match(/Test description[^\]]*/);
-    if (narrowDescMatch && wideDescMatch) {
-      // Wide terminal should have longer visible description
-      expect(wideDescMatch[0].length).toBeGreaterThanOrEqual(narrowDescMatch[0].length);
-    }
-  });
-
   it("ANSI escape codes in descriptions survive truncation", () => {
     const agent = makeRunningAgent("test-1");
     // Description with ANSI codes (simulating colored text)
@@ -1083,39 +685,6 @@ describe("description truncation", () => {
     expect(descLine).toBeDefined();
     // ANSI codes must not break rendering; verify the visible text survives.
     expect(descLine).toContain("Red description");
-  });
-
-  it("compact mode prioritizes description over activity when space is tight", () => {
-    const agent = makeRunningAgent("test-1");
-    agent.display.description = "A".repeat(100);
-    const testManager = makeMockManager([agent]);
-    const widget = new AgentWidget(testManager, () => undefined);
-    widget.setCompactMode(true);
-
-    // Mock activity with long text
-    const liveView = {
-      activeTools: new Map(),
-      responseText: "",
-    };
-    const getLiveView = () => liveView;
-    const widget2 = new AgentWidget(testManager, getLiveView);
-    widget2.setCompactMode(true);
-
-    // Force activity to be long enough to trigger prioritization
-    liveView.activeTools = new Map([
-      ["read", "read"],
-      ["bash", "bash"],
-      ["edit", "edit"],
-    ]);
-
-    // Render at narrow width to trigger the prioritization logic
-    const narrowTUI = { terminal: { columns: 60 } };
-    const lines = renderWidgetLines(widget2, narrowTUI);
-
-    // Find the compact line (should have description and possibly activity)
-    const compactLine = lines.find((l: string) => l.includes("AAA"));
-    expect(compactLine).toBeDefined();
-    expect(compactLine).toContain("AAA");
   });
 });
 

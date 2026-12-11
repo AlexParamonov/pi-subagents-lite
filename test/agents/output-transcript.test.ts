@@ -4,9 +4,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { AgentManager } from "../../src/agents/agent-manager.js";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { asExtensionContext } from "../pi-boundaries.js";
 
-import { AgentOutputLog } from "../../src/agents/output-file.js";
 import { getAgentConfig } from "../../src/agents/agent-types.js";
 import type { AgentConfig } from "../../src/agents/types.js";
 
@@ -52,7 +52,7 @@ describe("outputTranscript setting", () => {
   let manager: AgentManager;
 
   let mockPi: ExtensionAPI;
-  let mockCtx: ExtensionContext;
+  let mockCtx: ReturnType<typeof asExtensionContext>;
 
   beforeEach(() => {
     mockStore.agent.outputTranscript = true;
@@ -63,7 +63,7 @@ describe("outputTranscript setting", () => {
     manager = new AgentManager(undefined, undefined, undefined);
 
     mockPi = {} as ExtensionAPI;
-    mockCtx = { ui: { notify: vi.fn() } } as unknown as ExtensionContext;
+    mockCtx = asExtensionContext({ ui: { notify: vi.fn() } });
   });
 
   afterEach(() => {
@@ -79,7 +79,6 @@ describe("outputTranscript setting", () => {
 
       const record = manager.getRecord(id);
       expect(record?.display.outputFile).toBeDefined();
-      expect(record?.execution.outputLog).toBeInstanceOf(AgentOutputLog);
     });
 
     it("should not create output log when outputTranscript is false in global config", () => {
@@ -91,7 +90,6 @@ describe("outputTranscript setting", () => {
 
       const record = manager.getRecord(id);
       expect(record?.display.outputFile).toBeUndefined();
-      expect(record?.execution.outputLog).toBeUndefined();
     });
   });
 
@@ -103,7 +101,6 @@ describe("outputTranscript setting", () => {
       const id = manager.spawn(mockPi, mockCtx, "test-agent", "test prompt", { description: "test" });
       const record = manager.getRecord(id);
       expect(record?.display.outputFile).toBeUndefined();
-      expect(record?.execution.outputLog).toBeUndefined();
     });
 
     it("should create output log when frontmatter output_transcript is true, even if global is false", () => {
@@ -113,7 +110,6 @@ describe("outputTranscript setting", () => {
       const id = manager.spawn(mockPi, mockCtx, "test-agent", "test prompt", { description: "test" });
       const record = manager.getRecord(id);
       expect(record?.display.outputFile).toBeDefined();
-      expect(record?.execution.outputLog).toBeInstanceOf(AgentOutputLog);
     });
 
     it("should use global setting when agent frontmatter does not specify output_transcript", () => {

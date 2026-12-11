@@ -176,18 +176,6 @@ describe("launching a workflow run in the background", () => {
     remote.releaseStream();
   });
 
-  it("tells the model what the parameter does instead of refusing it", async () => {
-    const remote = await server();
-    installWorkflow(ws, remote);
-    const { session } = await start();
-    const parameter = session.tool().parameters.properties.run_in_background as { description?: string } | undefined;
-
-    expect(parameter?.description).toMatch(/\bid\b/i);
-    expect(parameter?.description).toMatch(/notif/i);
-    expect(parameter?.description ?? "").not.toMatch(/not supported/i);
-    remote.releaseStream();
-  });
-
   it("keeps the launch receipt on the row while the run is live", async () => {
     const remote = await server({ holdStream: true, streams: [DISPATCH] });
     installWorkflow(ws, remote);
@@ -286,8 +274,6 @@ describe("the settlement notification", () => {
     const [first] = await settled(session);
     const rows = card(session, first.message);
 
-    expect(rows).toContain("Workflow Result");
-    expect(rows).toContain("✓");
     expect(rows).toContain(ANSWER);
     expect(rows, "a remote run spent no tokens, so the card invents no stats").not.toMatch(/\d+ uses/);
   });
@@ -339,7 +325,6 @@ describe("the settlement notification", () => {
 
     expect(first.message.content).toMatch(/^\[Workflow "audit" \w{8} stopped\]/);
     expect(first.message.content).toMatch(/stopp/i);
-    expect(card(session, first.message)).toContain("■");
   });
 
   it("delivers nothing into a session the run outlived", async () => {

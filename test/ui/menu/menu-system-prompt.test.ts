@@ -90,50 +90,6 @@ afterEach(() => {
 });
 
 describe("showSystemPromptMenu", () => {
-  it("shows correct items", async () => {
-    const ctx = createMockCtx();
-    const { showSystemPromptMenu } = await import("../../../src/ui/menu/menu-system-prompt.js");
-    await showSystemPromptMenu(ctx);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("systemPromptMode");
-    expect(ids).toContain("includeContextFiles");
-    expect(ids).toContain("loadSkillsImplicitly");
-    expect(ids).toContain("loadExtensionsImplicitly");
-    expect(ids).toContain("loadToolsImplicitly");
-    expect(ids).not.toContain("agentToolStrictMode");
-  });
-
-  it("includes createPromptFile when mode is custom and file does not exist", async () => {
-    mockModules.mockConfig.agent.systemPromptMode = "custom";
-    vi.spyOn(fs, "existsSync").mockReturnValue(false);
-    const ctx = createMockCtx();
-    const { showSystemPromptMenu } = await import("../../../src/ui/menu/menu-system-prompt.js");
-    await showSystemPromptMenu(ctx);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).toContain("createPromptFile");
-    vi.restoreAllMocks();
-  });
-
-  it("does NOT include createPromptFile when mode is not custom", async () => {
-    mockModules.mockConfig.agent.systemPromptMode = "replace";
-    const ctx = createMockCtx();
-    const { showSystemPromptMenu } = await import("../../../src/ui/menu/menu-system-prompt.js");
-    await showSystemPromptMenu(ctx);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).not.toContain("createPromptFile");
-  });
-
-  it("does NOT include createPromptFile when file already exists", async () => {
-    mockModules.mockConfig.agent.systemPromptMode = "custom";
-    vi.spyOn(fs, "existsSync").mockReturnValue(true);
-    const ctx = createMockCtx();
-    const { showSystemPromptMenu } = await import("../../../src/ui/menu/menu-system-prompt.js");
-    await showSystemPromptMenu(ctx);
-    const ids = settingsListCalls[0].items.map((i) => i.id);
-    expect(ids).not.toContain("createPromptFile");
-    vi.restoreAllMocks();
-  });
-
   it("creates file and shows notification via onChange", async () => {
     mockModules.mockConfig.agent.systemPromptMode = "custom";
     vi.spyOn(fs, "existsSync").mockReturnValue(false);

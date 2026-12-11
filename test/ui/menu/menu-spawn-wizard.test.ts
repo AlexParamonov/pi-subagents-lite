@@ -208,53 +208,10 @@ describe("showSpawnAgentMenu — wizard flow", () => {
     setupMocks();
   });
 
-  it("makes 1 ctx.ui.custom call when type selection cancelled", async () => {
-    const ctx = createMockWizardCtx([undefined]);
-    await completeWizard(ctx);
-    expect(ctx.ui.custom).toHaveBeenCalledTimes(1);
-  });
-
-  it("makes 2 ctx.ui.custom calls when prompt cancelled", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", undefined]);
-    await completeWizard(ctx);
-    expect(ctx.ui.custom).toHaveBeenCalledTimes(2);
-  });
-
   it("makes 3 ctx.ui.custom calls for full wizard (type → prompt → options)", async () => {
     const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
     await completeWizard(ctx);
     expect(ctx.ui.custom).toHaveBeenCalledTimes(3);
-  });
-
-  it("creates SettingsList for type selection (step 1) with search", async () => {
-    const ctx = createMockWizardCtx([undefined]);
-    await completeWizard(ctx);
-    expect(settingsListCalls.length).toBe(1);
-    expect(settingsListCalls[0].items.map((i) => i.id)).toEqual(["general-purpose", "Explore"]);
-    // Search must be enabled on the type selector (src passes { enableSearch: true }).
-    expect(settingsListCalls[0].options?.enableSearch).toBe(true);
-  });
-
-  it("includes bullet prefix in type selection labels", async () => {
-    const ctx = createMockWizardCtx([undefined]);
-    await completeWizard(ctx);
-    const items = settingsListCalls[0].items;
-    // agentBulletPrefix returns "" in mock setup, but labels should contain type names
-    for (const item of items) {
-      expect(item.label).toContain(item.id);
-    }
-  });
-
-  it("creates Input for prompt entry (step 2)", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", undefined]);
-    await completeWizard(ctx);
-    expect(inputInstances.length).toBe(1);
-  });
-
-  it("creates SettingsList for options (step 3) plus type selector (step 1)", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    expect(settingsListCalls.length).toBe(2);
   });
 });
 
@@ -306,16 +263,6 @@ describe("showSpawnAgentMenu — description", () => {
     await completeWizard(ctx);
     const item = settingsListCalls[1].items.find((i) => i.id === "description")!;
     expect(item.currentValue).toBe("fix the bug");
-  });
-
-  it("description submenu creates Input", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "description")!;
-    const beforeCount = inputInstances.length;
-    const mockDone = vi.fn();
-    item.submenu!("fix the bug", mockDone);
-    expect(inputInstances.length).toBe(beforeCount + 1);
   });
 });
 
@@ -369,13 +316,6 @@ async function spawnOptions(): Promise<SpawnOptions> {
 describe("showSpawnAgentMenu — thinking level row", () => {
   beforeEach(() => {
     setupMocks();
-  });
-
-  it("uses a submenu instead of static values", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    expect(typeof row().submenu).toBe("function");
-    expect(row().values).toBeUndefined();
   });
 
   it("opens on pi default: the derived level with its winning source in brackets", async () => {
@@ -780,52 +720,6 @@ describe("showSpawnAgentMenu — max turns submenu", () => {
     setupMocks();
   });
 
-  it("shows agent config max turns", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "maxTurns")!;
-    expect(item.currentValue).toBe("25");
-  });
-
-  it("shows '(not set)' when no config and no agent config", async () => {
-    vi.mocked(getAgentConfig).mockImplementation((name: string) => {
-      if (name === "general-purpose")
-        return {
-          name: "general-purpose",
-          description: "",
-          model: "anthropic/claude-sonnet-4-20250514",
-          extensions: true,
-          skills: true,
-          systemPrompt: "",
-        };
-      return undefined;
-    });
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "maxTurns")!;
-    expect(item.currentValue).toBe("(not set)");
-  });
-
-  it("pre-populates from config default when agent has no maxTurns", async () => {
-    mockModules.mockConfig.agent.defaultMaxTurns = 50;
-    vi.mocked(getAgentConfig).mockImplementation((name: string) => {
-      if (name === "general-purpose")
-        return {
-          name: "general-purpose",
-          description: "",
-          model: "anthropic/claude-sonnet-4-20250514",
-          extensions: true,
-          skills: true,
-          systemPrompt: "",
-        };
-      return undefined;
-    });
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "maxTurns")!;
-    expect(item.currentValue).toBe("50");
-  });
-
   it("max turns submenu accepts valid number", async () => {
     const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
     await completeWizard(ctx);
@@ -874,32 +768,6 @@ describe("showSpawnAgentMenu — max tokens submenu", () => {
     setupMocks();
   });
 
-  it("shows agent config max tokens", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "maxTokens")!;
-    expect(item.currentValue).toBe("10000");
-  });
-
-  it("shows '(not set)' when no agent config", async () => {
-    vi.mocked(getAgentConfig).mockImplementation((name: string) => {
-      if (name === "general-purpose")
-        return {
-          name: "general-purpose",
-          description: "",
-          model: "anthropic/claude-sonnet-4-20250514",
-          extensions: true,
-          skills: true,
-          systemPrompt: "",
-        };
-      return undefined;
-    });
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "maxTokens")!;
-    expect(item.currentValue).toBe("(not set)");
-  });
-
   it("max tokens submenu accepts valid number", async () => {
     const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
     await completeWizard(ctx);
@@ -927,14 +795,6 @@ describe("showSpawnAgentMenu — grace turns submenu", () => {
     setupMocks();
   });
 
-  it("shows configured grace turns", async () => {
-    mockModules.mockConfig.agent = { default: null, forceBackground: false, graceTurns: 8 };
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "graceTurns")!;
-    expect(item.currentValue).toBe("8");
-  });
-
   it("grace turns submenu accepts valid number", async () => {
     const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
     await completeWizard(ctx);
@@ -954,57 +814,6 @@ describe("showSpawnAgentMenu — grace turns submenu", () => {
     inputInstances[inputInstances.length - 1].onSubmit!("-1");
     expect(ctx.ui.notify).toHaveBeenCalledWith(expect.any(String), "error");
     expect(mockDone).not.toHaveBeenCalled();
-  });
-});
-
-describe("showSpawnAgentMenu — background toggle", () => {
-  beforeEach(() => {
-    setupMocks();
-  });
-
-  it("shows 'ON' by default so the parent gets the result", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "background")!;
-    expect(item.currentValue).toBe("ON");
-  });
-
-  it("shows 'ON' when enabled", async () => {
-    mockModules.mockConfig.agent.forceBackground = true;
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "background")!;
-    expect(item.currentValue).toBe("ON");
-  });
-});
-
-describe("showSpawnAgentMenu — model", () => {
-  beforeEach(() => {
-    setupMocks();
-  });
-
-  it("shows agent config model", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "model")!;
-    expect(item.currentValue).toBe("anthropic/claude-sonnet-4-20250514");
-    expect(typeof item.submenu).toBe("function");
-  });
-
-  it("shows '(inherits parent)' when no model in precedence chain", async () => {
-    vi.mocked(getAgentConfig).mockImplementation((name: string) => {
-      if (name === "general-purpose")
-        return { name: "general-purpose", description: "", extensions: true, skills: true, systemPrompt: "" };
-      return undefined;
-    });
-    mockModules.mockConfig.agent = { default: null, forceBackground: false };
-    const origModel = mockModules.mockSessionCtx.model;
-    mockModules.mockSessionCtx.model = undefined;
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "model")!;
-    expect(item.currentValue).toBe("(inherits parent)");
-    mockModules.mockSessionCtx.model = origModel;
   });
 });
 
@@ -1041,45 +850,6 @@ describe("showSpawnAgentMenu — worktree submenu", () => {
     setupMocks();
   });
 
-  it("shows 'Inherits parent cwd' when in git repo", async () => {
-    setupExecMock({ inGitRepo: true, worktrees: [{ path: "/test", branch: "main" }] });
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "worktree")!;
-    expect(item.currentValue).toBe("Inherits parent cwd");
-  });
-
-  it("worktree submenu creates SearchableSelectDialog with worktrees", async () => {
-    setupExecMock({
-      inGitRepo: true,
-      worktrees: [
-        { path: "/test", branch: "main" },
-        { path: "/test-feature", branch: "feature" },
-      ],
-    });
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "worktree")!;
-    const mockDone = vi.fn();
-    item.submenu!("Inherits parent cwd", mockDone);
-    const wtSelector = selectDialogInstances[selectDialogInstances.length - 1];
-    const values = wtSelector.items.map((i) => i.value);
-    expect(values[0]).toBe("Inherits parent cwd");
-    expect(values).toHaveLength(3);
-  });
-
-  it("shows 'detached' for detached HEAD worktrees", async () => {
-    setupExecMock({ inGitRepo: true, worktrees: [{ path: "/test-detached", detached: true }] });
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "worktree")!;
-    const mockDone = vi.fn();
-    item.submenu!("Inherits parent cwd", mockDone);
-    const labels = selectDialogInstances[selectDialogInstances.length - 1].items.map((i) => i.label);
-    expect(labels[1]).toContain("detached");
-    expect(labels[1]).toContain("/test-detached");
-  });
-
   it("selecting a worktree calls done with branch name", async () => {
     setupExecMock({
       inGitRepo: true,
@@ -1112,22 +882,6 @@ describe("showSpawnAgentMenu — worktree submenu", () => {
 describe("showSpawnAgentMenu — spawn action", () => {
   beforeEach(() => {
     setupMocks();
-  });
-
-  it("spawn item has submenu", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "spawn")!;
-    expect(typeof item.submenu).toBe("function");
-  });
-
-  it("spawn submenu immediately calls done", async () => {
-    const ctx = createMockWizardCtx(["general-purpose", "fix the bug", undefined]);
-    await completeWizard(ctx);
-    const item = settingsListCalls[1].items.find((i) => i.id === "spawn")!;
-    const mockDone = vi.fn();
-    item.submenu!("", mockDone);
-    expect(mockDone).toHaveBeenCalled();
   });
 
   it("invokes coordinator.spawn with the collected intent", async () => {

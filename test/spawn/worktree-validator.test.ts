@@ -156,32 +156,15 @@ describe("validateWorktreePath", () => {
     expect((result as WorktreeValidationSuccess).resolvedPath).toBe(worktreePath);
   });
 
-  it("returns worktree root and non-empty label on success", async () => {
-    const parentCwd = join(tmpDir, "parent");
-    const worktreePath = join(tmpDir, "wt-feature");
-    mkdirSync(parentCwd, { recursive: true });
-    mkdirSync(worktreePath, { recursive: true });
-
-    const commonDir = join(tmpDir, "shared.git");
-    const gitResults = new Map<string, string | null>([
-      [parentCwd, commonDir],
-      [worktreePath, commonDir],
-    ]);
-
-    const result = await validateWorktreePath(makePi(gitResults), worktreePath, parentCwd);
-    expect(result.ok).toBe(true);
-    const success = result as WorktreeValidationSuccess;
-    expect(success.worktreeRoot).toBeDefined();
-    expect(typeof success.label).toBe("string");
-    expect(success.label!.length).toBeGreaterThan(0);
-  });
-
   // ── relative path resolution ──────────────────────────────────
 
-  it("resolves a relative path against parent cwd", async () => {
-    const parentCwd = join(tmpDir, "parent");
-    const worktreePath = "feature-wt";
-    const absolutePath = join(parentCwd, "feature-wt");
+  it.each([
+    { worktreePath: "feature-wt", parent: "parent" },
+    { worktreePath: "./wt/feature", parent: "parent" },
+    { worktreePath: "../wt/feature", parent: join("parent", "sub") },
+  ])("resolves the relative path $worktreePath against parent cwd", async ({ worktreePath, parent }) => {
+    const parentCwd = join(tmpDir, parent);
+    const absolutePath = join(parentCwd, worktreePath);
     mkdirSync(parentCwd, { recursive: true });
     mkdirSync(absolutePath, { recursive: true });
 
@@ -194,48 +177,7 @@ describe("validateWorktreePath", () => {
     const result = await validateWorktreePath(makePi(gitResults), worktreePath, parentCwd);
 
     expect(result.ok).toBe(true);
-    const success = result as WorktreeValidationSuccess;
-    expect(success.resolvedPath).toBe(absolutePath);
-  });
-
-  it("resolves ./wt/feature style relative path", async () => {
-    const parentCwd = join(tmpDir, "parent");
-    const worktreePath = "./wt/feature";
-    const absolutePath = join(parentCwd, "wt", "feature");
-    mkdirSync(parentCwd, { recursive: true });
-    mkdirSync(absolutePath, { recursive: true });
-
-    const commonDir = join(tmpDir, "shared.git");
-    const gitResults = new Map<string, string | null>([
-      [parentCwd, commonDir],
-      [absolutePath, commonDir],
-    ]);
-
-    const result = await validateWorktreePath(makePi(gitResults), worktreePath, parentCwd);
-
-    expect(result.ok).toBe(true);
-    const success = result as WorktreeValidationSuccess;
-    expect(success.resolvedPath).toBe(absolutePath);
-  });
-
-  it("resolves parent-relative paths (../wt/feature)", async () => {
-    const parentCwd = join(tmpDir, "parent", "sub");
-    const worktreePath = "../wt/feature";
-    const absolutePath = join(tmpDir, "parent", "wt", "feature");
-    mkdirSync(parentCwd, { recursive: true });
-    mkdirSync(absolutePath, { recursive: true });
-
-    const commonDir = join(tmpDir, "shared.git");
-    const gitResults = new Map<string, string | null>([
-      [parentCwd, commonDir],
-      [absolutePath, commonDir],
-    ]);
-
-    const result = await validateWorktreePath(makePi(gitResults), worktreePath, parentCwd);
-
-    expect(result.ok).toBe(true);
-    const success = result as WorktreeValidationSuccess;
-    expect(success.resolvedPath).toBe(absolutePath);
+    expect((result as WorktreeValidationSuccess).resolvedPath).toBe(absolutePath);
   });
 
   // ── label computation ─────────────────────────────────────────
@@ -420,26 +362,16 @@ describe("validateWorktreePath", () => {
 
   // ── empty / whitespace path ───────────────────────────────────
 
-  it("treats empty string as omitted (returns ok with no path)", async () => {
+  it("treats an empty or whitespace-only string as omitted", async () => {
     const parentCwd = join(tmpDir, "parent");
     mkdirSync(parentCwd, { recursive: true });
 
-    const result = await validateWorktreePath(makePi(new Map()), "", parentCwd);
+    for (const omitted of ["", "   "]) {
+      const result = await validateWorktreePath(makePi(new Map()), omitted, parentCwd);
 
-    expect(result.ok).toBe(true);
-    const success = result as WorktreeValidationSuccess;
-    expect(success.resolvedPath).toBeUndefined();
-  });
-
-  it("treats whitespace-only string as omitted", async () => {
-    const parentCwd = join(tmpDir, "parent");
-    mkdirSync(parentCwd, { recursive: true });
-
-    const result = await validateWorktreePath(makePi(new Map()), "   ", parentCwd);
-
-    expect(result.ok).toBe(true);
-    const success = result as WorktreeValidationSuccess;
-    expect(success.resolvedPath).toBeUndefined();
+      expect(result.ok).toBe(true);
+      expect((result as WorktreeValidationSuccess).resolvedPath).toBeUndefined();
+    }
   });
 
   // ── symlink resolution ────────────────────────────────────────

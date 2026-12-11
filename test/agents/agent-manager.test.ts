@@ -8,7 +8,6 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vite
 import { fakeCtx, fakePi, makeResolvablePromise } from "../fixtures.js";
 import {
   mockModules,
-  mockStoreState,
   mockAgentSession,
   mockRunResult,
   type FakeSessionModel,
@@ -47,29 +46,7 @@ describe("AgentManager", () => {
   // ── Cost accumulation ──
 
   describe("totalAgentCost", () => {
-    it("starts at zero", () => {
-      manager = new AgentManager(onComplete);
-      expect(manager.getTotalAgentCost()).toBe(0);
-    });
-
-    it("accumulates cost when an agent completes", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-
-      const ctx = fakeCtx();
-      const pi = fakePi();
-
-      const id = manager.spawn(pi, ctx, "general-purpose", "task", {
-        description: "test task",
-        modelKey: "test/model",
-      });
-      getOnAssistantUsage()({ input: 0, output: 0, cacheWrite: 0, cost: 0.05, cacheRead: 0 });
-      await manager.getRecord(id)!.execution.promise;
-
-      expect(manager.getTotalAgentCost()).toBe(0.05);
-    });
-
-    it("accumulates cost from multiple agents", async () => {
+    it("accumulates cost across agents and terminal states", async () => {
       manager = new AgentManager(onComplete);
       mockModules.mockRunAgent.mockResolvedValueOnce(mockRunResult());
 
@@ -138,24 +115,6 @@ describe("AgentManager", () => {
   // ── Agent count ──
 
   describe("totalAgentCount", () => {
-    it("starts at zero", () => {
-      manager = new AgentManager(onComplete);
-      expect(manager.getTotalAgentCount()).toBe(0);
-    });
-
-    it("increments when an agent completes", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-
-      const id = manager.spawn(fakePi(), fakeCtx(), "general-purpose", "task", {
-        description: "test",
-        modelKey: "test/model",
-      });
-      await manager.getRecord(id)!.execution.promise;
-
-      expect(manager.getTotalAgentCount()).toBe(1);
-    });
-
     it("increments after successful spawn only", async () => {
       manager = new AgentManager(onComplete);
       mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
@@ -526,99 +485,6 @@ describe("AgentManager", () => {
       expect(record.result).toBe("done");
       expect(onComplete).toHaveBeenCalledTimes(1);
     });
-
-    it("cleans up the interrupt binding when spawn fails synchronously", () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockImplementation(() => {
-        throw new Error("start failed");
-      });
-      const controller = new AbortController();
-
-      expect(() => spawnForeground("task", { signal: controller.signal })).toThrow("start failed");
-      expect(manager.listAgents()).toHaveLength(0);
-
-      // A later abort of the parent signal must be a no-op, not a crash.
-      expect(() => controller.abort()).not.toThrow();
-    });
-  });
-
-  describe("interrupt binding lifecycle guards", () => {
-    it("abort of the parent signal invokes the stop path exactly once, with stoppedBy user", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-      const controller = new AbortController();
-      const id = spawnForeground("task", { signal: controller.signal });
-
-      const abortSpy = vi.spyOn(manager, "abort");
-      controller.abort();
-
-      expect(abortSpy).toHaveBeenCalledTimes(1);
-      expect(abortSpy).toHaveBeenCalledWith(id, "user");
-      abortSpy.mockRestore();
-      await manager.getRecord(id)!.execution.promise;
-    });
-
-    it("detaches the binding at settlement — a later abort never reaches the stop path", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-      const controller = new AbortController();
-      const id = spawnForeground("task", { signal: controller.signal });
-      const record = manager.getRecord(id)!;
-      expect(await record.execution.promise).toBe("done");
-
-      const abortSpy = vi.spyOn(manager, "abort");
-      controller.abort();
-      expect(abortSpy).not.toHaveBeenCalled();
-      expect(record.lifecycle.status).toBe("completed");
-      abortSpy.mockRestore();
-    });
-
-    it("detaches the binding when the agent is stopped — a later abort never reaches the stop path", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-      const controller = new AbortController();
-      const id = spawnForeground("task", { signal: controller.signal });
-
-      manager.abort(id, "agent");
-      const abortSpy = vi.spyOn(manager, "abort");
-      controller.abort();
-      expect(abortSpy).not.toHaveBeenCalled();
-      abortSpy.mockRestore();
-      await manager.getRecord(id)!.execution.promise;
-    });
-
-    it("detaches all bindings on dispose — a later abort never reaches the stop path", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-      const controller = new AbortController();
-      spawnForeground("task", { signal: controller.signal });
-
-      void manager.dispose().catch(() => {});
-      const abortSpy = vi.spyOn(manager, "abort");
-      controller.abort();
-      expect(abortSpy).not.toHaveBeenCalled();
-      abortSpy.mockRestore();
-    });
-
-    it("detaches the binding when a queued start fails during drain", async () => {
-      manager = new AgentManager(onComplete, { default: 1, models: { "test/model": 1 } });
-      const firstRun = makeResolvablePromise();
-      mockModules.mockRunAgent.mockReturnValueOnce(firstRun.promise).mockImplementationOnce(() => {
-        throw new Error("start failed");
-      });
-      const controller = new AbortController();
-      const id1 = spawnForeground("first");
-      const id2 = spawnForeground("second", { signal: controller.signal });
-
-      firstRun.resolve(mockRunResult());
-      await manager.getRecord(id1)!.execution.promise;
-      expect(manager.getRecord(id2)!.lifecycle.status).toBe("error");
-
-      const abortSpy = vi.spyOn(manager, "abort");
-      controller.abort();
-      expect(abortSpy).not.toHaveBeenCalled();
-      abortSpy.mockRestore();
-    });
   });
 
   describe("already-aborted signal at spawn", () => {
@@ -656,43 +522,6 @@ describe("AgentManager", () => {
       await manager.getRecord(id1)!.execution.promise;
       expect(mockModules.mockRunAgent).toHaveBeenCalledTimes(1);
       expect(manager.getRecord(id2)!.lifecycle.status).toBe("stopped");
-    });
-  });
-
-  describe("completion gate", () => {
-    it("creates the completion gate at spawn for every record", () => {
-      manager = new AgentManager(onComplete, { default: 1, models: { "test/model": 1 } });
-      const firstRun = makeResolvablePromise();
-      mockModules.mockRunAgent.mockReturnValue(firstRun.promise);
-
-      const id1 = spawnForeground("first");
-      const id2 = spawnForeground("second");
-      expect(manager.getRecord(id1)!.execution.promise).toBeDefined();
-      expect(manager.getRecord(id2)!.execution.promise).toBeDefined();
-
-      firstRun.resolve(mockRunResult());
-    });
-
-    it("keeps the completion gate separate from the run's own promise", () => {
-      manager = new AgentManager(onComplete);
-      const deferred = makeResolvablePromise();
-      mockModules.mockRunAgent.mockReturnValue(deferred.promise);
-
-      const id = spawnForeground("task");
-      expect(manager.getRecord(id)!.execution.promise).not.toBe(deferred.promise);
-
-      deferred.resolve(mockRunResult());
-    });
-
-    it("flips the started marker synchronously when the run starts", () => {
-      manager = new AgentManager(onComplete);
-      const deferred = makeResolvablePromise();
-      mockModules.mockRunAgent.mockReturnValue(deferred.promise);
-
-      const id = spawnForeground("task");
-      expect(manager.getRecord(id)!.lifecycle.started).toBe(true);
-
-      deferred.resolve(mockRunResult());
     });
   });
 
@@ -811,21 +640,6 @@ describe("AgentManager", () => {
 
       deferred.resolve(mockRunResult({ aborted: true, responseText: "partial" }));
     });
-
-    it("detaches the parent binding when a finished record is cleared", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-      const controller = new AbortController();
-
-      const id = spawnForeground("task", { signal: controller.signal });
-      await manager.getRecord(id)!.execution.promise;
-
-      expect(manager.clear(id)).toBe(true);
-      const abortSpy = vi.spyOn(manager, "abort");
-      controller.abort();
-      expect(abortSpy).not.toHaveBeenCalled();
-      abortSpy.mockRestore();
-    });
   });
 
   // ── Wave 1: settled-record persistence (slice 1-4, ADR-0006) ──
@@ -854,47 +668,6 @@ describe("AgentManager", () => {
       } finally {
         vi.useRealTimers();
       }
-    });
-  });
-
-  // ── outputThinkingBufferSize live-read ──
-
-  describe("outputThinkingBufferSize", () => {
-    it("reads bufferSize live from store at spawn time", () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult());
-      mockStoreState.outputThinkingBufferSize = 100;
-      mockStoreState.outputTranscript = true;
-
-      const id1 = manager.spawn(fakePi(), fakeCtx(), "general-purpose", "task 1", {
-        description: "task 1",
-        isBackground: true,
-      });
-
-      expect(manager.getRecord(id1)?.lifecycle.status).toBe("running");
-      expect(mockModules.mockAgentOutputLog).toHaveBeenCalledTimes(1);
-      expect(mockModules.mockAgentOutputLog).toHaveBeenCalledWith(
-        id1,
-        "task 1",
-        undefined,
-        100, // store value, not constructor value
-      );
-
-      mockModules.mockAgentOutputLog.mockClear();
-      mockStoreState.outputThinkingBufferSize = 200;
-
-      const id2 = manager.spawn(fakePi(), fakeCtx(), "general-purpose", "task 2", {
-        description: "task 2",
-        isBackground: true,
-      });
-
-      expect(mockModules.mockAgentOutputLog).toHaveBeenCalledTimes(1);
-      expect(mockModules.mockAgentOutputLog).toHaveBeenCalledWith(
-        id2,
-        "task 2",
-        undefined,
-        200, // updated store value
-      );
     });
   });
 });

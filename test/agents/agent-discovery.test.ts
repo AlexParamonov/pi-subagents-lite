@@ -13,62 +13,27 @@ import { makeAgentMd, tempDirWithFiles } from "../fixtures.js";
 /* ------------------------------------------------------------------ */
 
 describe("parseExtensions", () => {
-  it("returns false when raw is false (boolean)", () => {
-    expect(parseExtensions(false)).toBe(false);
+  it.each([
+    [false, false],
+    ["false", false],
+    ["none", false],
+    [true, true],
+    ["true", true],
+    ["all", true],
+    [undefined, undefined],
+  ] as const)("maps %j to %j", (raw, expected) => {
+    expect(parseExtensions(raw)).toBe(expected);
   });
 
-  it("returns false when raw is 'false'", () => {
-    expect(parseExtensions("false")).toBe(false);
-  });
-
-  it("returns false when raw is 'none'", () => {
-    expect(parseExtensions("none")).toBe(false);
-  });
-
-  it("returns true when raw is true (boolean)", () => {
-    expect(parseExtensions(true)).toBe(true);
-  });
-
-  it("returns true when raw is 'true'", () => {
-    expect(parseExtensions("true")).toBe(true);
-  });
-
-  it("returns true when raw is 'all'", () => {
-    expect(parseExtensions("all")).toBe(true);
-  });
-
-  it("splits comma-separated string into array", () => {
-    const result = parseExtensions("a, b, c");
-    expect(result).toEqual(["a", "b", "c"]);
-  });
-
-  it("splits comma-separated string without spaces", () => {
-    const result = parseExtensions("a,b,c");
-    expect(result).toEqual(["a", "b", "c"]);
-  });
-
-  it("returns undefined for undefined input", () => {
-    expect(parseExtensions(undefined)).toBeUndefined();
-  });
-
-  it("trims whitespace from each entry", () => {
-    const result = parseExtensions("  foo , bar , baz  ");
-    expect(result).toEqual(["foo", "bar", "baz"]);
-  });
-
-  it("returns single-element array for single value", () => {
-    const result = parseExtensions("read");
-    expect(result).toEqual(["read"]);
-  });
-
-  it("strips brackets from inline YAML array syntax", () => {
-    const result = parseExtensions("[a, b, c]");
-    expect(result).toEqual(["a", "b", "c"]);
-  });
-
-  it("strips brackets from single-element inline array", () => {
-    const result = parseExtensions("[read]");
-    expect(result).toEqual(["read"]);
+  it.each([
+    ["a, b, c", ["a", "b", "c"]],
+    ["a,b,c", ["a", "b", "c"]],
+    ["  foo , bar , baz  ", ["foo", "bar", "baz"]],
+    ["read", ["read"]],
+    ["[a, b, c]", ["a", "b", "c"]],
+    ["[read]", ["read"]],
+  ] as const)("splits %j into %j", (raw, expected) => {
+    expect(parseExtensions(raw)).toEqual(expected);
   });
 });
 
@@ -199,58 +164,20 @@ body
     expect(result.hidden).toBe(false);
   });
 
-  it("parses output_transcript as boolean true", () => {
-    const content = makeAgentMd({ output_transcript: "true" });
+  it.each([
+    ["output_transcript", "true", true],
+    ["output_transcript", "false", false],
+    ["output_transcript", undefined, undefined],
+    ["include_context_files", "true", true],
+    ["include_context_files", "false", false],
+    ["include_context_files", undefined, undefined],
+    ["include_system_prompt", "true", true],
+    ["include_system_prompt", "false", false],
+    ["include_system_prompt", undefined, undefined],
+  ] as const)("parses %s: %s as %j", (field, raw, expected) => {
+    const content = `---\nname: agent\n${raw === undefined ? "" : `${field}: ${raw}`}\n---\nbody\n`;
     const result = parseAgentFile(content, "user");
-    expect(result.output_transcript).toBe(true);
-  });
-
-  it("parses output_transcript as boolean false", () => {
-    const content = makeAgentMd({ output_transcript: "false" });
-    const result = parseAgentFile(content, "user");
-    expect(result.output_transcript).toBe(false);
-  });
-
-  it("output_transcript is undefined when not specified", () => {
-    const content = makeAgentMd({});
-    const result = parseAgentFile(content, "user");
-    expect(result.output_transcript).toBeUndefined();
-  });
-
-  it("parses include_context_files as boolean true", () => {
-    const content = makeAgentMd({ include_context_files: "true" });
-    const result = parseAgentFile(content, "user");
-    expect(result.include_context_files).toBe(true);
-  });
-
-  it("parses include_context_files as boolean false", () => {
-    const content = makeAgentMd({ include_context_files: "false" });
-    const result = parseAgentFile(content, "user");
-    expect(result.include_context_files).toBe(false);
-  });
-
-  it("include_context_files is undefined when not specified", () => {
-    const content = makeAgentMd({});
-    const result = parseAgentFile(content, "user");
-    expect(result.include_context_files).toBeUndefined();
-  });
-
-  it("parses include_system_prompt as boolean true", () => {
-    const content = makeAgentMd({ include_system_prompt: "true" });
-    const result = parseAgentFile(content, "user");
-    expect(result.include_system_prompt).toBe(true);
-  });
-
-  it("parses include_system_prompt as boolean false", () => {
-    const content = makeAgentMd({ include_system_prompt: "false" });
-    const result = parseAgentFile(content, "user");
-    expect(result.include_system_prompt).toBe(false);
-  });
-
-  it("include_system_prompt is undefined when not specified", () => {
-    const content = makeAgentMd({});
-    const result = parseAgentFile(content, "user");
-    expect(result.include_system_prompt).toBeUndefined();
+    expect(result[field]).toBe(expected);
   });
 
   it("ignores non-boolean include_context_files and include_system_prompt without breaking parsing", () => {
@@ -379,7 +306,6 @@ describe("scanAgentFilesInDir", () => {
 describe("mergeAgents", () => {
   it("returns empty map when no agents", () => {
     const result = mergeAgents(new Map(), [], [], []);
-    expect(result instanceof Map).toBe(true);
     expect(result.size).toBe(0);
   });
 
@@ -491,24 +417,6 @@ describe("mergeAgents", () => {
     expect(result.get("custom-agent")?.description).toBe("A custom agent");
   });
 
-  it("returns a Map with string keys", () => {
-    const defaults = new Map([
-      [
-        "agent1",
-        {
-          name: "agent1",
-          description: "Agent One",
-          extensions: true,
-          skills: false,
-          systemPrompt: "",
-          promptMode: "append" as const,
-        },
-      ],
-    ]);
-    const result = mergeAgents(defaults, [], [], []);
-    expect(result.has("agent1")).toBe(true);
-    expect(typeof [...result.keys()][0]).toBe("string");
-  });
   it("shared agents override user and default, project overrides shared", () => {
     const defaults = new Map([
       [

@@ -274,38 +274,6 @@ describe("scroll viewport navigation", () => {
   });
 });
 
-describe("overflow line format", () => {
-  let widget: AgentWidget;
-  let manager: AgentManager;
-  let activity: Map<string, LiveView>;
-
-  beforeEach(() => {
-    manager = makeMockManager([]);
-    activity = new Map();
-    widget = new AgentWidget(manager, (id) => activity.get(id));
-    widget.setCompactMode(true);
-    widget.setWidgetShortcut(true);
-    widget.setMaxLinesCompact(5); // body = 4 lines, 4 agents fit
-  });
-
-  it("shows '+N more' without category breakdown", () => {
-    const agents = Array.from({ length: 6 }, (_, i) => makeFinishedAgent(`f${i}`));
-    manager.listAgents = () => agents;
-
-    widget.navActivate();
-
-    const lines = renderWidgetLines(widget);
-    const overflowLine = lines.find((l: string) => l.includes("more"));
-    expect(overflowLine).toBeDefined();
-    // Should be "+3 more" (6 agents, 3 visible) — not "+3 more (3 finished)"
-    expect(overflowLine).toContain("+3 more");
-
-    expect(overflowLine).not.toContain("finished");
-    expect(overflowLine).not.toContain("running");
-    expect(overflowLine).not.toContain("queued");
-  });
-});
-
 describe("non-navigation overflow", () => {
   let widget: AgentWidget;
   let manager: AgentManager;

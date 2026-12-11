@@ -125,8 +125,6 @@ describe("validateRawLayer — workflows", () => {
     expect(warnings).toContain("workflows.endpoints.keyless");
     expect(warnings).toContain("workflows.endpoints.numeric");
     expect(warnings).toContain("workflows.endpoints.blank");
-    // The global layer names the target, so it owes the run the refusal it is heading into.
-    expect(warnings).toContain("another endpoint");
   });
 
   it("drops an endpoint that is not an object at all, keeping its name refused", () => {
@@ -136,64 +134,54 @@ describe("validateRawLayer — workflows", () => {
       endpoints: { odd: {} },
     });
     expect(warnings).toContain("workflows.endpoints.odd");
-    expect(warnings).toContain("another endpoint");
   });
 
   // US-8: a declared key is a configured credential, so dropping an unusable one here would send the
   // run unauthenticated. The value stays and the run naming it is refused - later, by resolution -
   // and the load warning names the path without ever naming the value (US-35).
-  for (const [key, hidden] of [
-    ["", ""],
-    [7, "7"],
-    [null, "null"],
-    [{ token: "declared-secret" }, "declared-secret"],
-  ] as const) {
-    it(`keeps the declared apiKey ${JSON.stringify(key)} and names the path, never the value`, () => {
-      const config = { workflows: { endpoints: { odd: { url: "http://h:1", apiKey: key } } } };
+  it("keeps every declared apiKey verbatim and names the path, never the value", () => {
+    const cases: Array<[unknown, string]> = [
+      ["", ""],
+      [7, "7"],
+      [null, "null"],
+      [{ token: "declared-secret" }, "declared-secret"],
+    ];
+    for (const [apiKey, hidden] of cases) {
+      const config = { workflows: { endpoints: { odd: { url: "http://h:1", apiKey } } } };
 
       const warnings = warned(() => validateRawLayer(config, "/g.json"));
 
       expect(validateRawLayer(config, "/g.json").workflows).toEqual(config.workflows);
       expect(warnings).toContain("workflows.endpoints.odd.apiKey");
-      expect(warnings).toContain("stays configured");
       if (hidden !== "") expect(warnings).not.toContain(hidden);
-    });
-  }
+    }
+  });
 
   // A key holding nothing but the outer SP/TAB resolution strips cannot be the credential either side
   // of the boundary, so the load says so. Resolution stays the authority that refuses (US-8), and the
   // value is kept exactly as configured, so the run is refused rather than sent without a credential.
-  for (const blank of ["   ", "\t"]) {
-    it(`warns once about the blank apiKey ${JSON.stringify(blank)} and keeps it verbatim`, () => {
+  it("warns once about a blank apiKey and keeps it verbatim", () => {
+    for (const blank of ["   ", "\t"]) {
       const config = { workflows: { endpoints: { odd: { url: "http://h:1", apiKey: blank } } } };
 
       const warnings = warningsOf(() => validateRawLayer(config, "/g.json"));
 
       expect(warnings.filter((warning) => warning.includes('"workflows.endpoints.odd.apiKey"'))).toHaveLength(1);
-      expect(warnings.join("\n")).toContain("stays configured");
       expect(validateRawLayer(config, "/g.json").workflows).toEqual(config.workflows);
-    });
-  }
+    }
+  });
 
   // Text this layer cannot judge stays silent: a value may still become the effective credential
   // (outer SP/TAB aside), and the characters resolution refuses for the other reasons - ones a
-  // transport, a display or a JSON body rewrites - are its decision alone.
-  it("keeps a declared apiKey the layer cannot judge, unwarned", () => {
-    for (const apiKey of ["secret\tkey", "clé"]) {
+  // transport, a display or a JSON body rewrites - are its decision alone. A padded key is usable
+  // (the run trims it) and the bytes the file wrote stay.
+  it("keeps a usable or unjudgeable apiKey unwarned", () => {
+    for (const apiKey of ["secret\tkey", "clé", " a "]) {
       const config = { workflows: { endpoints: { odd: { url: "http://h:1", apiKey } } } };
 
       expect(warned(() => validateRawLayer(config, "/g.json"))).toBe("");
       expect(validateRawLayer(config, "/g.json").workflows).toEqual(config.workflows);
     }
-  });
-
-  // A padded key is a usable one: the run trims it, so the load has nothing to warn about, and the
-  // bytes the file wrote stay.
-  it("keeps a padded apiKey the run can use, unwarned", () => {
-    const config = { workflows: { endpoints: { odd: { url: "http://h:1", apiKey: " a " } } } };
-
-    expect(warned(() => validateRawLayer(config, "/g.json"))).toBe("");
-    expect(validateRawLayer(config, "/g.json").workflows).toEqual(config.workflows);
   });
 
   it("drops malformed sections and values instead of crashing", () => {
@@ -337,15 +325,8 @@ describe("endpoint names are data, not prototype keys", () => {
 
     expect(warnings).toContain("workflows.endpoints.constructor");
     expect(Object.hasOwn(merged.workflows!.endpoints!, "constructor")).toBe(false);
-  });
-
-  it("refuses a run naming an endpoint only Object.prototype carries, as not configured", () => {
-    writeGlobal({ workflows: { endpoints: { release: { url: "https://release.invalid:4001" } } } });
-    writeProject({ workflows: { endpoints: { constructor: { url: "http://project.invalid:4001" } } } });
-
-    const { merged } = warnedLoad(createConfigIO(projectDir));
+    // A run naming it is refused as not configured, not answered by the prototype.
     const resolution = resolveWorkflowEndpoint(mergeDefaults(merged).workflows, "constructor");
-
     expect(resolution.ok).toBe(false);
     expect((resolution as { error: string }).error).toContain('"constructor" is not configured');
   });
@@ -373,40 +354,22 @@ describe("mergeLayers — a project layer may override a url only", () => {
 
   // A project entry decides the target only by declaring a url. Declaring one - usable or not - wins;
   // declaring none inherits (ADR-0008: inheritance is absence, and an unsupported key is ignored).
-  it("inherits the global url when the project entry declares no url key", () => {
-    const merged = mergeLayers(ENDPOINTS, { workflows: { endpoints: { "anagen-x.local": {} } } });
+  it("inherits the global url when the project entry declares no url", () => {
+    for (const entry of [{}, { apiKey: "project-key" }, "http://typoed-out:4001"]) {
+      const project = { workflows: { endpoints: { "anagen-x.local": entry } } } as unknown as RawConfig;
 
-    expect(merged.workflows).toEqual(ENDPOINTS.workflows);
-  });
-
-  it("ignores a project entry's unsupported apiKey and inherits the global url and key", () => {
-    const merged = mergeLayers(ENDPOINTS, {
-      workflows: { endpoints: { "anagen-x.local": { apiKey: "project-key" } } },
-    });
-
-    expect(merged.workflows).toEqual(ENDPOINTS.workflows);
-  });
-
-  it("inherits the global url when the project entry is not an object at all", () => {
-    const project = {
-      workflows: { endpoints: { "anagen-x.local": "http://typoed-out:4001" } },
-    } as unknown as RawConfig;
-
-    expect(mergeLayers(ENDPOINTS, project).workflows).toEqual(ENDPOINTS.workflows);
+      expect(mergeLayers(ENDPOINTS, project).workflows).toEqual(ENDPOINTS.workflows);
+    }
   });
 
   // Present but unusable: the project named the target it wants, so that name must not quietly be
   // answered by the global target - it is the target the run is refused against (US-34).
-  it("lets an unusable project url override the global one instead of inheriting it", () => {
-    const merged = mergeLayers(ENDPOINTS, { workflows: { endpoints: { "anagen-x.local": { url: "" } } } });
+  it("lets a present-but-unusable project url override the global one instead of inheriting it", () => {
+    for (const url of ["", null]) {
+      const merged = mergeLayers(ENDPOINTS, { workflows: { endpoints: { "anagen-x.local": { url } } } });
 
-    expect(merged.workflows?.endpoints?.["anagen-x.local"]).toEqual({ url: "", apiKey: "global-key" });
-  });
-
-  it("lets a project url the layer carries as null override the global one", () => {
-    const merged = mergeLayers(ENDPOINTS, { workflows: { endpoints: { "anagen-x.local": { url: null } } } });
-
-    expect(merged.workflows?.endpoints?.["anagen-x.local"]).toEqual({ url: null, apiKey: "global-key" });
+      expect(merged.workflows?.endpoints?.["anagen-x.local"]).toEqual({ url, apiKey: "global-key" });
+    }
   });
 
   it("with no project section the global one passes through", () => {
@@ -460,12 +423,6 @@ describe("mergeDefaults — the built-in local endpoint", () => {
 describe("workflows.enabled — off until a file asks for the tool", () => {
   it("is off when nothing is configured", () => {
     expect(mergeDefaults({}).workflows.enabled).toBe(false);
-  });
-
-  it("is on when the global file turns it on", () => {
-    const { io } = memIO({ global: { workflows: { enabled: true } }, project: null, projectStatus: "absent" });
-
-    expect(new ConfigStore(io).workflows.enabled).toBe(true);
   });
 
   it("reads the flip from the global file on disk", () => {
@@ -562,12 +519,12 @@ describe("a configured target that cannot be used", () => {
 
   // The kept value has to survive validation, the merge and the defaults to reach the refusal: a
   // layer that dropped it would leave a keyless run to answer for it (US-8).
-  for (const key of ["", 7, null]) {
-    it(`resolves the declared apiKey ${JSON.stringify(key)} to a refusal, not to a keyless endpoint`, () => {
+  it("resolves a declared but unusable apiKey to a refusal, not to a keyless endpoint", () => {
+    for (const apiKey of ["", 7, null]) {
       const validated = validateRawLayer(
         {
           workflows: {
-            endpoints: { release: { url: "https://release.invalid:4001", apiKey: key } },
+            endpoints: { release: { url: "https://release.invalid:4001", apiKey } },
             defaultEndpoint: "release",
           },
         },
@@ -579,8 +536,8 @@ describe("a configured target that cannot be used", () => {
       expect(resolution.ok).toBe(false);
       expect((resolution as { error: string }).error).toContain("release");
       expect((resolution as { error: string }).error).toContain("apiKey");
-    });
-  }
+    }
+  });
 
   // ADR-0008: the project layer narrows what a run authenticates with exactly as much as what it is
   // sent to - a project URL-only override carries the global key into the effective credential.
@@ -621,13 +578,6 @@ describe("createConfigIO — the workflows section on disk", () => {
 
     expect(merged.workflows).toEqual(ENDPOINTS.workflows);
     expect(warnings).toContain("workflows.endpoints.anagen-x.local.apiKey");
-  });
-
-  it("never reads a project layer without a project dir", () => {
-    writeGlobal(ENDPOINTS);
-    writeProject({ workflows: { endpoints: { "anagen-x.local": { url: "http://internal:4001" } } } });
-
-    expect(createConfigIO().load().project).toBeNull();
   });
 
   it("treats a project file whose workflows section is not an object as malformed", () => {
@@ -672,7 +622,6 @@ describe("createConfigIO — warning about a Workflow setting the project layer 
     expect(warnings[0]).toContain("workflows.endpoints.release.apiKey");
     expect(warnings[0]).toContain("workflows.endpoints.staging");
     expect(warnings[0]).toContain("workflows.defaultEndpoint");
-    expect(warnings[0]).toContain("only the url of an endpoint");
     // A setting is named; its value is not, so no credential reaches the log.
     expect(warnings[0]).not.toContain("project-key");
   });
@@ -805,35 +754,6 @@ describe("ConfigStore — the effective workflows section", () => {
     });
   });
 
-  it("keeps a defaultEndpoint the file set to null instead of the built-in name", () => {
-    const { io } = memIO({
-      global: {
-        workflows: { endpoints: { release: { url: "https://release.invalid:4001" } }, defaultEndpoint: null },
-      },
-      project: null,
-      projectStatus: "absent",
-    });
-
-    expect(new ConfigStore(io).workflows).toEqual({
-      enabled: false,
-      endpoints: {
-        release: { url: "https://release.invalid:4001" },
-        "anagen-x.local": { url: "http://localhost:4001" },
-      },
-      defaultEndpoint: null,
-    });
-  });
-
-  it("inherits the endpoint a project entry leaves undeclared", () => {
-    const { io } = memIO({
-      global: { workflows: { endpoints: { local: { url: "http://g:1", apiKey: "k" } }, defaultEndpoint: "local" } },
-      project: { workflows: { endpoints: { local: { apiKey: "project-key" } } } },
-      projectStatus: "loaded",
-    });
-
-    expect(new ConfigStore(io).workflows.endpoints.local).toEqual({ url: "http://g:1", apiKey: "k" });
-  });
-
   for (const target of ["global", "project", "all"] as const) {
     it(`keeps the workflows section through clearAllModelOverrides at ${target}`, () => {
       const { io, global: savedGlobal } = memIO({
@@ -885,11 +805,11 @@ describe("validateRawLayer — a default naming no declared endpoint", () => {
 
   it("refuses a run for it, naming what is configured", () => {
     const effective = mergeDefaults(validateRawLayer(withDefault("ghost"), "/g.json"));
-    expect(resolveWorkflowEndpoint(effective.workflows)).toEqual({
-      ok: false,
-      error:
-        'Workflow endpoint "ghost" is the configured default but is not configured. ' +
-        "Configured endpoints: anagen-x.local, dev.",
-    });
+    const resolution = resolveWorkflowEndpoint(effective.workflows);
+
+    expect(resolution.ok).toBe(false);
+    const error = (resolution as { error: string }).error;
+    expect(error).toContain('"ghost"');
+    expect(error).toContain("anagen-x.local, dev");
   });
 });

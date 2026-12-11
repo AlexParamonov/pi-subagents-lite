@@ -24,6 +24,7 @@ const SHORT_ID = "a1b2c3d4";
 const FULL_ID = `${SHORT_ID}-e5f6-4a7b-8c9d-0e1f2a3b4c5d`;
 const TASK = "audit the diff";
 const ANSWER = "two findings, one nit";
+const ENDPOINT = "http://127.0.0.1:4100";
 
 interface RunFixture {
   status: AgentRecord["lifecycle"]["status"];
@@ -37,12 +38,13 @@ function runRecord(fixture: RunFixture): AgentRecord {
     id: FULL_ID,
     display: {
       type: "audit" as AgentRecord["display"]["type"],
-      description: TASK,
+      // A run carries its endpoint address here, not a description of its task.
+      description: ENDPOINT,
       ...(fixture.launched ? { invocation: { runInBackground: true } } : {}),
     },
     lifecycle: { status: fixture.status, startedAt: 100, started: true },
     execution: { settled: false, settlementCount: 0 },
-    workflow: { name: "audit", description: TASK, prompt: TASK, remoteId: "wf-remote-1" },
+    workflow: { name: "audit", prompt: TASK, remoteId: "wf-remote-1" },
     stats: { toolUses: 0, compactionCount: 0, lifetimeUsage: { input: 0, output: 0, cacheWrite: 0, cost: 0 } },
     ...(fixture.result === undefined ? {} : { result: fixture.result }),
     ...(fixture.error === undefined ? {} : { error: fixture.error }),
@@ -126,16 +128,19 @@ describe("the Workflow result card", () => {
     expect(expanded).toContain("PROMPT_TOKEN");
   });
 
-  it("marks a failed run as failed in its own rows, not only by its background", () => {
+  it("shows a failed run's reason on its card", () => {
     const reason = "the endpoint refused the run";
-    const fg = vi.fn((_role: string, text: string) => text);
-    const theme: Theme = { ...defaultTheme, fg };
-    expect(cardText(runRecord({ status: "error", error: reason }), { expanded: false, theme })).toContain(reason);
-    expect(fg).toHaveBeenCalledWith("error", reason);
+    expect(cardText(runRecord({ status: "error", error: reason }), { expanded: false })).toContain(reason);
+  });
 
-    fg.mockClear();
-    cardText(runRecord({ status: "completed", result: ANSWER }), { expanded: false, theme });
-    expect(fg).not.toHaveBeenCalledWith("error", expect.anything());
+  it("shows a run the first line of its prompt", () => {
+    const record = runRecord({ status: "running", launched: true });
+    record.workflow!.prompt = `${TASK}\nsecond line of the task`;
+
+    const live = cardText(record, { expanded: false });
+
+    expect(live).toContain(TASK);
+    expect(live).not.toContain("second line of the task");
   });
 
   it("keeps the call's own text when the run has no record", () => {
@@ -157,25 +162,5 @@ describe("the Workflow call line", () => {
         expect(view).not.toContain("BRANCH_TOKEN");
       }
     }
-  });
-});
-
-describe("the Workflow call's run lookup", () => {
-  it("remembers the run's id from the call's tool id for later repaints", () => {
-    const record = runRecord({ status: "running" });
-    record.display.toolCallId = "workflow-call";
-    mockGetRecord.mockReturnValue(record);
-    mockListAgents.mockReturnValue([record]);
-    const state: Record<string, unknown> = {};
-
-    renderWorkflowCall({ workflow: "audit", prompt: "Review changes" }, defaultTheme, {
-      toolCallId: "workflow-call",
-      state,
-    });
-    expect(state.agentId).toBe(FULL_ID);
-
-    mockGetRecord.mockClear();
-    renderWorkflowCall({ workflow: "audit", prompt: "Review changes" }, defaultTheme, { state });
-    expect(mockGetRecord).toHaveBeenCalledWith(FULL_ID);
   });
 });

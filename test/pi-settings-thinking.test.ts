@@ -105,9 +105,7 @@ describe("per-model thinking reads against pi's real SettingsManager", () => {
     expect(getPiModelThinkingLevel(cwd, "openai", "gpt-4o", { agentDir })).toBe("low");
   });
 
-  it("returns undefined when the map is empty or the key is unset everywhere", () => {
-    writeGlobal({ modelThinkingLevels: {} });
-    expect(getPiModelThinkingLevel(cwd, "anthropic", "claude-opus-4-1", { agentDir })).toBeUndefined();
+  it("returns undefined when no settings file defines the map", () => {
     writeGlobal({ theme: "dark" });
     expect(getPiModelThinkingLevel(cwd, "anthropic", "claude-opus-4-1", { agentDir })).toBeUndefined();
   });

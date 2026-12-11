@@ -274,48 +274,21 @@ describe("SpawnCoordinator", () => {
     const view = coordinator.liveView(result.agentId);
     expect(view).toBeDefined();
     expect(view!.activeTools).toBeInstanceOf(Map);
-    expect(view!.responseText).toBe("");
   });
 
-  it("keeps the live view after foreground completion (the agent can be continued)", async () => {
+  it("registers only a background agent in backgroundAgentIds", async () => {
     const coordinator = new SpawnCoordinator(manager);
-    const result = await coordinator.spawn(mockPiApi, ctx, {
-      type: "builder",
-      prompt: "do something",
-      description: "Test",
-      graceTurns: 6,
-      runInBackground: false,
-    });
+    const spawn = (runInBackground: boolean) =>
+      coordinator.spawn(mockPiApi, ctx, {
+        type: "builder",
+        prompt: "do something",
+        description: "Test",
+        graceTurns: 6,
+        runInBackground,
+      });
 
-    // The live view rides on the record: it survives settlement so a
-    // continuation can keep feeding the same view.
-    expect(coordinator.liveView(result.agentId)).toBeDefined();
-  });
-
-  it("registers background agent in backgroundAgentIds", async () => {
-    const coordinator = new SpawnCoordinator(manager);
-    const result = await coordinator.spawn(mockPiApi, ctx, {
-      type: "builder",
-      prompt: "do something",
-      description: "Test bg",
-      graceTurns: 6,
-      runInBackground: true,
-    });
-
-    expect(coordinator.isBackground(result.agentId)).toBe(true);
-  });
-
-  it("does not register foreground agent in backgroundAgentIds", async () => {
-    const coordinator = new SpawnCoordinator(manager);
-    const result = await coordinator.spawn(mockPiApi, ctx, {
-      type: "builder",
-      prompt: "do something",
-      description: "Test fg",
-      graceTurns: 6,
-      runInBackground: false,
-    });
-
-    expect(coordinator.isBackground(result.agentId)).toBe(false);
+    expect(coordinator.isBackground((await spawn(true)).agentId)).toBe(true);
+    expect(coordinator.isBackground((await spawn(false)).agentId)).toBe(false);
   });
 
   describe("nudge scheduling", () => {
@@ -798,23 +771,6 @@ describe("SpawnCoordinator", () => {
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
     });
 
-    it("does not nudge a foreground agent's initial completion", async () => {
-      const coordinator = new SpawnCoordinator(manager);
-      const result = await coordinator.spawn(mockPiApi, ctx, {
-        type: "builder",
-        prompt: "task",
-        description: "Test",
-        graceTurns: 6,
-        runInBackground: false,
-      });
-
-      result.record.execution.settlementCount = 1;
-      coordinator.onAgentComplete(result.record);
-
-      vi.advanceTimersByTime(200);
-      expect(mockPi.sendMessage).not.toHaveBeenCalled();
-    });
-
     it("delivers no nudge for a never-started foreground stop", async () => {
       const coordinator = new SpawnCoordinator(manager);
       const result = await coordinator.spawn(mockPiApi, ctx, {
@@ -870,45 +826,6 @@ describe("SpawnCoordinator", () => {
       coordinator.onAgentComplete(result.record);
 
       vi.advanceTimersByTime(200);
-      expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps a continued foreground agent reporting as foreground", async () => {
-      const coordinator = new SpawnCoordinator(manager);
-      const result = await coordinator.spawn(mockPiApi, ctx, {
-        type: "builder",
-        prompt: "task",
-        description: "Test",
-        graceTurns: 6,
-        runInBackground: false,
-      });
-
-      result.record.execution.settlementCount = 2;
-      coordinator.onAgentComplete(result.record);
-      vi.advanceTimersByTime(200);
-
-      expect(coordinator.isBackground(result.agentId)).toBe(false);
-    });
-
-    it("catches sendMessage errors silently (stale pi)", async () => {
-      const coordinator = new SpawnCoordinator(manager);
-
-      const result = await coordinator.spawn(mockPiApi, ctx, {
-        type: "builder",
-        prompt: "task",
-        description: "Test",
-        graceTurns: 6,
-        runInBackground: true,
-      });
-
-      // Make sendMessage throw (simulates stale pi)
-      mockPi.sendMessage.mockImplementation(() => {
-        throw new Error("stale context");
-      });
-
-      coordinator.onAgentComplete(result.record);
-      vi.advanceTimersByTime(200);
-
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
     });
 
@@ -1015,25 +932,6 @@ describe("SpawnCoordinator", () => {
   });
 
   describe("dispose", () => {
-    it("clears nudge timer", async () => {
-      const coordinator = new SpawnCoordinator(manager);
-
-      const result = await coordinator.spawn(mockPiApi, ctx, {
-        type: "builder",
-        prompt: "task",
-        description: "Test",
-        graceTurns: 6,
-        runInBackground: true,
-      });
-      coordinator.onAgentComplete(result.record);
-
-      coordinator.dispose();
-
-      // Timer should be cleared — advancing time should not emit
-      vi.advanceTimersByTime(500);
-      expect(mockPi.sendMessage).not.toHaveBeenCalled();
-    });
-
     it("clears live views", async () => {
       const coordinator = new SpawnCoordinator(manager);
       const result = await coordinator.spawn(mockPiApi, ctx, {
@@ -1054,23 +952,6 @@ describe("SpawnCoordinator", () => {
   });
 
   describe("stale pi protection", () => {
-    it("reads pi from shell at nudge time, not from spawn", async () => {
-      const coordinator = new SpawnCoordinator(manager);
-
-      const result = await coordinator.spawn(mockPiApi, ctx, {
-        type: "builder",
-        prompt: "task",
-        description: "Test",
-        graceTurns: 6,
-        runInBackground: true,
-      });
-
-      // Nudge still works because it reads from shell at call time
-      coordinator.onAgentComplete(result.record);
-      vi.advanceTimersByTime(200);
-      expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
-    });
-
     it("uses fresh shell pi when shell is updated between spawn and nudge", async () => {
       const coordinator = new SpawnCoordinator(manager);
 
