@@ -17,7 +17,7 @@ import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import { getCoordinator, getManager, getPiInstance, getStore } from "../shell.ts";
 import { formatResultContent } from "../record-result.ts";
 import { isActiveRecord } from "../types.ts";
-import { notedRow, statusIcon } from "../ui/format.ts";
+import { notedRow, recordDescription, statusIcon } from "../ui/format.ts";
 import { plainText } from "../ui/sanitize.ts";
 import type { Theme } from "../ui/types.ts";
 import { registerAgentInvalidation, renderFinalResultBody } from "../ui/renderer.ts";
@@ -164,7 +164,7 @@ export function renderWorkflowResult(
   const running = isActiveRecord(record);
   const background = record.display.invocation?.runInBackground === true;
   const status = notedRow(record, { oneLine: true });
-  const task = firstLine(record.workflow?.description) ?? firstLine(record.workflow?.prompt);
+  const task = recordDescription(record);
   const answer = formatResultContent(record);
 
   const rows: CardRow[] = [];
@@ -195,15 +195,16 @@ export function renderWorkflowResult(
   return composed;
 }
 
-/** Supplied launch parameters as dim metadata: workspace, then prompt. Streamed args may be absent. */
+/** The schema's supplied parameters, in its own order; the workflow name is the call line's title. */
+const PARAMETER_KEYS = ["prompt", "repo_path", "branch", "run_in_background"] as const;
+
+/** Supplied launch parameters as dim metadata, one row each. Streamed args may be absent. */
 function parameterRows(args: Record<string, unknown> | undefined): CardRow[] {
   const rows: CardRow[] = [];
-  for (const key of ["repo_path", "branch"] as const) {
-    const value = argText(args?.[key]);
+  for (const key of PARAMETER_KEYS) {
+    const value = argText(args?.[key]).trimEnd();
     if (value !== "") rows.push({ text: `${key}=${value}`, role: "dim" });
   }
-  const prompt = argText(args?.prompt).trimEnd();
-  if (prompt !== "") rows.push({ text: prompt, role: "dim" });
   return rows;
 }
 

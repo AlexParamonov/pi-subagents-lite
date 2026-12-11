@@ -11,7 +11,7 @@ import type { UICtx } from "../ui/agent-widget.ts";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import { getCoordinator, getManager, getPiInstance, getStore, getWidget } from "../shell.ts";
 import { isActiveRecord } from "../types.ts";
-import { parseThinkingChoice, findModelInRegistry } from "../utils.ts";
+import { parseThinkingChoice, findModelInRegistry, firstPromptLine } from "../utils.ts";
 import { resolveTypeOrDiscover, getAgentConfig } from "./agent-types.ts";
 import { computeSpawnTarget, surfaceSpawnTargetWarnings } from "../spawn/spawn-target.ts";
 import { resolveThinkingLevel } from "../models/thinking-resolution.ts";
@@ -67,10 +67,10 @@ export function findLastAgentCallsFromEntries(entries: SessionEntry[]): AgentCal
   return [];
 }
 
+/** The description a replayed call is re-spawned and reported under: its own, else its prompt's
+ * first line, capped to one row as the live Agent tool records it. */
 function agentCallDescription(call: AgentCallParams): string {
-  if (call.description) return call.description;
-  const firstLine = call.prompt.split("\n")[0];
-  return firstLine.length > 80 ? firstLine.slice(0, 80) : firstLine || call.prompt.slice(0, 80);
+  return call.description || firstPromptLine(call.prompt).slice(0, 80) || call.prompt.slice(0, 80);
 }
 
 /** User-facing label for a skipped call: "type: description (reason)". */

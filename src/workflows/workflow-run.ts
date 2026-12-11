@@ -33,7 +33,7 @@ export interface WorkflowRunArgs {
    */
   definitions: Record<string, Record<string, unknown>>;
   prompt: string;
-  /** The workspace the caller chose: the tool's `path` supplied verbatim, absent when it was omitted. */
+  /** The workspace the caller chose: the tool's `repo_path`/`branch` supplied verbatim, absent when omitted. */
   workspace?: unknown;
   toolCallId?: string;
   /** Return as soon as the endpoint admits the run; its outcome arrives as a notification. */
@@ -159,12 +159,8 @@ export async function runWorkflow(
     return failure(created.error);
   }
 
-  const definitionDescription = args.definition.description;
   const workflow: WorkflowRunInfo = {
     name: args.name,
-    ...(typeof definitionDescription === "string" && definitionDescription.trim() !== ""
-      ? { description: published.shown(definitionDescription) }
-      : {}),
     prompt: request.prompt,
     remoteId: created.workflowId,
   };

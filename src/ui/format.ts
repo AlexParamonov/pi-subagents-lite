@@ -16,9 +16,11 @@ import { agentColorAnsi } from "../agent-color.ts";
 import { getStore } from "../shell.ts";
 import type { SubagentType } from "../agents/types.ts";
 import type { AgentRecord, AgentStatus, WorkflowRunInfo } from "../types.ts";
-import { SHORT_ID_LENGTH } from "../types.ts";
+import { isActiveRecord, SHORT_ID_LENGTH } from "../types.ts";
 import type { Theme } from "./types.ts";
-import { formatTokens, formatCost } from "../agents/usage.ts";
+import { plainText } from "./sanitize.ts";
+import { firstPromptLine } from "../utils.ts";
+import { formatTokens, formatCost, getSessionContextPercent } from "../agents/usage.ts";
 import type { ModelThinkingPlacement } from "../config/types.ts";
 
 // ---- Agent color toggle ----
@@ -159,6 +161,31 @@ export interface StatsVisibility {
 }
 
 /**
+ * The stats `buildStatsParts` reads, built once for every surface that shows a record's usage. A
+ * settled record shows the percent captured at completion, never a live re-read; an active one reads
+ * its session. A caller with its own sample (the running card) passes it.
+ */
+export function recordStatsArgs(a: AgentRecord, contextPercent: number | null = settledOrLivePercent(a)) {
+  return {
+    toolUses: a.stats.toolUses,
+    turnCount: a.stats.turnCount,
+    maxTurns: a.stats.maxTurns,
+    input: a.stats.lifetimeUsage.input,
+    output: a.stats.lifetimeUsage.output,
+    contextPercent,
+    compactions: a.stats.compactionCount,
+    cost: a.stats.lifetimeUsage.cost,
+    durationMs: (a.lifecycle.completedAt ?? Date.now()) - a.lifecycle.startedAt,
+  };
+}
+
+/** The completion sample is an end state; once settled, later session readings cannot change it. */
+function settledOrLivePercent(a: AgentRecord): number | null {
+  if (!isActiveRecord(a) || !a.execution.session) return a.stats.contextPercent ?? null;
+  return getSessionContextPercent(a.execution.session);
+}
+
+/**
  * Build common stats parts: toolUses · turns · input↓ output with context % · cost · time.
  * Shared by the widget, viewer, and renderer for consistent stats display.
  */
@@ -225,9 +252,13 @@ export function recordDisplayName(record: AgentRecord, name: string): string {
   return record.workflow ? workflowDisplayName(record.workflow) : name;
 }
 
-/** A record's one-line description: a workflow names what it runs, then where; an agent keeps its task. */
+/** A record's one-line description: the task it was handed, then the endpoint a Workflow run went to.
+ * The Workflow tool hands a run no description, so its task is the first meaningful line of its prompt;
+ * its `display.description` is that endpoint, never a description of its task. */
 export function recordDescription(record: AgentRecord): string {
-  return [record.workflow?.description, record.display.description].filter((part): part is string => !!part).join("  ");
+  if (!record.workflow) return plainText(record.display.description);
+  const task = plainText(firstPromptLine(record.workflow.prompt).trim());
+  return [task, plainText(record.display.description)].filter(Boolean).join("  ");
 }
 
 /** The row one record paints for itself: its id, what it is, and its lifecycle status. Nothing else

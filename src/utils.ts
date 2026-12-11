@@ -57,6 +57,12 @@ export function toSingleLine(msg: string): string {
   return msg.replace(/[\r\n]+/g, " ").trim();
 }
 
+/** The first line of a prompt that has content, untrimmed: the description a record is handed when
+ * its caller supplied none. Each surface trims, caps or falls back as its own row allows. */
+export function firstPromptLine(prompt: string): string {
+  return prompt.split("\n").find((line) => line.trim() !== "") ?? "";
+}
+
 export function errorMessage(err: unknown): string {
   return toSingleLine(err instanceof Error ? err.message : String(err));
 }

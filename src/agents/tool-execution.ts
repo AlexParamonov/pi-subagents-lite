@@ -16,7 +16,7 @@ import { getAgentConfig, resolveTypeOrDiscover } from "./agent-types.ts";
 import { buildAgentDetails, formatResultContent } from "../record-result.ts";
 import { computeSpawnTarget, surfaceSpawnTargetWarnings } from "../spawn/spawn-target.ts";
 
-import { parseModelKey, findModelInRegistry, parseThinkingChoice } from "../utils.ts";
+import { parseModelKey, findModelInRegistry, parseThinkingChoice, firstPromptLine } from "../utils.ts";
 import { resolveThinkingLevel } from "../models/thinking-resolution.ts";
 import { getPiModelThinkingLevel } from "../pi-settings.ts";
 import { getPiInstance, getStore, getCoordinator, getManager } from "../shell.ts";
@@ -125,7 +125,7 @@ export async function executeAgentTool(
 
   const prompt = params.prompt as string;
   const description =
-    (params.description as string | undefined) || prompt.split("\n")[0].slice(0, 80) || prompt.slice(0, 80);
+    (params.description as string | undefined) || firstPromptLine(prompt).slice(0, 80) || prompt.slice(0, 80);
   const runInBackground = params.run_in_background as boolean | undefined;
   const maxTurns =
     (params.max_turns as number | undefined) ??
