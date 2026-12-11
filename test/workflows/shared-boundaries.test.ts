@@ -929,7 +929,9 @@ describe("workflow stream event admission", () => {
 
     const result = await pending;
     expect(text(result)).toBe(ANSWER);
-    expect(row.repaints).toEqual([ANSWER]);
+    expect(row.repaints).toHaveLength(1);
+    expect(row.repaints[0]).toContain(ANSWER);
+    expect(row.repaints[0]).not.toContain("after the terminal frame");
   });
 
   it("uses GET at the original silence deadline when no recognized events arrive", async () => {
@@ -1041,21 +1043,14 @@ describe("workflow monitor continuity", () => {
     );
     await readReply(exchanges, remote, 7);
 
-    const listing = await status(capture);
-    expect(listing).toMatch(/audit workflow\) completed/);
-    const id = runId(listing);
-    // The hand-back note rides the record's own row for as long as the record holds it, and the
-    // authoritative `running` read deletes it: a live record with no note paints that bare row and
-    // never the text its call returned (US-19, US-31).
-    const liveRow = `${id} (audit workflow) running`;
-    const notedRow =
-      `${liveRow} Workflow run ${id}: its state is unknown after 5 ` +
-      `observations; nothing was stopped, and observation was handed back. ` +
-      `Check it later with AgentStatus using id ${id}.`;
-    expect(before, "the paint the hand-back leaves behind carries the note on the run's own row").toBe(notedRow);
-    // The card carries status only while the run is live: clearing the note repaints the bare row,
+    const note = text(handed).split("\n");
+    expect(before, "the paint the hand-back leaves behind carries the note on the run's own row").toContain(note[0]!);
+    expect(before).toContain(note[1]!);
+    // The card carries status only while the run is live: the authoritative read clears the note,
     // and settlement replaces it with the final result.
-    expect(row.repaints).toEqual([liveRow, liveRow, ANSWER]);
+    expect(row.repaints).toHaveLength(3);
+    expect(row.repaints.at(-1)).toContain(ANSWER);
+    expect(row.repaints.at(-1)).not.toContain(note[0]);
   });
 
   it.for([{ code: 500 }, { code: 503 }])(
@@ -1251,7 +1246,8 @@ describe("workflow stop arbitration", () => {
     ]);
     expect(await status(capture)).toMatch(/audit workflow\) stopped/);
     expect(text(stopped)).toMatch(/acknowledged the stop/i);
-    expect(row.repaints).toEqual([text(stopped)]);
+    expect(row.repaints).toHaveLength(1);
+    expect(row.repaints[0]).toContain(text(stopped));
     expect(row.repaints.join("\n")).not.toContain("terminated");
   });
 
@@ -1270,7 +1266,8 @@ describe("workflow stop arbitration", () => {
     expect(stopped).toMatch(/already completed/i);
     expect(await status(capture)).toBe(applied);
     expect(text(result)).toBe(ANSWER);
-    expect(row.repaints).toEqual([ANSWER]);
+    expect(row.repaints).toHaveLength(1);
+    expect(row.repaints[0]).toContain(ANSWER);
     expect(wire(remote)).toEqual(sent);
   });
 

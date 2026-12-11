@@ -206,7 +206,9 @@ Every call row reads the way pi writes that tool: `bash` shows `$ <command>` and
 
 `compactToolCalls` (default on) presents tool calls compactly. A run of two or more consecutive eligible calls — in the order the viewer already shows them, across turns — becomes one row such as `5 tools (read, grep, find)`.
 
-`ungroupedTools` (default `write`, `edit`, `replace`, `bash`, `codemode`, `Agent`, `StopAgent`, `MessageAgent`) names the tools that keep their normal call block.
+`ungroupedTools` (default `write`, `edit`, `replace`, `bash`, `codemode`, `Agent`, `StopAgent`, `MessageAgent`) names the tools the viewer keeps separate instead of folding into a run; such a call keeps its three-line block while its turn is being made.
+
+Everything above a visible model reply is a finished turn. A finished turn whose calls took more than one position collapses into one row such as `4 tools (bash, read, grep)`, ungrouped blocks included; click it to open that turn's layout beneath and click again to close. A one-call turn is left alone: a single tool is never summarized.
 
 A `codemode` call stays separate even if you remove it from `ungroupedTools`. It shows a live trace of its nested calls in the usual tool row format, such as `read package.json:1-12`. In compact mode, adjacent eligible nested calls group into a single row that counts running, failed, and cancelled calls; ungrouped calls show their own status icons. Expand `codemode` to see the script, individual calls, and any reported failure reasons.
 

@@ -9,7 +9,7 @@
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { getManager, getStore } from "../shell.ts";
+import { getManager, getStore, getWidget } from "../shell.ts";
 import { isActiveRecord, SHORT_ID_LENGTH, type AgentRecord } from "../types.ts";
 import { detailRows, type WorkflowDetailRow, type WorkflowNodeStatus } from "../workflows/stream-view.ts";
 import {
@@ -25,6 +25,19 @@ import type { Theme } from "./types.ts";
 
 /** Show this record's details over the surface that opened them, and answer when the reader closes them. */
 export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRecord): Promise<void> {
+  // Own the flag here, where the viewer opens: the input listener can't see pi's overlay, and every
+  // caller (widget Enter, `/agents`) must be covered, not just the one that remembers to set it.
+  const widget = getWidget();
+  widget?.setViewerOpen(true);
+  try {
+    return await showDetails(ui, record);
+  } finally {
+    widget?.setViewerOpen(false);
+  }
+}
+
+/** Resolve what this record has to show and hand it to the viewer in its overlay. */
+function showDetails(ui: ExtensionUIContext, record: AgentRecord): Promise<void> {
   const session = record.execution.session;
   if (record.workflow || (!session && !!record.error)) {
     // A run has no session; neither does a record that failed before one was created. Both are shown
@@ -33,11 +46,9 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
     const manager = getManager();
     const wiring: ConversationViewerOptions = record.workflow
       ? {
-          // A run's calls are always a run: its reader gets the compact group, while pi's global flag
-          // still decides whether that group is summarized or shown as individual calls. The stored
-          // ungrouped list is a main-session preference, so it does not split a run's own calls.
+          // A run's calls are always compact; the stored ungrouped list is shared with a session's
+          // transcript so a selected call folds the same way on both surfaces.
           compactToolCalls: true,
-          ungroupedTools: [],
           toolDisplay: expand,
           ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
         }

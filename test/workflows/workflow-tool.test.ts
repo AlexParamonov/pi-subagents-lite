@@ -371,10 +371,10 @@ describe("Workflow call line", () => {
     const rows = renderWorkflowCall({ prompt: "PROMPT_TOKEN" }, defaultTheme)
       .render(240)
       .map((row) => row.trimEnd());
+    const view = rows.join("\n");
 
-    expect(rows).toHaveLength(2);
-    expect(rows[1]).toContain("PROMPT_TOKEN");
-    expect(rows[0]).not.toMatch(/undefined|null|unknown/i);
+    expect(view).not.toContain("PROMPT_TOKEN");
+    expect(view).not.toMatch(/undefined|null|unknown/i);
   });
 });
 

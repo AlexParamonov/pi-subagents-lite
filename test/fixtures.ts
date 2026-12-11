@@ -25,6 +25,7 @@ import type {
   AgentRecord,
 } from "../src/types.js";
 import type { SubagentsConfig } from "../src/models/model-precedence.js";
+import type { StatsVisibility } from "../src/ui/format.js";
 import type { SpawnCoordinator } from "../src/spawn/spawn-coordinator.js";
 import type { AgentWidget } from "../src/ui/agent-widget.js";
 
@@ -83,6 +84,8 @@ export function makeAgentRecord(overrides: AgentRecordOverrides = {}): AgentReco
 /** The partial ConfigStore projection the shell mock serves. */
 export interface MockShellStore {
   agent: Partial<SubagentsConfig["agent"]>;
+  /** What an Agent card and the viewer's header may show, as the store resolves it. */
+  statsVisibility?: StatsVisibility;
   modelFor?: (type: string, parentModelId: string, agentConfig?: { model?: string }) => string;
   notifyToolsExpanded?: (expanded: boolean) => void;
 }

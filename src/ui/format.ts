@@ -14,7 +14,7 @@
 import { getAgentConfig } from "../agents/agent-types.ts";
 import { agentColorAnsi } from "../agent-color.ts";
 import { getStore } from "../shell.ts";
-import type { SubagentType, AgentInvocation } from "../agents/types.ts";
+import type { SubagentType } from "../agents/types.ts";
 import type { AgentRecord, AgentStatus, WorkflowRunInfo } from "../types.ts";
 import { SHORT_ID_LENGTH } from "../types.ts";
 import type { Theme } from "./types.ts";
@@ -225,6 +225,11 @@ export function recordDisplayName(record: AgentRecord, name: string): string {
   return record.workflow ? workflowDisplayName(record.workflow) : name;
 }
 
+/** A record's one-line description: a workflow names what it runs, then where; an agent keeps its task. */
+export function recordDescription(record: AgentRecord): string {
+  return [record.workflow?.description, record.display.description].filter((part): part is string => !!part).join("  ");
+}
+
 /** The row one record paints for itself: its id, what it is, and its lifecycle status. Nothing else
  * may stand where the status is, because a live run's state is the record's, not a surface's guess. */
 function recordRow(record: AgentRecord): string {
@@ -358,15 +363,6 @@ export function fgPreservingNestedStyles(theme: Theme, color: string, text: stri
   );
 }
 
-export function buildInvocationTags(invocation: AgentInvocation | undefined): string[] {
-  const tags: string[] = [];
-  if (!invocation) return [];
-  if (invocation.thinkingLevel) tags.push(`thinking: ${invocation.thinkingLevel}`);
-  if (invocation.runInBackground) tags.push("background");
-  if (invocation.maxTurns != null) tags.push(`max turns: ${invocation.maxTurns}`);
-  return tags;
-}
-
 /** Build the visible model/thinking parts (no parentheses) for widget display.
  *
  * Returns `[modelName, thinkingLevel]` (empty entries dropped), or `[]`
@@ -419,6 +415,14 @@ export function resolveAgentModelThinking(a: AgentRecord, style: "id" | "name"):
   return { model, thinking };
 }
 
+/** Where a record lives, as the card's metadata line shows it: worktree, then output file. */
+export function buildLocationParts(a: AgentRecord): string[] {
+  const parts: string[] = [];
+  if (a.display.worktreeLabel) parts.push(`@${a.display.worktreeLabel}`);
+  if (a.display.outputFile) parts.push(`tail -f ${a.display.outputFile}`);
+  return parts;
+}
+
 /** Build metadata line parts for an agent record.
  * Model/thinking is included (bare format, no parentheses) only when
  * modelThinkingPlacement is "metadata". With "header" placement it stays
@@ -430,19 +434,11 @@ export function buildMetadataLineParts(
   statsVisibility?: StatsVisibility,
   modelThinkingPlacement: ModelThinkingPlacement = "header",
 ): string[] {
-  const parts: string[] = [];
-
+  const leading: string[] = [];
   if (modelThinkingPlacement === "metadata") {
     const { model, thinking } = resolveAgentModelThinking(a, modelDisplayStyle);
-    const modelThinkingParts = buildModelThinkingParts(model, thinking, statsVisibility);
-    if (modelThinkingParts.length > 0) {
-      parts.push(modelThinkingParts.join(" • "));
-    }
+    const parts = buildModelThinkingParts(model, thinking, statsVisibility);
+    if (parts.length > 0) leading.push(parts.join(" • "));
   }
-
-  if (a.display.worktreeLabel) parts.push(`@${a.display.worktreeLabel}`);
-
-  if (a.display.outputFile) parts.push(`tail -f ${a.display.outputFile}`);
-
-  return parts;
+  return [...leading, ...buildLocationParts(a)];
 }

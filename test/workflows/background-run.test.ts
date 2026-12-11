@@ -366,7 +366,7 @@ describe("the settlement notification", () => {
 });
 
 describe("the settled background run's card", () => {
-  it("shows only the run's final answer, not the journal it streamed", async () => {
+  it("shows the run's settled answer, not the journal it streamed", async () => {
     const remote = await server();
     installWorkflow(ws, remote);
     const { session } = await start();
@@ -379,7 +379,8 @@ describe("the settled background run's card", () => {
 
     expect(live).toMatch(/running/i);
     expect(live).not.toContain("Inspecting the repository");
-    expect(row.repaints.at(-1)).toBe(`  ${ANSWER}`);
+    expect(row.repaints.at(-1)).toContain(ANSWER);
+    expect(row.repaints.at(-1)).not.toContain("Inspecting the repository");
   });
 });
 

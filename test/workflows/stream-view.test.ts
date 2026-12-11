@@ -142,6 +142,40 @@ describe("a tool's own result", () => {
       expect.objectContaining({ activity: "bash", status: "ok" }),
     ]);
   });
+
+  it("settles a call by the status the endpoint reports beside its result", () => {
+    const view = new StreamView();
+    view.apply(named("node_dispatched", "analysis"));
+    view.apply(named("node_progress", "analysis", { step: "tool_call", detail: { tool: "read_file" } }));
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_result",
+        detail: { tool: "read_file", status: "error", result: { content: [] } },
+      }),
+    );
+
+    expect(view.snapshot().filter((item) => item.type === "activity")).toEqual([
+      expect.objectContaining({ activity: "read_file", status: "failed" }),
+    ]);
+  });
+
+  it("settles a call failed from a journal written before the status field", () => {
+    // The endpoint canonicalises an Elixir `{:error, reason}` as an atom-tagged tuple; a journal
+    // recorded then replays that shape, while a current server reports `status`.
+    const view = new StreamView();
+    view.apply(named("node_dispatched", "analysis"));
+    view.apply(named("node_progress", "analysis", { step: "tool_call", detail: { tool: "bash" } }));
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_result",
+        detail: { tool: "bash", result: { _tag: "error", value: "unknown_tool" } },
+      }),
+    );
+
+    expect(view.snapshot().filter((item) => item.type === "activity")).toEqual([
+      expect.objectContaining({ activity: "bash", status: "failed" }),
+    ]);
+  });
 });
 
 describe("progressLines", () => {

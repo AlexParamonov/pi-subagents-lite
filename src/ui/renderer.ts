@@ -93,10 +93,16 @@ function indentedBody(text: string): string {
     .join("\n");
 }
 
-/** The final answer body, shared by the Agent and Workflow tool cards. The text is untrusted, so
- * terminal control sequences are removed before Markdown parses it. */
-export function renderFinalResultBody(text: string, theme: Theme): Component {
-  return new Markdown(plainText(text), 2, 0, makeMarkdownTheme(theme));
+/** Final-answer body shared by the Agent and Workflow cards. Text is untrusted, so controls are
+ * stripped before Markdown; `role` paints a failed card's reason where the host has no error colour. */
+export function renderFinalResultBody(text: string, theme: Theme, role?: string): Component {
+  return new Markdown(
+    plainText(text),
+    2,
+    0,
+    makeMarkdownTheme(theme),
+    role ? { color: (t) => theme.fg(role, t) } : undefined,
+  );
 }
 
 /** The collapsed reply-preview row, rendered from the field the producer wrote. Undefined for a message

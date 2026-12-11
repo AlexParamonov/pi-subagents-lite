@@ -120,18 +120,10 @@ export async function loadConfigAndRegisterAgents(ctx: ExtensionContext): Promis
 
 // --- Event listener setup ---
 
-/** Open the record's details over the conversation; the viewerOpen flag prevents nav deactivation while open. */
+/** Open the record's details; the viewer itself owns the widget's viewer-open flag. */
 async function openViewer(ctx: ExtensionContext, record: AgentRecord | null): Promise<void> {
   if (!record) return;
-  const widget = getWidget();
-  if (!widget) return;
-
-  try {
-    widget.setViewerOpen(true);
-    await openRecordDetails(ctx.ui, record);
-  } finally {
-    widget.setViewerOpen(false);
-  }
+  await openRecordDetails(ctx.ui, record);
 }
 
 type InputListenerResult = { consume: true } | undefined;

@@ -5,8 +5,8 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { getSessionCtx } from "../shell.ts";
 import type { AgentManager } from "../agents/agent-manager.ts";
-import { formatWatchdogSummary } from "../status-note.ts";
-import type { AgentRecord, AgentLifecycle } from "../types.ts";
+import { finishedIconAndStatus } from "../status-note.ts";
+import type { AgentRecord } from "../types.ts";
 import type { Theme } from "./types.ts";
 import type { ModelThinkingPlacement } from "../config/types.ts";
 import { formatCost, getSessionContextPercent } from "../agents/usage.ts";
@@ -21,7 +21,7 @@ import {
   buildModelThinkingTag,
   resolveAgentModelThinking,
   buildMetadataLineParts,
-  statusIcon,
+  recordDescription,
   workflowCurrentNode,
   type BashActivity,
   type StatsVisibility,
@@ -498,18 +498,21 @@ export class AgentWidget {
     this.viewerOpen = open;
   }
 
+  /**
+   * Whether pi's editor has the keyboard, as far as this widget can tell. Anything unseen (no TUI,
+   * an overlay, no focused editor) answers no, so the input listener never steals a key from another
+   * component.
+   */
   isEditorFocused(): boolean {
-    // Overlays (ConversationViewer, model picker) → not focused.
-    if (this.tui?.hasOverlay?.()) return false;
-    // Menus (ctx.ui.select/confirm) replace the editor in editorContainer.
-    // Check if the focused component is the Editor via duck-typing:
-    // Editor is the only component with getText() + setText().
-    const focused = (this.tui as { focusedComponent?: unknown })?.focusedComponent;
-    if (focused == null) return true;
-    return (
-      typeof (focused as { getText?: unknown })?.getText === "function" &&
-      typeof (focused as { setText?: unknown })?.setText === "function"
-    );
+    const tui = this.tui;
+    if (!tui || tui.hasOverlay?.()) return false;
+    // Menus (ctx.ui.select/confirm) replace the editor in editorContainer, so check the focused
+    // component itself: the editor is the only one with getText() + setText().
+    const focused = (tui as { focusedComponent?: unknown }).focusedComponent as
+      | { getText?: unknown; setText?: unknown }
+      | null
+      | undefined;
+    return typeof focused?.getText === "function" && typeof focused.setText === "function";
   }
   /** Set the UI context (grabbed from first tool execution). */
   setUICtx(ctx: UICtx) {
@@ -559,44 +562,9 @@ export class AgentWidget {
     return { running, queued, finished, hasRecords: allAgents.length > 0 };
   }
 
-  /** A run names what it runs and where it runs; an Agent keeps its one task description. */
-  private displayDescription(a: AgentRecord): string {
-    if (!a.workflow) return a.display.description;
-    return [a.workflow.description, a.display.description].filter((part): part is string => !!part).join("  ");
-  }
-
-  private finishedIconAndStatus(
-    lifecycle: AgentLifecycle,
-    error: string | undefined,
-    theme: Theme,
-    agentType?: string,
-  ): { icon: string; statusText: string } {
-    const icon = statusIcon(lifecycle.status, theme, agentType);
-    switch (lifecycle.status) {
-      case "completed":
-        return { icon, statusText: "" };
-      case "turn_limited":
-        return { icon, statusText: theme.fg("warning", " (turn limit)") };
-      case "stopped": {
-        const summary = formatWatchdogSummary(lifecycle);
-        return {
-          icon,
-          statusText: summary ? theme.fg("dim", ` stopped (${summary})`) : theme.fg("dim", " stopped"),
-        };
-      }
-      case "error": {
-        const errMsg = error ? `: ${error.slice(0, 60)}` : "";
-        return { icon, statusText: theme.fg("error", ` error${errMsg}`) };
-      }
-      default:
-        // aborted
-        return { icon, statusText: theme.fg("warning", " aborted") };
-    }
-  }
-
   private renderFinishedLine(a: AgentRecord, theme: Theme, _w: number): string {
     const name = recordDisplayName(a, getDisplayName(a.display.type));
-    const { icon, statusText } = this.finishedIconAndStatus(a.lifecycle, a.error, theme, a.display.type || undefined);
+    const { icon, statusText } = finishedIconAndStatus(a.lifecycle, a.error, theme, a.display.type || undefined);
 
     const durationMs = (a.lifecycle.completedAt ?? Date.now()) - a.lifecycle.startedAt;
     const statsParts = buildStatsParts(
@@ -617,7 +585,7 @@ export class AgentWidget {
     const statsLine = statsParts.join("·");
     const tagPart = this.modelThinkingHeaderTag(a, theme);
 
-    const description = this.displayDescription(a);
+    const description = recordDescription(a);
     return `${icon} ${theme.fg("dim", name)}${tagPart}  ${theme.fg("dim", description)}  ${wrapInDim(theme, statsLine)}${statusText}`;
   }
 
@@ -846,7 +814,7 @@ export class AgentWidget {
         const statsWidth = visibleWidth(`  ${statsLine}`);
         const availableForDesc = Math.max(0, w - fixedWidth - statsWidth);
 
-        const finalDesc = truncateToWidth(this.displayDescription(a), availableForDesc);
+        const finalDesc = truncateToWidth(recordDescription(a), availableForDesc);
 
         // Activity gets full text; truncate() will cut from the right if line exceeds width.
         const headerLine = `${fixedParts}${finalDesc}  ${statsLine}  ${theme.fg("dim", activity)}`.trimEnd();
@@ -861,7 +829,7 @@ export class AgentWidget {
         const fixedParts = `  ${coloredFrame} ${theme.bold(name)}${tagPart}    ${statsLine}`;
         const fixedWidth = visibleWidth(fixedParts);
         const availableWidth = w - fixedWidth;
-        const description = this.displayDescription(a);
+        const description = recordDescription(a);
         const truncatedDesc = truncateToWidth(description, Math.max(0, availableWidth));
         const headerLine = `  ${coloredFrame} ${theme.bold(name)}${tagPart}  ${truncatedDesc}  ${statsLine}`;
         const metadataLines: string[] = [];

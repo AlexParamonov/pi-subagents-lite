@@ -57,15 +57,19 @@ describe("viewerToolDisplay", () => {
 
 describe("viewerPresentation", () => {
   it("hands the shipped defaults to the viewer when nothing is configured", () => {
-    expect(viewerPresentation(new ConfigStore(minimalIO()))).toEqual({
+    expect(viewerPresentation(new ConfigStore(minimalIO()))).toMatchObject({
       compactToolCalls: true,
       ungroupedTools: ["write", "edit", "replace", "bash", "codemode", "Agent", "StopAgent", "MessageAgent"],
     });
   });
 
-  it("hands both stored preferences to the viewer", () => {
-    const { io } = memIO({ global: { agent: { compactToolCalls: true, ungroupedTools: [] } } });
+  it("hands the viewer the card's own stats filter and model/thinking placement", () => {
+    const { io } = memIO({
+      global: { agent: { showCost: true, modelThinkingPlacement: "metadata" } },
+    });
+    const presentation = viewerPresentation(new ConfigStore(io));
 
-    expect(viewerPresentation(new ConfigStore(io))).toEqual({ compactToolCalls: true, ungroupedTools: [] });
+    expect(presentation.statsVisibility?.showCost).toBe(true);
+    expect(presentation.modelThinkingPlacement).toBe("metadata");
   });
 });

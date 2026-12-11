@@ -215,6 +215,18 @@ describe("navigation key handler (createNavInputHandler)", () => {
       expect(result).toBeUndefined();
       expect(mockWidget.navActivate).not.toHaveBeenCalled();
     });
+
+    it("passes Escape on to the viewer even when nav was armed", () => {
+      // Escape is this listener's own "leave nav" key; while a viewer holds the keyboard it belongs to
+      // the viewer, or the details stay open and nothing else ever sees the key.
+      mockWidget.isViewerOpen.mockReturnValue(true);
+      mockWidget.isNavActive.mockReturnValue(true);
+      mockMatchesKey.mockImplementation((_d: string, key: KeyId) => key === "escape");
+      const handler = createNavInputHandler(ctx);
+      const result = handler("\u001b");
+      expect(result).toBeUndefined();
+      expect(mockWidget.navDeactivate).not.toHaveBeenCalled();
+    });
   });
 
   describe("editor focus check", () => {

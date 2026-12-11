@@ -13,11 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Details collapse a finished turn into one row, so full-size rows show only the turn being made now. Grouping is unchanged; a single tool is never summarized.
+- Details no longer fold an individual call on click: eligible calls are always one row and ungrouped calls always three lines. Only run summaries, turn rows and node headers open and close.
+- The details header now mirrors the Agent card: status text, name, model/thinking tag and description, then a metadata row of the stats the card's visibility allows, the worktree and the output file.
 - Expanded `Agent` tool result cards render the final answer as Markdown.
 
 ### Fixed
 
-- A Workflow run's details render every node as a three-line block, fold a node as it completes until the reader opens it, and keep the run's tool calls in one compact group between replies, coloured by the status the run reported.
+- Details close on **Escape** however they were opened. From `/agents` the nav handler believed the editor had focus, so Escape only disarmed the roster while the viewer stayed open (`q` still worked).
+- A Workflow tool call now reads the endpoint's failure signal: the API's `status` beside a result, or the atom-tagged tuple an older journal uses, so a failed call no longer takes the success fill.
+- A failed `Workflow` card leads with an error-coloured `✗` and paints its reason in the error role, and now behaves like the `Agent` card: collapsed to its title and status row, with supplied parameters only when expanded.
+- Details render every node as a three-line block and keep the newest visit open until the next starts, so a node no longer folds on completion. Calls group as a session's do, coloured by the run's reported status.
 
 ## [1.21.0] - 2026-12-04
 

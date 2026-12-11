@@ -13,11 +13,23 @@ import type { ConfigStore } from "../config/config-store.ts";
 import type { AgentManager } from "../agents/agent-manager.ts";
 import type { ConversationViewerOptions, ToolDisplayOptions } from "./conversation-viewer.ts";
 
-/** The viewer's presentation prefs, read once when it opens: both entry points must agree on them. */
+/**
+ * The viewer's prefs, read once at open. Both entry points pass these, including the card's stats filter
+ * and model placement so the header matches the card.
+ */
 export function viewerPresentation(
   store: ConfigStore,
-): Pick<ConversationViewerOptions, "compactToolCalls" | "ungroupedTools"> {
-  return { compactToolCalls: store.agent.compactToolCalls, ungroupedTools: store.agent.ungroupedTools };
+): Pick<
+  ConversationViewerOptions,
+  "compactToolCalls" | "ungroupedTools" | "statsVisibility" | "modelThinkingPlacement"
+> {
+  const agent = store.agent;
+  return {
+    compactToolCalls: agent.compactToolCalls,
+    ungroupedTools: agent.ungroupedTools,
+    statsVisibility: store.statsVisibility,
+    modelThinkingPlacement: agent.modelThinkingPlacement,
+  };
 }
 
 /** The viewer's tool-display wiring: live timings for the agent's calls, plus pi's global expand flag. */

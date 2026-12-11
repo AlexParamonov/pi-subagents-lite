@@ -457,7 +457,7 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
   if (step === "tool_result") {
     const tool = field(detail, "tool");
     if (tool === undefined) return false;
-    return lines.settleCall(tool, field(detail, "tool_call_id"), failedResult(detail?.result));
+    return lines.settleCall(tool, field(detail, "tool_call_id"), failedResult(detail));
   }
   const text = field(detail, "text");
   if (step === "llm_delta") {
@@ -470,9 +470,13 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
   return text !== undefined && step !== undefined && FULL_TURN_STEPS.has(step) ? lines.fullTurn(text) : false;
 }
 
-/** Whether a tool result frame reports a failed call, in the shapes the producers use. */
-function failedResult(value: unknown): boolean {
-  const result = record(value);
+/**
+ * Whether a tool result reports failure: the endpoint's `status` on the detail, or, in journals written
+ * before that field, an error word or the Elixir tuple's `_tag` inside the result.
+ */
+function failedResult(detail: Record<string, unknown> | null): boolean {
+  if (detail?.status === "error") return true;
+  const result = record(detail?.result);
   if (!result) return false;
   const status = field(result, "status");
   const error = result.error;
@@ -480,6 +484,7 @@ function failedResult(value: unknown): boolean {
     status === "error" ||
     status === "failed" ||
     field(result, "type") === "error" ||
+    field(result, "_tag") === "error" ||
     (typeof error === "string" && error.trim() !== "")
   );
 }

@@ -13,9 +13,10 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { Text, type Component } from "@earendil-works/pi-tui";
+import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import { getCoordinator, getManager, getPiInstance, getStore } from "../shell.ts";
 import { formatResultContent } from "../record-result.ts";
+import { isActiveRecord } from "../types.ts";
 import { notedRow, statusIcon } from "../ui/format.ts";
 import { plainText } from "../ui/sanitize.ts";
 import type { Theme } from "../ui/types.ts";
@@ -27,9 +28,6 @@ import { getWorkflowListing, resolveWorkflow } from "./workflow-registry.ts";
 import { formatSelectorDescription, WORKFLOW_SELECTOR_HEADER } from "../selector-descriptions.ts";
 import { workflowWarningSink } from "./workflow-notices.ts";
 import { resolveWorkflowTarget } from "./workflow-target.ts";
-
-/** The call line shows the parameters other than `workflow`, in schema order, as supplied. */
-const SUPPLIED_PARAMETERS = ["prompt", "repo_path", "branch", "run_in_background"] as const;
 
 export function registerWorkflowTool(pi: ExtensionAPI): void {
   // One guard for every caller: load-time registration, session_start, and the rescan re-register below.
@@ -129,18 +127,24 @@ export async function executeWorkflowTool(
   );
 }
 
+/** One card row: its text and the theme role it is painted with. */
+interface CardRow {
+  text: string;
+  role: "toolOutput" | "dim" | "error";
+}
+
 /**
- * The call's result view: collapsed, a background run is its task alone, with status on the call
- * icon as on an Agent card; expanded, it adds the run's status and launch receipt. A settled run
- * starts as a status row and answer preview, and shows the whole answer as Markdown when Pi asks for
- * expanded output. The record decides that status for as long as it lives, so a repaint after the
- * call returned still shows what the run turned out to be.
+ * The call's result view, shaped like the Agent card. Collapsed: a settled run is its status row and
+ * the answer's first line, a live run its status row and task, and a live background launch its task
+ * alone (status on the call icon). Expanded: the task, supplied parameters as dim metadata and, once
+ * settled, the answer as Markdown; a live background launch shows its receipt instead. The record owns
+ * status for repaints after the call returned; a failed run leads with `✗` in the error role.
  */
 export function renderWorkflowResult(
   result: { content: Array<{ type: string; text?: string }>; details?: Record<string, unknown> },
   options: { expanded?: boolean },
   theme: Theme,
-  context: { isError?: boolean; invalidate?: () => void },
+  context: { isError?: boolean; invalidate?: () => void; args?: Record<string, unknown> },
 ): Component {
   const details = result.details ?? {};
   const agentId = typeof details.agentId === "string" ? details.agentId : undefined;
@@ -148,31 +152,59 @@ export function renderWorkflowResult(
   const record = agentId ? getManager()?.getRecord(agentId) : undefined;
   const content = result.content.find((part) => part.type === "text")?.text ?? "";
 
+  // Pi turns a call that threw before naming a run into an error result with no record behind it.
   if (!record) {
     const text = plainText(content);
-    const mark = context?.isError ? theme.fg("error", "\u2717") : "";
-    return new Text(mark === "" ? text : `${mark} ${text}`, 0, 0);
-  }
-  if (record.lifecycle.status !== "running") {
-    const answer = formatResultContent(record);
-    if (options?.expanded === true) return renderFinalResultBody(answer, theme);
-    // Pi shows tool results collapsed until Ctrl+O. A settled run keeps its status row and one
-    // answer line then, the same preview shape the Agent result uses.
-    const preview = answer.split("\n").find((line) => line.trim() !== "");
-    const rows = [notedRow(record, { oneLine: true }), ...(preview ? [preview.trim()] : [])];
-    return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
+    if (!context?.isError) return new Text(text, 0, 0);
+    return new Text(`${theme.fg("error", "\u2717")} ${theme.fg("error", text)}`, 0, 0);
   }
 
-  const background = record.display.invocation?.runInBackground === true;
   const expanded = options?.expanded === true;
-  // A background launch collapses to the task alone: the call icon carries its status, as on an Agent card.
-  const rows = background && !expanded ? [] : [notedRow(record, { oneLine: true })];
-  if (background) {
-    const task = firstLine(record.workflow?.description) ?? firstLine(record.workflow?.prompt);
-    if (task) rows.push(task);
+  const failed = record.lifecycle.status === "error";
+  const running = isActiveRecord(record);
+  const background = record.display.invocation?.runInBackground === true;
+  const status = notedRow(record, { oneLine: true });
+  const task = firstLine(record.workflow?.description) ?? firstLine(record.workflow?.prompt);
+  const answer = formatResultContent(record);
+
+  const rows: CardRow[] = [];
+  if (expanded) {
+    rows.push({ text: status, role: "toolOutput" });
+    if (task) rows.push({ text: task, role: "toolOutput" });
+    rows.push(...parameterRows(context?.args));
+    // A live launch's own text is its receipt; a settled run's answer is the body below.
+    if (running && background && content) rows.push({ text: content, role: "toolOutput" });
+  } else if (running) {
+    // A live background launch is its task alone; the call icon carries its status.
+    if (!background) rows.push({ text: status, role: "toolOutput" });
+    if (task) rows.push({ text: task, role: "toolOutput" });
+  } else {
+    // Pi shows tool results collapsed until Ctrl+O, so a settled run keeps one answer line.
+    rows.push({ text: status, role: "toolOutput" });
+    const preview = firstLine(answer);
+    if (preview) rows.push({ text: preview, role: failed ? "error" : "toolOutput" });
   }
-  if (background && expanded) rows.push(content);
-  return new Text(rows.map((row) => `  ${theme.fg("toolOutput", plainText(row))}`).join("\n"), 0, 0);
+
+  const mark = failed ? `${theme.fg("error", "\u2717")} ` : "";
+  const painted = rows.map((row, index) => `  ${index === 0 ? mark : ""}${theme.fg(row.role, plainText(row.text))}`);
+  const card = new Text(painted.join("\n"), 0, 0);
+  if (!expanded || running || answer === "") return card;
+  const composed = new Container();
+  composed.addChild(card);
+  composed.addChild(renderFinalResultBody(answer, theme, failed ? "error" : undefined));
+  return composed;
+}
+
+/** Supplied launch parameters as dim metadata: workspace, then prompt. Streamed args may be absent. */
+function parameterRows(args: Record<string, unknown> | undefined): CardRow[] {
+  const rows: CardRow[] = [];
+  for (const key of ["repo_path", "branch"] as const) {
+    const value = argText(args?.[key]);
+    if (value !== "") rows.push({ text: `${key}=${value}`, role: "dim" });
+  }
+  const prompt = argText(args?.prompt).trimEnd();
+  if (prompt !== "") rows.push({ text: prompt, role: "dim" });
+  return rows;
 }
 
 /** The first non-empty line of a possibly long task text, trimmed for a one-line card row. */
@@ -183,11 +215,11 @@ function firstLine(text: string | undefined): string | undefined {
     ?.trim();
 }
 
-/** The call line: the run's status icon, the workflow name, then the parameters the agent supplied. */
+/** The call line, as on an Agent card: the run's status icon and the workflow's name only. */
 export function renderWorkflowCall(
   args: Record<string, unknown>,
   theme: Theme,
-  context?: { state?: Record<string, unknown>; toolCallId?: string; expanded?: boolean },
+  context?: { state?: Record<string, unknown>; toolCallId?: string },
 ): Text {
   const state = context?.state;
   const agentId = state?.agentId;
@@ -201,17 +233,7 @@ export function renderWorkflowCall(
   const status = record?.lifecycle.status ?? (args.run_in_background === true ? "queued" : undefined);
   const icon = statusIcon(status, theme, typeof args.workflow === "string" ? args.workflow : undefined);
   const name = argText(args.workflow);
-  const rows = [`${icon} ${theme.fg("toolTitle", theme.bold(`Workflow${name ? ` ${name}` : ""}`))}`];
-  // A background launch is a card like the Agent's: its title while collapsed, its parameters on
-  // request. A foreground call is still waiting, so its parameters stay visible as they stream.
-  if (args.run_in_background !== true || context?.expanded === true) {
-    for (const key of SUPPLIED_PARAMETERS) {
-      const value = args[key];
-      if (value == null) continue;
-      rows.push(`  ${theme.fg("muted", `${key}=${argText(value)}`)}`);
-    }
-  }
-  return new Text(rows.join("\n"), 0, 0);
+  return new Text(`${icon} ${theme.fg("toolTitle", theme.bold(`Workflow${name ? ` ${name}` : ""}`))}`, 0, 0);
 }
 
 function unknownWorkflowMessage(name: string, available: string[]): string {

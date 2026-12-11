@@ -195,6 +195,37 @@ describe("navigation state machine", () => {
       expect(widget.isViewerOpen()).toBe(false);
     });
   });
+
+  describe("editor focus probe", () => {
+    /** pi's editor, as far as the widget's duck-typing can see it. */
+    const editor = { getText: () => "", setText: () => {} };
+
+    /** Paint one row, which is what gives the widget its TUI reference. */
+    function renderWith(tui: Record<string, unknown>): void {
+      manager.listAgents = () => [makeFinishedAgent("f1")];
+      renderWidgetLines(widget, tui as never);
+    }
+
+    it("answers no before the widget has a TUI to ask", () => {
+      // A guess of "yes" here makes the input listener take Escape from whatever is really focused.
+      expect(widget.isEditorFocused()).toBe(false);
+    });
+
+    it("answers yes when the TUI's focused component is the editor", () => {
+      renderWith({ terminal: { columns: 200 }, focusedComponent: editor });
+      expect(widget.isEditorFocused()).toBe(true);
+    });
+
+    it("answers no when an overlay is up", () => {
+      renderWith({ terminal: { columns: 200 }, focusedComponent: editor, hasOverlay: () => true });
+      expect(widget.isEditorFocused()).toBe(false);
+    });
+
+    it("answers no when the TUI has no focused component", () => {
+      renderWith({ terminal: { columns: 200 }, focusedComponent: null });
+      expect(widget.isEditorFocused()).toBe(false);
+    });
+  });
 });
 
 /* ------------------------------------------------------------------ */

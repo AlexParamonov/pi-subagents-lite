@@ -19,6 +19,7 @@
 import type { SubagentsConfig, SessionModelOverrides } from "../models/model-precedence.ts";
 import { resolveModel } from "../models/model-precedence.ts";
 import type { AgentWidget } from "../ui/agent-widget.ts";
+import type { StatsVisibility } from "../ui/format.ts";
 import type { AgentManager } from "../agents/agent-manager.ts";
 import { CONFIG_AGENT_NON_MODEL_KEYS, type ModelThinkingPlacement } from "./types.ts";
 import type { SystemPromptMode } from "../agents/types.ts";
@@ -252,6 +253,22 @@ export class ConfigStore {
       compactToolCalls: a.compactToolCalls !== false,
       // Absent means the built-in exclusions; a stored [] means none.
       ungroupedTools: a.ungroupedTools ?? DEFAULT_UNGROUPED_TOOLS,
+    };
+  }
+
+  /** Visibility flags the widget's stats line and the viewer's header both read, so they agree. */
+  get statsVisibility(): StatsVisibility {
+    const a = this.agent;
+    return {
+      showTools: a.showTools,
+      showTurns: a.showTurns,
+      showInput: a.showInput,
+      showOutput: a.showOutput,
+      showContext: a.showContext,
+      showCost: a.showCost,
+      showTime: a.showTime,
+      showModel: a.widgetShowModel,
+      showThinking: a.widgetShowThinking,
     };
   }
 
@@ -781,20 +798,7 @@ export class ConfigStore {
   }
 
   private syncWidgetStatsVisibility(): void {
-    const w = this.widget;
-    if (!w) return;
-    const a = this.agent;
-    w.setStatsVisibility({
-      showTools: a.showTools,
-      showTurns: a.showTurns,
-      showInput: a.showInput,
-      showOutput: a.showOutput,
-      showContext: a.showContext,
-      showCost: a.showCost,
-      showTime: a.showTime,
-      showModel: a.widgetShowModel,
-      showThinking: a.widgetShowThinking,
-    });
+    this.widget?.setStatsVisibility(this.statsVisibility);
   }
 
   private setAgentVisibility(

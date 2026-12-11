@@ -15,29 +15,37 @@ import { StreamView, type WorkflowDisplayItem, type WorkflowNodeStatus } from ".
 import { SseParser } from "../../src/workflows/sse.js";
 import type { Theme } from "../../src/ui/types.js";
 import type { ConversationViewer } from "../../src/ui/conversation-viewer.js";
+import type { StatsVisibility } from "../../src/ui/format.js";
+import type { SubagentsConfig } from "../../src/models/model-precedence.js";
 import { makeAgentRecord, shellMock } from "../fixtures.js";
 import { asAgentSession, asTui, asUiCustom } from "../pi-boundaries.js";
 import { plainText } from "../../src/ui/sanitize.js";
 import { openRecordDetails } from "../../src/ui/record-details.js";
 import { DISPATCH, RECORDED, recorded } from "../workflows/fixtures.js";
 
-const { mockSteer, mockAbort } = vi.hoisted(() => ({ mockSteer: vi.fn(), mockAbort: vi.fn() }));
+const { mockSteer, mockAbort, mockStore } = vi.hoisted(() => ({
+  mockSteer: vi.fn(),
+  mockAbort: vi.fn(),
+  // Filled per test: what `viewerPresentation` reads off the store when the details open.
+  mockStore: {
+    agent: {} as Partial<SubagentsConfig["agent"]>,
+    statsVisibility: undefined as StatsVisibility | undefined,
+  },
+}));
 
 vi.mock("../../src/shell.js", () =>
   shellMock({
     manager: { steer: mockSteer, abort: mockAbort },
-    // The shipped exclusions: a run's details must still group its calls, bash included.
-    store: {
-      agent: {
-        ungroupedTools: ["write", "edit", "replace", "bash", "codemode", "Agent", "StopAgent", "MessageAgent"],
-      },
-    },
+    store: mockStore,
   }),
 );
 vi.mock("../../src/pi-settings.js", () => ({
   getHideThinkingBlock: vi.fn(() => false),
   readPiSettings: vi.fn(),
 }));
+
+/** The shipped ungrouped list, pinned here: a run's details read it too, so a selected call folds there. */
+const UNGROUPED_TOOLS = ["write", "edit", "replace", "bash", "codemode", "Agent", "StopAgent", "MessageAgent"];
 
 /**
  * Colour as these surfaces apply it: a theme that answers with the text alone and records the role it
@@ -71,7 +79,7 @@ let customOptions: unknown[] = [];
 const expandFlag = { expanded: false, set: vi.fn<(expanded: boolean) => void>() };
 
 /** The `ui.custom` the open path is handed: it keeps the component pi was given. */
-function uiWith(theme: Theme): ExtensionUIContext {
+function uiWith(theme: Theme, rows = 40): ExtensionUIContext {
   return {
     getToolsExpanded: () => expandFlag.expanded,
     setToolsExpanded: (expanded: boolean) => {
@@ -81,7 +89,7 @@ function uiWith(theme: Theme): ExtensionUIContext {
     custom: asUiCustom(async (factory: unknown, options?: unknown) => {
       customOptions = [factory, options];
       shown = (factory as (tui: unknown, th: Theme, kb: unknown, done: () => void) => ConversationViewer)(
-        asTui({ terminal: { rows: 40, cols: 120 }, requestRender }),
+        asTui({ terminal: { rows, cols: 120 }, requestRender }),
         theme,
         undefined,
         () => {
@@ -127,6 +135,12 @@ function chromeRows(width: number): string[] {
   const frame = plainFrame(width);
   const separators = separatorsOf(frame);
   return [...frame.slice(0, separators[0]! + 1), ...frame.slice(separators[1]!)];
+}
+
+/** The header rows the viewer drew for its record: one row, or the record's own plus its metadata. */
+function headerRows(width = 120): string[] {
+  const frame = plainFrame(width);
+  return frame.slice(1, separatorsOf(frame)[0]);
 }
 
 const frame = () => shown!.render(120).join("\n");
@@ -186,6 +200,13 @@ function liveRun(items: WorkflowDisplayItem[] = SNAPSHOT, description = "http://
     display: { type: "audit" as AgentRecord["display"]["type"], description },
     lifecycle: { status: "running", startedAt: 1000, started: true },
     execution: { settled: false, settlementCount: 0 },
+    // A run's record carries no usage and no turn count: its work is the server's.
+    stats: {
+      lifetimeUsage: { input: 0, output: 0, cacheWrite: 0, cost: 0 },
+      toolUses: 0,
+      turnCount: undefined,
+      compactionCount: 0,
+    },
     workflow: { name: "audit", remoteId: "wf-remote-1", prompt, progress: ["analysis dispatched"], items },
   });
   record.execution.watchSnapshot = (onChange) => {
@@ -217,6 +238,30 @@ function sessionRecord(messages: unknown[] = [{ role: "user", content: "review t
   return makeAgentRecord({ execution: { settled: false, settlementCount: 0, session: session as AgentSession } });
 }
 
+/**
+ * A settled agent whose session reports its model and thinking level, with usage, a worktree and an
+ * output file — the record a card and the viewer's header must show the same fields of.
+ */
+function settledAgent(opts: { status?: AgentStatus; error?: string } = {}): AgentRecord {
+  const session = asAgentSession({
+    messages: [{ role: "user", content: "review the diff" }],
+    subscribe: () => () => {},
+    model: { id: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+    thinkingLevel: "high",
+  });
+  return makeAgentRecord({
+    lifecycle: { status: opts.status ?? "completed", startedAt: 1000, completedAt: 9000, started: true },
+    display: { description: "review the diff", worktreeLabel: "feat-x", outputFile: "/tmp/agent.log" },
+    execution: { settled: true, settlementCount: 1, session: session as AgentSession },
+    stats: {
+      toolUses: 3,
+      turnCount: 2,
+      lifetimeUsage: { input: 1200, output: 800, cacheWrite: 0, cost: 0.25 },
+    },
+    ...(opts.error === undefined ? {} : { error: opts.error }),
+  });
+}
+
 /** How the shared viewer paints an agent's first user message, to compare a run's entry against. */
 async function agentFirstMessageRows(prompt: string): Promise<string[]> {
   const opened = openRecordDetails(uiWith(paint.theme), sessionRecord([{ role: "user", content: prompt }]));
@@ -233,6 +278,9 @@ beforeEach(() => {
   closed = 0;
   customOptions = [];
   expandFlag.expanded = false;
+  mockStore.agent = { ungroupedTools: UNGROUPED_TOOLS, modelDisplayStyle: "name", modelThinkingPlacement: "header" };
+  // The two flags the card starts hidden: the header must hide them too unless a test says otherwise.
+  mockStore.statsVisibility = { showTools: false, showCost: false };
 });
 
 /** Hand the viewer the keys a reader presses, one at a time as the terminal does. */
@@ -305,7 +353,7 @@ describe("a Workflow run's details", () => {
 
     await repainted(() => run.publish([{ type: "node-status", node: "analysis", status: "completed" }]));
     expect(requestRender).toHaveBeenCalled();
-    const rebuilt = [...promptRows, " \u25b8 \u2713 analysis"];
+    const rebuilt = [...promptRows, " \u25be \u2713 analysis"];
     expect(contentRows()).toEqual(rebuilt);
 
     await repainted(() => run.settle("completed"));
@@ -355,21 +403,23 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "second", text: "second result" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(done).record);
-    const collapsed = [" ▸ ✓ first · 0.9s · first result (1 hidden)", " ▸ ✓ second · 1.2s · second result (1 hidden)"];
-    expect(contentRows()).toEqual(collapsed);
+    // The first visit folded when the second started; the newest visit is the one still open.
+    const firstFolded = " ▸ ✓ first · 0.9s · first result (1 hidden)";
+    const secondOpen = [" ▾ ✓ second", "   second result"];
+    expect(contentRows()).toEqual([firstFolded, ...secondOpen]);
 
     clickRowWith("first");
-    expect(contentRows()).toEqual([" ▾ ✓ first", "   first result", ...collapsed.slice(1)]);
+    expect(contentRows()).toEqual([" ▾ ✓ first", "   first result", ...secondOpen]);
     expandFlag.set.mockClear();
 
     press("\u000f");
-    expect(contentRows(), "the clicked node stays the current one").toEqual(collapsed);
+    expect(contentRows(), "the clicked node stays the current one").toEqual([firstFolded, ...secondOpen]);
     expect(expandFlag.set, "no global collapse-all").not.toHaveBeenCalled();
 
-    clickRowWith("first"); // open the first again, so only the second is still folded
+    clickRowWith("first"); // open the first again, so the keyboard toggle answers the second
     clickRowWith("second");
     press("\u000f");
-    expect(contentRows()).toEqual([" ▾ ✓ first", "   first result", ...collapsed.slice(1)]);
+    expect(contentRows()).toEqual([" ▾ ✓ first", "   first result", ...secondOpen]);
     expect(expandFlag.set, "no global collapse-all").not.toHaveBeenCalled();
     await opened;
   });
@@ -382,6 +432,32 @@ describe("a Workflow run's details", () => {
     await openRecordDetails(uiWith(paint.theme), liveRun(stream.snapshot()).record);
 
     expect(contentRows().find((row) => row.includes("read_file"))).toContain('path="src/index.ts"');
+  });
+
+  it("fills a call the endpoint reported as failed with the error background", async () => {
+    // The endpoint reports the verdict as a status string beside the tool's own answer.
+    const progress = (payload: Record<string, unknown>) =>
+      `event: node_progress\ndata: ${JSON.stringify({ node_id: "analysis", ...payload })}\n\n`;
+    const stream = new StreamView();
+    const bytes =
+      DISPATCH +
+      progress({ step: "tool_call", detail: { tool: "bash", tool_call_id: "t1" } }) +
+      progress({
+        step: "tool_result",
+        detail: { tool: "bash", tool_call_id: "t1", status: "error", result: { exit_code: 1 } },
+      });
+    for (const frame of new SseParser().push(bytes)) stream.apply(frame);
+    expandFlag.expanded = true;
+    paint.roles.length = 0;
+
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(stream.snapshot()).record);
+    shown!.render(120);
+
+    expect(
+      paint.roles.some((role) => role.startsWith("bg toolErrorBg") && role.includes("bash")),
+      "the call the endpoint reported as failed takes the error fill",
+    ).toBe(true);
+    await opened;
   });
 
   it("names the record it was opened for", async () => {
@@ -461,7 +537,7 @@ describe("a Workflow run's details", () => {
 
     await repainted(() => run.publish([{ type: "node-status", node: "analysis", status: "completed" }]));
     expect(requestRender).toHaveBeenCalled();
-    expect(contentRows()).toEqual([" ▸ ✓ analysis"]);
+    expect(contentRows(), "the newest visit is the last one, so it stays open").toEqual([" ▾ ✓ analysis"]);
     await opened;
   });
 
@@ -535,7 +611,7 @@ describe("a Workflow run's details", () => {
       " ▸ ✓ build",
       "<toolSuccessBg>",
       "<toolSuccessBg>",
-      " ▸ ✓ report",
+      " ▾ ✓ report",
       "<toolSuccessBg>",
     ]);
     await opened;
@@ -557,13 +633,12 @@ describe("a Workflow run's details", () => {
     const calls: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
-      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "activity", node: "analysis", activity: "grep" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
-    clickRowWith("analysis");
 
-    expect(contentRows()).toEqual([" ▾ ✓ analysis", `   3 tools (${RECORDED.toolName}, bash)`]);
+    expect(contentRows()).toEqual([" ▾ ✓ analysis", `   3 tools (${RECORDED.toolName}, grep)`]);
     await opened;
   });
 
@@ -571,20 +646,19 @@ describe("a Workflow run's details", () => {
     const calls: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
-      { type: "activity", node: "analysis", activity: "bash" },
+      { type: "activity", node: "analysis", activity: "grep" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
-    clickRowWith("analysis");
-    expect(contentRows()).toEqual([" ▾ ✓ analysis", `   3 tools (${RECORDED.toolName}, bash)`]);
+    expect(contentRows()).toEqual([" ▾ ✓ analysis", `   3 tools (${RECORDED.toolName}, grep)`]);
 
     clickRowWith("3 tools");
 
     expect(contentRows()).toEqual([
       " ▾ ✓ analysis",
-      `   3 tools (${RECORDED.toolName}, bash)`,
+      `   3 tools (${RECORDED.toolName}, grep)`,
       `   ${RECORDED.toolName}`,
-      "   bash",
+      "   grep",
       `   ${RECORDED.toolName}`,
     ]);
     expect(expandFlag.set, "the clicked run expands locally").not.toHaveBeenCalled();
@@ -600,7 +674,6 @@ describe("a Workflow run's details", () => {
     ];
     expandFlag.expanded = true;
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
-    clickRowWith("analysis");
 
     // A call the run named is all the run said about it: no argument, no result, no duration.
     expect(contentRows()).toEqual([" ▾ ✓ analysis", `   ${RECORDED.toolName}`, "   bash", `   ${RECORDED.toolName}`]);
@@ -611,43 +684,40 @@ describe("a Workflow run's details", () => {
     const parts: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "completed" },
       { type: "activity", node: "analysis", activity: RECORDED.toolName },
-      { type: "activity", node: "analysis", activity: "bash" },
-      { type: "text", node: "analysis", text: "Two findings so far." },
       { type: "activity", node: "analysis", activity: "grep" },
+      { type: "text", node: "analysis", text: "Two findings so far." },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
-    clickRowWith("analysis");
 
     expect(contentRows()).toEqual([
       " ▾ ✓ analysis",
-      `   2 tools (${RECORDED.toolName}, bash)`,
+      `   2 tools (${RECORDED.toolName}, grep)`,
       "   Two findings so far.",
-      "   grep",
+      `   ${RECORDED.toolName}`,
     ]);
     await opened;
   });
 
-  it("groups the calls a node made between two replies, even names the store leaves ungrouped", async () => {
+  it("reads the store's ungrouped list, so a run's selected calls never join a summary", async () => {
     const parts: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },
-      { type: "text", node: "analysis", text: "FIRST_REPLY" },
+      { type: "activity", node: "analysis", activity: "read_file" },
+      { type: "activity", node: "analysis", activity: "grep" },
       { type: "activity", node: "analysis", activity: "bash" },
       { type: "activity", node: "analysis", activity: "bash" },
-      { type: "text", node: "analysis", text: "SECOND_REPLY" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
+    const rows = contentRows();
 
-    expect(contentRows()).toEqual([" \u25be analysis", "   FIRST_REPLY", "   2 tools (bash)", "   SECOND_REPLY"]);
-
-    clickRowWith("2 tools");
-    expect(contentRows()).toEqual([
-      " \u25be analysis",
-      "   FIRST_REPLY",
-      "   2 tools (bash)",
-      "   bash",
-      "   bash",
-      "   SECOND_REPLY",
-    ]);
+    const summary = rows.find((row) => row.includes("tools ("));
+    expect(summary).toContain("read_file");
+    expect(summary).toContain("grep");
+    expect(summary, "a selected call ends the run rather than joining it").not.toContain("bash");
+    expect(
+      rows.filter((row) => row.includes("bash")),
+      "and each one keeps its own row",
+    ).toHaveLength(2);
     await opened;
   });
 
@@ -661,11 +731,6 @@ describe("a Workflow run's details", () => {
       paint.roles.length = 0;
       const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
       shown!.render(120);
-      if (status === "completed") {
-        clickRowWith("analysis");
-        paint.roles.length = 0;
-        shown!.render(120);
-      }
       const role = paint.roles.find((one) => one.startsWith("bg ") && one.includes("tools ("));
       await opened;
       return role;
@@ -698,7 +763,7 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
-  it("folds a node when it completes, and keeps a node the reader opened open", async () => {
+  it("keeps a completed node open until the next one starts", async () => {
     const running: WorkflowDisplayItem[] = [
       { type: "node-status", node: "analysis", status: "dispatched" },
       { type: "text", node: "analysis", text: "working" },
@@ -709,18 +774,22 @@ describe("a Workflow run's details", () => {
     ];
     const run = liveRun(running);
     const opened = openRecordDetails(uiWith(paint.theme), run.record);
-    expect(contentRows()).toEqual([" \u25be analysis", "   working"]);
+    expect(contentRows()).toEqual([" ▾ analysis", "   working"]);
 
     await repainted(() => run.publish(done));
-    expect(contentRows(), "the node folds as it completes").toEqual([
-      " \u25b8 \u2713 analysis \u00b7 0.9s \u00b7 done (1 hidden)",
+    expect(contentRows(), "the newest visit stays open once it completes").toEqual([" ▾ ✓ analysis", "   working"]);
+
+    await repainted(() => run.publish([...done, { type: "node-status", node: "report", status: "dispatched" }]));
+    expect(contentRows(), "the visit folds when the next one starts").toEqual([
+      " ▸ ✓ analysis · 0.9s · done (1 hidden)",
+      " ▾ report",
     ]);
 
     clickRowWith("analysis");
-    expect(contentRows()).toEqual([" \u25be \u2713 analysis", "   working"]);
+    expect(contentRows()).toEqual([" ▾ ✓ analysis", "   working", " ▾ report"]);
 
-    await repainted(() => run.publish([...done]));
-    expect(contentRows(), "a node the reader opened stays open").toEqual([" \u25be \u2713 analysis", "   working"]);
+    await repainted(() => run.publish([...done, { type: "node-status", node: "report", status: "dispatched" }]));
+    expect(contentRows(), "a node the reader opened stays open").toEqual([" ▾ ✓ analysis", "   working", " ▾ report"]);
     await opened;
   });
 
@@ -776,7 +845,6 @@ describe("a Workflow run's details", () => {
     ];
     expandFlag.expanded = true;
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
-    clickRowWith("analysis");
     const rows = shown!.render(120);
     const y = rows.findIndex((line) => line.includes(RECORDED.toolName));
     expect(y, "the call's own row is on screen").toBeGreaterThan(0);
@@ -807,7 +875,6 @@ describe("a Workflow run's details", () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(long).record);
     const every = [" \u25be \u2713 report", "   one", "   two", "   three", "   four", "   five"];
 
-    clickRowWith("report");
     expect(contentRows()).toEqual(every);
 
     expandFlag.expanded = true;
@@ -829,6 +896,9 @@ describe("a Workflow run's details", () => {
     // The child run's rows are the conversation it was: a reply rendered, a call named.
     const inside = ["   \u25be \u2713 build.review", "     Finding", "     - one", `     ${RECORDED.toolName}`];
 
+    expect(contentRows(), "the section holding the newest visit stays open").toEqual([header, ...inside]);
+
+    clickRowWith("build");
     expect(contentRows(), "folded, the section is its own row, and it says what is behind it").toEqual([folded]);
 
     clickRowWith("build");
@@ -843,16 +913,19 @@ describe("a Workflow run's details", () => {
       { type: "node-status", node: "build.review", status: "completed", section: 0 },
       { type: "text", node: "build.review", text: "**Finding**\n\n- one", section: 0 },
       { type: "activity", node: "build.review", activity: RECORDED.toolName, section: 0 },
+      { type: "node-status", node: "build.verify", status: "completed", section: 0 },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(composed).record);
-    const folded = " \u25b8 \u2713 build (3 hidden)";
-    const expanded = " \u25be \u2713 build";
+    const header = " \u25be \u2713 build";
+    // The visit the section made last is the one still open; the earlier one folded when it started.
+    const nestedFolded = "   \u25b8 \u2713 build.review (2 hidden)";
+    const lastVisit = "   \u25be \u2713 build.verify";
     const inside = ["   \u25be \u2713 build.review", "     Finding", "     - one", `     ${RECORDED.toolName}`];
 
-    expect(contentRows()).toEqual([folded]);
-    clickRowWith("build");
+    expect(contentRows()).toEqual([header, nestedFolded, lastVisit]);
+    clickRowWith("build.review");
 
-    expect(contentRows()).toEqual([expanded, ...inside]);
+    expect(contentRows()).toEqual([header, ...inside, lastVisit]);
     expect(expandFlag.set, "the click is local to this section").not.toHaveBeenCalled();
     await opened;
   });
@@ -863,7 +936,6 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "report", text: "**Summary**\n\n- one finding" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(reply).record);
-    clickRowWith("report");
 
     expect(contentRows()).toEqual([" \u25be \u2713 report", "   Summary", "   - one finding"]);
     await opened;
@@ -877,7 +949,6 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "report", text: "**no** stray markup" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
-    clickRowWith("report");
 
     expect(contentRows()).toEqual([
       " \u25be \u2713 report",
@@ -896,7 +967,6 @@ describe("a Workflow run's details", () => {
       { type: "text", node: "report", text: "```sh\nnpm test --fix" },
     ];
     const opened = openRecordDetails(uiWith(paint.theme), liveRun(parts).record);
-    clickRowWith("report");
 
     expect(contentRows()).toEqual([
       " \u25be \u2713 report",
@@ -925,7 +995,7 @@ describe("a Workflow run's details", () => {
       " \u25be \u2713 report",
       `   ${LONG_LINE}`,
       `  ${LONG_LINE}`,
-      ` \u25b8 \u2713 ${LONG_NODE}`,
+      ` \u25be \u2713 ${LONG_NODE}`,
     ]);
 
     // A reply still wraps at the word where the width runs out; the node header is cut to the row.
@@ -938,7 +1008,7 @@ describe("a Workflow run's details", () => {
     ]);
     expect(contentRows(60), "the header takes one row, not a tall block").toHaveLength(6);
     expect(contentRows(60)[5], "and a header too long for the row is cut to it").toBe(
-      " \u25b8 \u2713 summarise-every-open-pull-request-in-the-monor...",
+      " \u25be \u2713 summarise-every-open-pull-request-in-the-monor...",
     );
     await opened;
   });
@@ -960,11 +1030,11 @@ describe("a Workflow run's details", () => {
     run.settle();
     const opened = openRecordDetails(uiWith(paint.theme), run.record);
 
-    // 60 columns: 56 cells inside the borders, the stats row the fixture's own 1 turn and 8s.
+    // 60 columns: 56 cells inside the borders, the stats row the fixture's own 8s.
     expect(chromeRows(60)).toEqual([
       `╭${"─".repeat(58)}╮`,
       "✓ audit workflow  http://127.0.0.1:4100/runs/wf-remot...",
-      "1⟳ ·8s",
+      "8s",
       "─".repeat(56),
       "─".repeat(56),
       expect.stringContaining("Esc/q close"),
@@ -1006,6 +1076,79 @@ describe("a Workflow run's details", () => {
 
     expect(mockSteer).not.toHaveBeenCalled();
     expect(mockAbort).toHaveBeenCalledWith(record.id, "user");
+    await opened;
+  });
+});
+
+describe("the header an Agent card and the viewer share", () => {
+  it("shows the card's fields, filtered by the card's visibility, and none of its own", async () => {
+    mockStore.statsVisibility = { showTools: true, showCost: false };
+    const record = settledAgent();
+    // Fields the card never draws: the viewer must not draw them either.
+    record.display.invocation = { thinkingLevel: "low", runInBackground: true, maxTurns: 10 };
+    const opened = openRecordDetails(uiWith(paint.theme), record);
+    const header = headerRows().join("\n");
+
+    expect(header).toContain("Claude Sonnet 4.6");
+    expect(header).toContain("review the diff");
+    expect(header).toContain("3⚒");
+    expect(header).toContain("@feat-x");
+    expect(header).toContain("tail -f /tmp/agent.log");
+    expect(header).not.toContain("$");
+    expect(header).not.toContain("background");
+    expect(header).not.toContain("max turns");
+    expect(header).not.toContain("thinking:");
+    await opened;
+  });
+
+  it("puts model/thinking where the card puts it", async () => {
+    mockStore.agent.modelThinkingPlacement = "metadata";
+    const opened = openRecordDetails(uiWith(paint.theme), settledAgent());
+    const [statusRow, metadataRow] = headerRows();
+
+    expect(statusRow).not.toContain("Claude Sonnet 4.6");
+    expect(metadataRow?.trimStart().startsWith("Claude Sonnet 4.6"), "the metadata row leads with it").toBe(true);
+    await opened;
+  });
+
+  it("drops the metadata row when nothing is left for it, so the frame still fills the terminal", async () => {
+    mockStore.statsVisibility = {
+      showTools: false,
+      showTurns: false,
+      showInput: false,
+      showOutput: false,
+      showContext: false,
+      showCost: false,
+      showTime: false,
+    };
+    const record = settledAgent();
+    record.display.worktreeLabel = undefined;
+    record.display.outputFile = undefined;
+    const opened = openRecordDetails(uiWith(paint.theme, 12), record);
+
+    expect(headerRows()).toHaveLength(1);
+    // The chrome is counted from the rows actually drawn, so the footer's border stays on screen.
+    expect(plainFrame(120)).toHaveLength(12);
+    await opened;
+  });
+
+  it("shows a failure's reason", async () => {
+    const opened = openRecordDetails(
+      uiWith(paint.theme),
+      settledAgent({ status: "error", error: "unknown model ai.lan/nope" }),
+    );
+
+    expect(headerRows().join("\n")).toContain("unknown model ai.lan/nope");
+    await opened;
+  });
+
+  it("gives a run its workflow's description beside its task", async () => {
+    const run = liveRun();
+    run.record.workflow!.description = "Inspect a repository";
+    run.settle();
+    const opened = openRecordDetails(uiWith(paint.theme), run.record);
+
+    expect(headerRows().join("\n")).toContain("Inspect a repository");
     await opened;
   });
 });

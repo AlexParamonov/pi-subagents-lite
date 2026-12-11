@@ -24,25 +24,30 @@ import {
 import { isActiveRecord, type AgentRecord } from "../types.ts";
 import { getSessionContextPercent, type SessionLike } from "../agents/usage.ts";
 import { extractText } from "../prompt/context.ts";
+import { finishedIconAndStatus } from "../status-note.ts";
+import type { ModelThinkingPlacement } from "../config/types.ts";
 import type { Theme, ToolBg } from "./types.ts";
 import { makeMarkdownTheme } from "./markdown-theme.ts";
 import {
-  buildInvocationTags,
+  buildLocationParts,
+  buildModelThinkingParts,
+  buildModelThinkingTag,
   buildStatsParts,
   fgPreservingNestedStyles,
   formatToolDuration,
   getDisplayName,
+  recordDescription,
   recordDisplayName,
-  resolveAgentModelLabel,
-  statusIcon,
+  resolveAgentModelThinking,
+  type StatsVisibility,
 } from "./format.ts";
 import { plainText } from "./sanitize.ts";
 import { formatCallLine, nestedCallLine } from "./pi-call-line.ts";
 import { overlayViewportRows } from "./overlay.ts";
 import { createViewerKeys, keyLabel, type ViewerKeybindings, type ViewerKeys } from "./viewer-keys.ts";
 
-/** Fixed chrome lines: top border + 2 header rows + 2 separators + footer + bottom border. */
-const CHROME_LINES_BASE = 7;
+/** Fixed chrome excluding header rows: top border, two separators, footer and bottom border. */
+const CHROME_LINES_BASE = 5;
 /** Debounce interval for streaming renders — reduces CPU during fast token arrival. */
 const STREAM_RENDER_DEBOUNCE_MS = 100;
 /** Redraw interval for the "Elapsed" readout of running tool calls. */
@@ -108,6 +113,10 @@ export interface ConversationViewerOptions {
   compactToolCalls?: boolean;
   /** Tool names that keep their normal call block, minus the result body, and split a run. Matched exactly, case-sensitively. Omitted means no exclusions: the caller passes the stored list. */
   ungroupedTools?: readonly string[];
+  /** Which of a record's stats the header may show, as the Agent card filters them. Omitted means all. */
+  statsVisibility?: StatsVisibility;
+  /** Where the Agent card places model/thinking, so the header puts it there too. Omitted means the header. */
+  modelThinkingPlacement?: ModelThinkingPlacement;
 }
 
 /** One entry that is not a conversation message: a row its source already painted, shown as it stands. */
@@ -181,9 +190,10 @@ interface ToolBlock {
   id: string;
   start: number;
   end: number;
-  /** A node header folds its own body; a run row unfolds the calls it summarized. */
+  /** A node header folds its own body; a run row unfolds its calls; a turn row unfolds a finished turn. */
   node?: true;
   run?: true;
+  turn?: true;
 }
 
 /** A tool call as the viewer paints it: the id links its result and clicks, name and args fill the row. */
@@ -264,13 +274,15 @@ function codemodeDuration(ms: number | undefined): string {
 }
 
 /**
- * One position of the compact layout: non-call rows, a normal or compact call, or a collapsed run.
- * A normal call carries the whole block its message was cached with, wherever the cache holds one.
+ * One position in the compact layout: painted rows, a normal or compact call, a run summary, or a
+ * finished turn holding the calls it swallowed. A normal call keeps the block its message cached with.
  */
 type CompactEntry =
   | { kind: "rows"; rows: string[]; blocks: ToolBlock[]; reply?: true }
-  | { kind: "normal-call" | "compact-call"; call: ToolCall; cachedBlock?: string[]; indent: number }
-  | { kind: "run"; id: string; calls: ToolCall[]; indent: number };
+  | { kind: "normal-call"; call: ToolCall; cachedBlock?: string[]; indent: number }
+  | { kind: "compact-call"; call: ToolCall; indent: number }
+  | { kind: "run"; id: string; calls: ToolCall[]; indent: number }
+  | { kind: "turn"; id: string; calls: ToolCall[]; entries: CompactEntry[]; indent: number };
 
 /**
  * One message's cached paint: `rows` is everything it paints outside its calls, `blocks` the click
@@ -392,6 +404,8 @@ export class ConversationViewer implements Component {
   private expandedByCall = new Map<string, boolean>();
   /** Runs a reader opened by clicking their summary row. */
   private expandedRuns = new Set<string>();
+  /** Finished turns a reader opened by clicking their summary row. */
+  private expandedTurns = new Set<string>();
   /** Per-node state set by clicking a header or pressing the toggle; finished starts folded. */
   private expandedByNode = new Map<string, boolean>();
   /** The node whose header the reader last clicked, for the keyboard toggle. */
@@ -400,6 +414,8 @@ export class ConversationViewer implements Component {
   private nodeStates = new Map<string, TranscriptNodeState>();
   /** Entries a folded header would take off screen, by node id. */
   private hiddenCounts = new Map<string, number>();
+  /** The newest visit and every call whose body holds it; they stay open until a later visit starts. */
+  private openVisitChain = new Set<string>();
   /** Clickable (settled) tool blocks and node headers in `cachedHistoryLines` coordinates. */
   private toolBlocks: ToolBlock[] = [];
   /** The node headers among `toolBlocks`, for the keyboard toggle's current node. */
@@ -417,6 +433,10 @@ export class ConversationViewer implements Component {
   private readonly compactToolCalls: boolean;
   /** Tool names the compact layout keeps whole; each one also splits a run. */
   private readonly ungroupedTools: ReadonlySet<string>;
+  /** The card's stats filter, fixed at open. */
+  private readonly statsVisibility: StatsVisibility;
+  /** Where the card places model/thinking, fixed at open. */
+  private readonly modelThinkingPlacement: ModelThinkingPlacement;
   private readonly onStop?: () => void;
   private readonly onSteer?: (message: string) => void;
   private readonly toolDisplay: ToolDisplayOptions;
@@ -435,6 +455,8 @@ export class ConversationViewer implements Component {
     this.thinkingVisible = !getHideThinkingBlock();
     this.compactToolCalls = options.compactToolCalls !== false;
     this.ungroupedTools = new Set(options.ungroupedTools ?? []);
+    this.statsVisibility = options.statsVisibility ?? {};
+    this.modelThinkingPlacement = options.modelThinkingPlacement ?? "header";
     this.keys = createViewerKeys(options.keybindings);
     this.toolsExpanded = this.toolDisplay.isExpanded?.() ?? false;
     this.seedRunningToolCalls();
@@ -862,6 +884,11 @@ export class ConversationViewer implements Component {
     if (block.node) {
       this.focusedNodeId = block.id;
       this.toggleNode(block.id);
+    } else if (block.turn) {
+      if (this.expandedTurns.has(block.id)) this.expandedTurns.delete(block.id);
+      else this.expandedTurns.add(block.id);
+      this.messageCache.clear();
+      this.cachedHistoryLines = undefined;
     } else if (block.run) {
       if (this.expandedRuns.has(block.id)) this.expandedRuns.delete(block.id);
       else this.expandedRuns.add(block.id);
@@ -910,7 +937,7 @@ export class ConversationViewer implements Component {
   }
 
   private isNodeExpandedById(id: string): boolean {
-    return this.expandedByNode.get(id) ?? this.nodeStates.get(id) !== "done";
+    return this.expandedByNode.get(id) ?? (this.nodeStates.get(id) !== "done" || this.openVisitChain.has(id));
   }
 
   /** Scroll by `delta` lines (negative = up), clamped; re-engages auto-scroll when at the bottom. */
@@ -918,6 +945,54 @@ export class ConversationViewer implements Component {
     const maxScroll = this.scrollMax();
     this.scrollOffset = Math.min(maxScroll, Math.max(0, this.scrollOffset + delta));
     this.autoScroll = this.scrollOffset >= maxScroll;
+  }
+
+  /**
+   * The Agent card's fields in the card's order: status icon and words, name, model/thinking tag and
+   * description, then a metadata row of the stats the card allows, worktree and output file. A record
+   * with no metadata draws one row, which the chrome count follows.
+   */
+  private headerLines(): string[] {
+    const th = this.theme;
+    const record = this.record;
+    const name = recordDisplayName(record, getDisplayName(record.display.type));
+    const { icon, statusText } = finishedIconAndStatus(
+      record.lifecycle,
+      record.error,
+      th,
+      record.display.type || undefined,
+    );
+    const { model, thinking } = resolveAgentModelThinking(record, this.modelDisplayStyle);
+    const tag =
+      this.modelThinkingPlacement === "header" ? buildModelThinkingTag(model, thinking, this.statsVisibility) : "";
+    const header =
+      `${icon}${statusText} ${th.bold(name)}${tag ? ` ${th.fg("dim", tag)}` : ""}` +
+      `  ${th.fg("dim", recordDescription(record))}`;
+
+    const durationMs = (record.lifecycle.completedAt ?? Date.now()) - record.lifecycle.startedAt;
+    const stats = buildStatsParts(
+      {
+        toolUses: record.stats.toolUses,
+        turnCount: record.stats.turnCount,
+        maxTurns: record.stats.maxTurns,
+        input: record.stats.lifetimeUsage.input,
+        output: record.stats.lifetimeUsage.output,
+        contextPercent: getSessionContextPercent(this.source),
+        compactions: record.stats.compactionCount,
+        cost: record.stats.lifetimeUsage.cost,
+        durationMs,
+      },
+      th,
+      this.statsVisibility,
+    ).join("·");
+    // The metadata row: model/thinking where the card puts it, then stats, then where the record lives.
+    const lead =
+      this.modelThinkingPlacement === "metadata"
+        ? buildModelThinkingParts(model, thinking, this.statsVisibility).join(" • ")
+        : "";
+    const metadata = [lead, stats, ...buildLocationParts(record)].filter((part) => part !== "");
+    if (metadata.length === 0) return [header];
+    return [header, fgPreservingNestedStyles(th, "dim", metadata.join(" · "))];
   }
 
   render(width: number): string[] {
@@ -943,47 +1018,8 @@ export class ConversationViewer implements Component {
 
     // Header
     lines.push(hrTop);
-    const name = recordDisplayName(this.record, getDisplayName(this.record.display.type));
-
-    const icon = statusIcon(this.record.lifecycle.status, th, this.record.display.type || undefined);
-    // Build stats line like the widget
-    const durationMs = (this.record.lifecycle.completedAt ?? Date.now()) - this.record.lifecycle.startedAt;
-    const statsParts = buildStatsParts(
-      {
-        toolUses: this.record.stats.toolUses,
-        turnCount: this.record.stats.turnCount,
-        maxTurns: this.record.stats.maxTurns,
-        input: this.record.stats.lifetimeUsage.input,
-        output: this.record.stats.lifetimeUsage.output,
-        contextPercent: getSessionContextPercent(this.source),
-        compactions: this.record.stats.compactionCount,
-        cost: this.record.stats.lifetimeUsage.cost,
-        durationMs,
-      },
-      th,
-    );
-
-    const worktreeTag = this.record.display.worktreeLabel
-      ? th.fg("muted", ` @${this.record.display.worktreeLabel}`)
-      : "";
-    // Row 1: status icon, name, description, worktree
-    lines.push(row(`${icon} ${th.bold(name)}  ${th.fg("muted", this.record.display.description)}${worktreeTag}`));
-
-    // Row 2: model name + compact usage stats
-    const resolvedInvocation = {
-      ...this.record.display.invocation,
-      thinkingLevel: this.record.execution.session?.thinkingLevel ?? this.record.display.invocation?.thinkingLevel,
-    };
-    const tags = buildInvocationTags(resolvedInvocation);
-    const statsLine = fgPreservingNestedStyles(th, "dim", statsParts.join("·"));
-
-    const modelLabel = resolveAgentModelLabel(this.record, this.modelDisplayStyle);
-    if (modelLabel) {
-      const parts = [statsLine, ...tags].filter(Boolean);
-      lines.push(row(th.fg("dim", `  ${modelLabel} · ${parts.join(" · ")}`)));
-    } else {
-      lines.push(row(statsLine));
-    }
+    const header = this.headerLines();
+    for (const content of header) lines.push(row(content));
     lines.push(hrMid);
 
     // Content area
@@ -1115,14 +1151,10 @@ export class ConversationViewer implements Component {
   }
 
   private viewportHeight(): number {
-    // The chrome is counted here rather than painted over the rows: a frame taller than the terminal
-    // is composited past its last line, which is the footer's bottom border.
-    return overlayViewportRows(this.tui.terminal.rows, this.chromeLines());
-  }
-
-  private chromeLines(): number {
-    // Composer adds one extra row (input + hint instead of single footer).
-    return CHROME_LINES_BASE + (this.composer ? 1 : 0);
+    // Count the chrome rather than paint over it: a frame taller than the terminal composites past
+    // the footer's bottom border. Composer adds a row; the header adds what this record draws.
+    const chrome = CHROME_LINES_BASE + this.headerLines().length + (this.composer ? 1 : 0);
+    return overlayViewportRows(this.tui.terminal.rows, chrome);
   }
 
   private scrollMax(): number {
@@ -1350,11 +1382,9 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * Compact layout entries in display order: each message's non-call rows, then
-   * its calls. Two or more consecutive eligible calls collapse into one run at
-   * the position of their first member; a message that paints rows of its own,
-   * and any excluded call, ends the open run. pi's expanded flag shows every
-   * call itself, so no run forms at all.
+   * Compact entries in display order, in two passes: group consecutive eligible calls into runs, then
+   * fold the finished turn above the last reply. Rows a message paints and excluded calls end a run;
+   * pi's expanded flag shows every call, so no run forms and no turn folds.
    */
   private compactEntries(
     visible: readonly { entry: TranscriptEntry; index: number; indent: number }[],
@@ -1378,12 +1408,11 @@ export class ConversationViewer implements Component {
       for (const [position, call] of callsOfMessage(msg, this.nodeStates).entries()) {
         const keepWhole = call.name === "codemode" || this.ungroupedTools.has(call.name);
         if (this.toolsExpanded || keepWhole) {
-          entries.push({
-            kind: keepWhole ? "normal-call" : "compact-call",
-            call,
-            cachedBlock: keepWhole ? cached.calls[position] : undefined,
-            indent,
-          });
+          entries.push(
+            keepWhole
+              ? { kind: "normal-call", call, cachedBlock: cached.calls[position], indent }
+              : { kind: "compact-call", call, indent },
+          );
           openRun = undefined;
         } else if (openRun) {
           openRun.calls.push(call);
@@ -1393,33 +1422,65 @@ export class ConversationViewer implements Component {
         }
       }
     });
-    // A run is old when a reply follows it, or when it opened before any reply. Only the newest run
-    // after a reply stays open, so calls made after that reply do not collapse under it immediately.
-    // A run of one is not a summary either way.
-    let firstVisibleRow = -1;
-    let lastVisibleRow = -1;
+    return this.collapseFinishedTurns(entries);
+  }
+
+  /**
+   * Pass two: fold the finished turn above the last model reply. A stretch of two or more call
+   * positions (runs, ungrouped blocks or both) becomes one clickable row; one call stays as it is.
+   */
+  private collapseFinishedTurns(entries: CompactEntry[]): CompactEntry[] {
+    if (this.toolsExpanded) return entries;
+    let lastReply = -1;
     entries.forEach((entry, index) => {
-      if (entry.kind !== "rows" || entry.rows.length === 0 || entry.reply !== true) return;
-      if (firstVisibleRow === -1) firstVisibleRow = index;
-      lastVisibleRow = index;
+      if (entry.kind === "rows" && entry.rows.length > 0 && entry.reply === true) lastReply = index;
     });
-    return entries.flatMap((entry, index): CompactEntry[] => {
-      if (entry.kind !== "run") return [entry];
-      if (entry.calls.length === 1)
-        return [{ kind: "compact-call", call: entry.calls[0]!, indent: entry.indent } satisfies CompactEntry];
-      const newestAfterReply = firstVisibleRow !== -1 && index > firstVisibleRow && index >= lastVisibleRow;
-      if (this.expandedRuns.has(entry.id)) {
-        const calls = entry.calls.map(
-          (call) => ({ kind: "compact-call", call, indent: entry.indent }) satisfies CompactEntry,
-        );
-        // The summary stays above the calls it opened, so it remains the target that folds them back.
-        return [entry, ...calls];
+    if (lastReply === -1) return entries;
+
+    const out: CompactEntry[] = [];
+    let stretch: { calls: ToolCall[]; entries: CompactEntry[]; indent: number } | undefined;
+    const flush = (at: number) => {
+      const open = stretch;
+      stretch = undefined;
+      if (open === undefined) return;
+      const only = open.entries[0];
+      if (open.entries.length === 1 && only?.kind === "normal-call") {
+        // A finished turn that made one ungrouped call folds that call's block to its own row; no turn
+        // is ever summarized as one tool.
+        out.push({ kind: "compact-call", call: only.call, indent: only.indent });
+        return;
       }
-      if (newestAfterReply) {
-        return entry.calls.map((call) => ({ kind: "compact-call", call, indent: entry.indent }) satisfies CompactEntry);
+      if (open.entries.length < 2) {
+        out.push(...open.entries);
+        return;
       }
-      return [entry];
+      out.push({ kind: "turn", id: `turn-${at}`, calls: open.calls, entries: open.entries, indent: open.indent });
+    };
+    entries.forEach((entry, index) => {
+      if (entry.kind === "rows") {
+        // Rows a finished turn paints sit between its calls, so they end the stretch they closed; the
+        // blank ones a message that paints nothing contributes leave the turn one stretch.
+        if (entry.rows.length > 0) flush(index);
+        out.push(entry);
+        return;
+      }
+      if (index > lastReply) {
+        flush(index);
+        out.push(entry);
+        return;
+      }
+      const opened = (stretch ??= {
+        calls: [],
+        entries: [],
+        indent: entry.kind === "run" ? entry.indent : entry.indent,
+      });
+      opened.entries.push(entry);
+      opened.indent = entry.indent;
+      if (entry.kind === "run") opened.calls.push(...entry.calls);
+      else if (entry.kind !== "turn") opened.calls.push(entry.call);
     });
+    flush(entries.length);
+    return out;
   }
 
   /**
@@ -1438,31 +1499,65 @@ export class ConversationViewer implements Component {
     toolBlocks: ToolBlock[],
   ): void {
     for (const entry of this.compactEntries(visible, width, toolResults)) {
-      if (entry.kind === "rows") {
-        const base = lines.length;
-        lines.push(...entry.rows);
-        for (const block of entry.blocks) {
-          toolBlocks.push({ ...block, start: base + block.start, end: base + block.end });
-        }
-        continue;
+      this.appendCompactEntry(entry, width, toolResults, lines, toolBlocks);
+    }
+  }
+
+  private appendCompactEntry(
+    entry: CompactEntry,
+    width: number,
+    toolResults: Map<string, ToolResultStatus>,
+    lines: string[],
+    toolBlocks: ToolBlock[],
+  ): void {
+    if (entry.kind === "rows") {
+      const base = lines.length;
+      lines.push(...entry.rows);
+      for (const block of entry.blocks) {
+        toolBlocks.push({ ...block, start: base + block.start, end: base + block.end });
       }
-      if (entry.kind === "normal-call") {
-        // A missing block means the message grew in place since it was cached, so render this one.
-        this.appendCallBlock(entry.call, width, toolResults, lines, toolBlocks, entry.cachedBlock, entry.indent);
-        continue;
-      }
-      if (entry.kind === "run") {
-        const start = lines.length;
-        const inset = Math.min(entry.indent, Math.max(0, width - 8));
-        lines.push(
-          ...this.insetRows(
-            this.callRows(this.runSummaryText(entry.calls), callBg(runResult(entry.calls, toolResults)), width - inset),
-            inset,
-          ),
-        );
-        toolBlocks.push({ id: entry.id, run: true, start, end: lines.length });
-      } else this.appendCompactCall(entry.call, width, toolResults, lines, toolBlocks, entry.indent);
+      return;
+    }
+    if (entry.kind === "normal-call") {
+      // A missing block means the message grew in place since it was cached, so render this one.
+      this.appendCallBlock(entry.call, width, toolResults, lines, toolBlocks, entry.cachedBlock, entry.indent);
+      return;
+    }
+    if (entry.kind === "compact-call") {
+      this.appendCompactCall(entry.call, width, toolResults, lines, entry.indent);
       lines.push("");
+      return;
+    }
+    // A run of one is that call's own row, never a summary of one tool.
+    if (entry.kind === "run" && entry.calls.length === 1) {
+      this.appendCompactCall(entry.calls[0]!, width, toolResults, lines, entry.indent);
+      lines.push("");
+      return;
+    }
+    const start = lines.length;
+    const calls = entry.calls;
+    const inset = Math.min(entry.indent, Math.max(0, width - 8));
+    lines.push(
+      ...this.insetRows(
+        this.callRows(this.runSummaryText(calls), callBg(runResult(calls, toolResults)), width - inset),
+        inset,
+      ),
+    );
+    toolBlocks.push(
+      entry.kind === "turn"
+        ? { id: entry.id, turn: true, start, end: lines.length }
+        : { id: entry.id, run: true, start, end: lines.length },
+    );
+    lines.push("");
+    // A summary the reader opened stays above what it holds, so it remains the target that folds it back.
+    if (entry.kind === "turn" && this.expandedTurns.has(entry.id)) {
+      for (const inner of entry.entries) this.appendCompactEntry(inner, width, toolResults, lines, toolBlocks);
+    }
+    if (entry.kind === "run" && this.expandedRuns.has(entry.id)) {
+      for (const call of calls) {
+        this.appendCompactCall(call, width, toolResults, lines, entry.indent);
+        lines.push("");
+      }
     }
   }
 
@@ -1482,18 +1577,14 @@ export class ConversationViewer implements Component {
     width: number,
     toolResults: Map<string, ToolResultStatus>,
     lines: string[],
-    toolBlocks: ToolBlock[],
     indent = 0,
   ): void {
-    const start = lines.length;
     const result = resultFor(call, toolResults);
     const timing = this.toolTimingText(call.id, result);
     const inset = Math.min(indent, Math.max(0, width - 8));
     lines.push(
       ...this.insetRows(this.callRows(this.callTitleText(call, timing), callBg(result), width - inset), inset),
     );
-    // Like pi, only a call with a result can be toggled by clicking it.
-    if (call.id && toolResults.has(call.id)) toolBlocks.push({ id: call.id, start, end: lines.length });
   }
 
   /**
@@ -1583,6 +1674,7 @@ export class ConversationViewer implements Component {
       this.nodeBlocks = [];
       this.nodeStates.clear();
       this.hiddenCounts.clear();
+      this.openVisitChain.clear();
       return [this.theme.fg("dim", "(waiting for first message...)")];
     }
 
@@ -1614,6 +1706,12 @@ export class ConversationViewer implements Component {
     this.nodeStates = new Map([...nodes].map(([id, node]) => [id, node.state]));
     this.hiddenCounts = this.hiddenCountsOf(messages, nodes);
     const parents = new Map([...nodes].map(([id, node]) => [id, node.parentId]));
+    // Keep the newest visit and its ancestor calls open until the next visit starts, not until it ends.
+    const newest = [...messages].reverse().find((entry) => entry.role === "node");
+    this.openVisitChain = new Set();
+    for (let id = newest?.role === "node" ? newest.id : undefined; id !== undefined; id = parents.get(id)) {
+      this.openVisitChain.add(id);
+    }
     const visible = messages
       .map((entry, index) => ({ entry, index, indent: this.nestingDepth(entry, nodes, parents) }))
       .filter(({ entry }) => !this.hiddenByFold(entry, nodes, parents));
