@@ -9,22 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `AgentStatus` lists each agent on its own line with its `description` and, when it runs in a worktree, its `worktree_path`. `MessageAgent`'s unknown-agent report uses the same list.
+- `AgentStatus` now lists each agent on its own line with its `description` and `worktree_path`. `MessageAgent`'s unknown-agent report uses the same list.
 
 ### Changed
 
-- Details collapse a finished turn into one row, so full-size rows show only the turn being made now. Grouping is unchanged; a single tool is never summarized.
-- Details no longer fold an individual call on click: eligible calls are always one row and ungrouped calls always three lines. Only run summaries, turn rows and node headers open and close.
-- The details header now mirrors the Agent card: status text, name, model/thinking tag and description, then a metadata row of the stats the card's visibility allows, the worktree and the output file.
-- Expanded `Agent` tool result cards render the final answer as Markdown.
+- Details collapse a finished turn into one row, leaving the turn in progress at full size. See `CONTEXT.md` → **Turn fold**.
+- Under **Compact tool calls**, a click no longer folds an individual call: summaries and headers fold instead. With it off, a click still folds that one call.
+- The details header now shows the same fields as the Agent card, filtered by the card's visibility. See `CONTEXT.md`.
+- Expanded `Agent` tool cards and settled completion cards render the answer as Markdown, stripped of terminal controls.
 
 ### Fixed
 
-- A settled run's completion card renders the answer as Markdown, so a background launch, a foreground menu spawn or a run that handed its call back reads like the `Agent` and `Workflow` tool cards. Terminal control sequences are stripped from that answer first.
-- Details close on **Escape** however they were opened. From `/agents` the nav handler believed the editor had focus, so Escape only disarmed the roster while the viewer stayed open (`q` still worked).
-- A Workflow tool call now reads the endpoint's failure signal: the API's `status` beside a result, or the atom-tagged tuple an older journal uses, so a failed call no longer takes the success fill.
-- A failed `Workflow` card leads with an error-coloured `✗` and paints its reason in the error role, and now behaves like the `Agent` card: collapsed to its title and status row, with supplied parameters only when expanded.
-- Details render every node as a three-line block and keep the newest visit open until the next starts, so a node no longer folds on completion. Calls group as a session's do, coloured by the run's reported status.
+- A settled agent's card and details header keep the context percent captured at completion instead of re-reading its session.
+- Details close on **Escape** however they were opened; `/agents` no longer leaves the viewer ignoring that key. `q` still works.
 
 ## [1.21.0] - 2026-12-04
 

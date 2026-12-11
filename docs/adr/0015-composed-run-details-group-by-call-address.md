@@ -1,5 +1,7 @@
 # A composed run's details view groups visits by call address
 
+> **Status:** accepted. Amended for call-section folding: a call section starts open while its body holds the newest visit and folds once a later visit starts, like any node header, rather than starting folded and waiting for the reader to unfold it.
+
 A `Workflow` graph node may call another definition, and the engine runs it inside the same run: one
 journal, one stream, one terminal. Every node of that run, inner or root, is named on the wire by its
 `.`-joined *address* (`build.review`), and a `node_progress` frame inside a call names its enclosing call
