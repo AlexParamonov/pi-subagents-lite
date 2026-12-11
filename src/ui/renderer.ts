@@ -85,16 +85,9 @@ export function cleanupInvalidations(): void {
 
 // --- Agent tool renderers ---
 
-/** The expanded reply body, indented to sit under the card heading. */
-function indentedBody(text: string): string {
-  return text
-    .split("\n")
-    .map((l) => `  ${l}`)
-    .join("\n");
-}
-
-/** Final-answer body shared by the Agent and Workflow cards. Text is untrusted, so controls are
- * stripped before Markdown; `role` paints a failed card's reason where the host has no error colour. */
+/** Final-answer body shared by the Agent and Workflow tool cards and the settlement card. Text is
+ * untrusted, so controls are stripped before Markdown; `role` paints a failed card's reason where the
+ * host has no error colour. */
 export function renderFinalResultBody(text: string, theme: Theme, role?: string): Component {
   return new Markdown(
     plainText(text),
@@ -327,7 +320,7 @@ export function renderSubagentResult(
 
   if (expanded && text) {
     inner.addChild(new Spacer(1));
-    inner.addChild(new Text(indentedBody(text), 0, 0));
+    inner.addChild(renderFinalResultBody(text, theme));
   }
 
   const background = isWorkflow ? workflowCardBackground(status) : "customMessageBg";

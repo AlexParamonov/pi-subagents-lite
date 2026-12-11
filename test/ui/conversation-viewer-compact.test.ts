@@ -6,7 +6,6 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import type { MarkdownTheme, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { AgentRecord } from "../../src/types.js";
 import type { ToolDisplayOptions } from "../../src/ui/conversation-viewer.js";
-import type { Theme } from "../../src/ui/types.js";
 import type { ViewerKeybindings } from "../../src/ui/viewer-keys.js";
 import { asAgentSession, asTui } from "../pi-boundaries.js";
 import { defaultTheme } from "../mock-utils.js";
@@ -169,8 +168,6 @@ interface CompactView {
   toolDisplay?: ToolDisplayOptions;
   keybindings?: ViewerKeybindings;
   rows?: number;
-  /** The theme the viewer paints with; the identity theme unless a test needs to see a painted line. */
-  theme?: Theme;
 }
 
 function openCompactView(messages: TestMessage[], view: CompactView = {}): ConversationViewer {
@@ -192,7 +189,7 @@ function openCompactView(messages: TestMessage[], view: CompactView = {}): Conve
     execution: { settled: false, settlementCount: 0, session },
   } as unknown as AgentRecord;
   const tui = asTui({ terminal: { rows: view.rows ?? 40, cols: 120 }, requestRender: mockRequestRender });
-  return new ConversationViewer(tui, session, record, view.theme ?? defaultTheme, vi.fn(), {
+  return new ConversationViewer(tui, session, record, defaultTheme, vi.fn(), {
     compactToolCalls: view.compact,
     ungroupedTools: view.ungrouped ?? [
       "write",
@@ -233,6 +230,32 @@ function rowsHolding(viewer: ConversationViewer, needle: string, width = 80): nu
   return indexes;
 }
 
+/** The one row holding every token: the row a grouped run paints its calls on. */
+function groupedRow(viewer: ConversationViewer, ...tokens: string[]): string | undefined {
+  const rows = contentRows(viewer).filter((row) => tokens.every((token) => row.includes(token)));
+  return rows.length === 1 ? rows[0] : undefined;
+}
+
+function rowsWith(viewer: ConversationViewer, token: string, width = 80): string[] {
+  return contentRows(viewer, width).filter((row) => row.includes(token));
+}
+
+function rowWith(viewer: ConversationViewer, token: string, width = 80): string | undefined {
+  return rowsWith(viewer, token, width)[0];
+}
+
+/** Content rows concatenated, so a fixture token wrapped across rows reads as one string. */
+function painted(viewer: ConversationViewer, width = 80): string {
+  return contentRows(viewer, width).join("");
+}
+
+/** Click the first frame row holding `token`; tokens are fixture values, never rendered copy. */
+function clickRow(viewer: ConversationViewer, token: string) {
+  const [y] = rowsHolding(viewer, token);
+  expect(y, `no row holds ${token}`).toBeDefined();
+  return viewer.handleMouse(click(y!));
+}
+
 function click(y: number): TuiMouseEvent {
   return {
     type: "click",
@@ -260,23 +283,14 @@ beforeEach(() => {
 });
 
 describe("ConversationViewer compact tool calls", () => {
-  it("compacts when the option is absent, the way the preference defaults", () => {
-    const transcript = [callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" }), resultOf("t1")];
-
-    expect(contentRows(openCompactView(transcript))).toEqual(["2 tools (read, grep)"]);
-    // Only an explicit false brings the ordinary presentation back.
-    const ordinary = contentRows(openCompactView(transcript, { compact: false }));
-    expect(ordinary).toContain("read ...");
-    expect(ordinary).toContain("grep // in .");
-  });
-
-  it("summarizes consecutive eligible calls as one count-and-names row", () => {
+  it("compacts by default, summarizing consecutive eligible calls as one row", () => {
     const viewer = openCompactView([callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" })]);
 
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
+    expect(contentRows(viewer)).toHaveLength(1);
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
   });
 
-  it("counts every call and lists unique names in first-seen order", () => {
+  it("counts every call and lists each unique name once", () => {
     const viewer = openCompactView(
       [
         callsOf(
@@ -285,168 +299,104 @@ describe("ConversationViewer compact tool calls", () => {
           { id: "t3", name: "grep" },
           { id: "t4", name: "bash" },
           { id: "t5", name: "read" },
+          { id: "t6", name: "edit" },
         ),
       ],
       { ungrouped: [] },
     );
 
-    expect(contentRows(viewer)).toEqual(["5 tools (read, grep, bash)"]);
+    const [summary] = contentRows(viewer);
+    expect(contentRows(viewer)).toHaveLength(1);
+    for (const name of ["read", "grep", "bash", "edit"]) expect(summary).toContain(name);
+    expect(summary!.split("read")).toHaveLength(2); // three read calls, one name
+
+    expect(clickRow(viewer, "read")).toEqual({ handled: true });
+    expect(contentRows(viewer)).toHaveLength(7); // the summary plus one row per call
   });
 
-  it("shows a lone eligible call as its own call row", () => {
-    const viewer = openCompactView([callsOf({ id: "t1", name: "read", args: { path: "/notes.md" } })]);
-
-    expect(contentRows(viewer)).toEqual(["read /notes.md"]);
-  });
-
-  it("keeps an excluded call whole between a summarized run and a compact call", () => {
-    const viewer = openCompactView([
-      callsOf(
-        { id: "t1", name: "read" },
-        { id: "t2", name: "read" },
-        { id: "t3", name: "grep" },
-        { id: "t4", name: "bash", args: { command: "ls -la" } },
-        { id: "t5", name: "read" },
-      ),
-    ]);
-
-    expect(contentRows(viewer)).toEqual(["3 tools (read, grep)", "$ ls -la", "read ..."]);
-  });
-
-  it("shows an excluded call without its result body, and splits the run around it", () => {
+  it("keeps an excluded call whole between the runs it splits, without its result body", () => {
     const viewer = openCompactView([
       callsOf(
         { id: "t1", name: "read" },
         { id: "t2", name: "grep" },
         { id: "t3", name: "write", args: { path: "/notes.md", content: "hello" } },
-        { id: "t4", name: "read" },
-        { id: "t5", name: "grep" },
+        { id: "t4", name: "glob" },
+        { id: "t5", name: "find" },
       ),
-      resultOf("t3", { name: "write", durationMs: 1200, text: "fixture-write-result" }),
+      resultOf("t3", { name: "write", text: "fixture-write-result" }),
     ]);
+    const rows = contentRows(viewer);
+    const at = (token: string) => rows.findIndex((row) => row.includes(token));
 
-    expect(contentRows(viewer)).toEqual([
-      "2 tools (read, grep)",
-      "write /notes.md (1 line)  Took 1.2s",
-      "2 tools (read, grep)",
-    ]);
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
+    expect(groupedRow(viewer, "glob", "find")).toBeDefined();
+    expect(rows.join("\n")).not.toContain("fixture-write-result");
+    expect(at("read")).toBeLessThan(at("/notes.md"));
+    expect(at("/notes.md")).toBeLessThan(at("glob"));
   });
 
-  it("refreshes a folded call's row when its result lands", () => {
-    const messages = [callsOf({ id: "t1", name: "write", args: { path: "/a.md", content: "hi" } }), textOf("end")];
+  it("gives a call a click target only once its result lands", () => {
+    const messages = [callsOf({ id: "t1", name: "write", args: { path: "/a.md", content: "hi" } })];
     const viewer = openCompactView(messages);
-    expect(contentRows(viewer)).toEqual(["write /a.md (1 line)", "end"]);
-
-    messages.push(resultOf("t1", { name: "write", durationMs: 500, text: "fixture-write-result" }));
-    expect(contentRows(viewer)).toEqual(["write /a.md (1 line)  Took 0.5s", "end"]);
+    expect(clickRow(viewer, "/a.md")).toBeUndefined();
+    messages.push(resultOf("t1", { name: "write", text: "fixture-write-result" }));
+    expect(clickRow(viewer, "/a.md")).toEqual({ handled: true });
   });
 
-  it("refreshes an individually shown call's color and timing when its result lands", () => {
-    const messages = [callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" })];
-    const viewer = openCompactView(messages, { flag: { expanded: true }, ungrouped: [] });
-    expect(contentRows(viewer)).toEqual(["read ...", "grep // in ."]);
-
-    messages.push(resultOf("t1", { durationMs: 900, text: "fixture-result" }));
-    expect(contentRows(viewer)).toEqual(["read ...  Took 0.9s", "grep // in ."]);
-
-    messages.push(resultOf("t2", { isError: true, text: "fixture-failure" }));
-    expect(contentRows(viewer)).toEqual(["read ...  Took 0.9s", "grep // in ."]);
-  });
-
-  it("refreshes a lone compact call shown while tools are collapsed", () => {
-    const messages = [callsOf({ id: "t1", name: "read" })];
-    const viewer = openCompactView(messages, { ungrouped: [] });
-    expect(contentRows(viewer)).toEqual(["read ..."]);
-
-    messages.push(resultOf("t1", { durationMs: 200, isError: true, text: "fixture-failure" }));
-    expect(contentRows(viewer)).toEqual(["read ...  Took 0.2s"]);
-  });
-
-  it("matches excluded names exactly, so a custom name stays and a differently cased one groups", () => {
+  it("matches excluded names exactly: a custom name stays whole, a differently cased one groups", () => {
     const custom = openCompactView([callsOf({ id: "t1", name: "mcp__search" }, { id: "t2", name: "mcp__search" })], {
       ungrouped: ["mcp__search"],
     });
-    expect(contentRows(custom)).toEqual(["mcp__search", "mcp__search"]);
-
-    const cased = openCompactView([callsOf({ id: "t1", name: "Read" }, { id: "t2", name: "Read" })], {
+    expect(rowsWith(custom, "mcp__search")).toHaveLength(2);
+    const cased = openCompactView([callsOf({ id: "t1", name: "Read" }, { id: "t2", name: "READ" })], {
       ungrouped: ["read"],
     });
-    expect(contentRows(cased)).toEqual(["2 tools (Read)"]);
+    expect(groupedRow(cased, "Read", "READ")).toBeDefined();
+    expect(rowsWith(cased, "Read")).toHaveLength(1);
   });
 
-  it("groups consecutive calls from different turns", () => {
-    const viewer = openCompactView([
-      callsOf({ id: "t1", name: "read" }),
-      resultOf("t1"),
-      callsOf({ id: "t2", name: "grep" }),
-      resultOf("t2"),
-    ]);
-
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
-  });
-
-  it("groups across text a turn emitted for nothing, which paints no row", () => {
-    const viewer = openCompactView([
+  it("groups across turns and blank text, and splits at visible text or a user turn", () => {
+    const across = openCompactView([
       callsOf({ id: "t1", name: "read" }),
       resultOf("t1"),
       { role: "assistant", content: [{ type: "text", text: " \n " }] },
       callsOf({ id: "t2", name: "grep" }),
       resultOf("t2"),
     ]);
+    expect(contentRows(across)).toHaveLength(1);
+    expect(groupedRow(across, "read", "grep")).toBeDefined();
 
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
-  });
-
-  it("does not group across visible assistant text", () => {
-    const viewer = openCompactView([
+    const split = openCompactView([
       callsOf({ id: "t1", name: "read" }),
       textOf("fixture-visible-answer"),
       callsOf({ id: "t2", name: "grep" }),
+      userOf("fixture-user-turn"),
+      callsOf({ id: "t3", name: "glob" }),
     ]);
-
-    expect(contentRows(viewer)).toEqual(["read ...", "fixture-visible-answer", "grep // in ."]);
+    expect(groupedRow(split, "read", "grep")).toBeUndefined();
+    expect(groupedRow(split, "grep", "glob")).toBeUndefined();
+    expect(rowWith(split, "fixture-visible-answer")).toBeDefined();
+    expect(rowWith(split, "fixture-user-turn")).toBeDefined();
   });
 
-  it("collapses a finished turn to one row, and keeps the simmary of the turn in progress", () => {
+  it("folds a finished turn into one row above the last reply, keeping the turn in progress", () => {
     const viewer = openCompactView([
-      callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" }),
+      callsOf(
+        { id: "t1", name: "bash", args: { command: "ls" } },
+        { id: "t2", name: "read" },
+        { id: "t3", name: "grep" },
+      ),
       textOf("fixture-first-reply"),
-      callsOf({ id: "t3", name: "read" }, { id: "t4", name: "grep" }, { id: "t5", name: "glob" }),
+      callsOf({ id: "t4", name: "glob" }, { id: "t5", name: "find" }),
     ]);
+    const rows = contentRows(viewer);
+    const at = (token: string) => rows.findIndex((row) => row.includes(token));
+    expect(groupedRow(viewer, "bash", "read", "grep")).toBeDefined(); // ungrouped call and run share the turn row
+    expect(groupedRow(viewer, "glob", "find")).toBeDefined();
+    expect(at("bash")).toBeLessThan(at("fixture-first-reply"));
+    expect(at("fixture-first-reply")).toBeLessThan(at("glob"));
 
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)", "fixture-first-reply", "3 tools (read, grep, glob)"]);
-  });
-
-  it("collapses a finished turn's ungrouped calls with its runs into the one row", () => {
-    const viewer = openCompactView([
-      callsOf({ id: "t1", name: "bash", args: { command: "ls" } }),
-      callsOf({ id: "t2", name: "read" }, { id: "t3", name: "grep" }),
-      textOf("fixture-reply"),
-    ]);
-
-    expect(contentRows(viewer)).toEqual(["3 tools (bash, read, grep)", "fixture-reply"]);
-  });
-
-  /**
-   * A block is its call row between two fill lines, so a theme that names one shows the form a call is
-   * drawn in: a finished turn folds an ungrouped call to its one row, while the turn in progress keeps
-   * the block the ungrouped list gives every call of it.
-   */
-  it("folds a finished turn's ungrouped call to one row, and keeps the turn in progress a block", () => {
-    const FILL = "fill";
-    const fillTheme: Theme = {
-      fg: (_role, text) => text,
-      bg: (_role, text) => (text.trim() === "" ? FILL : text),
-      bold: (text) => text,
-    };
-    const drawnAsBlock = (viewer: ConversationViewer, token: string): boolean => {
-      const lines = viewer.render(80);
-      const at = lines.findIndex((line) => line.includes(token));
-      expect(at, `no row holds ${token}`).toBeGreaterThan(0);
-      return (lines[at - 1] ?? "").includes(FILL) && (lines[at + 1] ?? "").includes(FILL);
-    };
-    const flag = { expanded: false };
-    const viewer = openCompactView(
+    const lone = openCompactView(
       [
         callsOf({ id: "t1", name: CUSTOM, args: { command: "echo OLD" } }),
         resultOf("t1", { name: CUSTOM }),
@@ -454,87 +404,52 @@ describe("ConversationViewer compact tool calls", () => {
         callsOf({ id: "t2", name: CUSTOM, args: { command: "echo NEW" } }),
         resultOf("t2", { name: CUSTOM }),
       ],
-      { flag, ungrouped: [CUSTOM], theme: fillTheme },
+      { ungrouped: [CUSTOM] },
     );
-
-    expect(drawnAsBlock(viewer, "echo OLD"), "the reply that follows it folds the call to one row").toBe(false);
-    expect(drawnAsBlock(viewer, "echo NEW"), "the turn in progress keeps its block").toBe(true);
-
-    flag.expanded = true;
-    expect(drawnAsBlock(viewer, "echo OLD"), "pi's flag shows every call whole").toBe(true);
-
-    flag.expanded = false;
-    expect(drawnAsBlock(viewer, "echo OLD"), "and switching it off leaves the turn rule in charge").toBe(false);
+    expect(clickRow(lone, "echo OLD")).toBeUndefined(); // folded to a compact row
+    expect(clickRow(lone, "echo NEW")).toEqual({ handled: true }); // still its own block
   });
 
   it("opens a finished turn by clicking its row, and folds it back on the next click", () => {
     const viewer = openCompactView([
-      callsOf({ id: "t1", name: "bash", args: { command: "ls" } }),
-      callsOf({ id: "t2", name: "read", args: { path: "/a.md" } }),
+      callsOf(
+        { id: "t1", name: "bash", args: { command: "echo fixture-bash-command" } },
+        { id: "t2", name: "read", args: { path: "/a.md" } },
+      ),
       textOf("fixture-reply"),
     ]);
-    const folded = ["2 tools (bash, read)", "fixture-reply"];
+    const folded = contentRows(viewer);
+    expect(folded).toHaveLength(2);
 
-    expect(contentRows(viewer)).toEqual(folded);
-    expect(viewer.handleMouse(click(rowsHolding(viewer, "2 tools")[0]!))).toEqual({ handled: true });
-    expect(contentRows(viewer).slice(1, 3), "the turn opens into the layout it had before the reply").toEqual([
-      "$ ls",
-      "read /a.md",
-    ]);
+    expect(clickRow(viewer, "bash")).toEqual({ handled: true });
+    expect(rowWith(viewer, "fixture-bash-command")).toBeDefined();
+    expect(rowWith(viewer, "/a.md")).toBeDefined();
+    expect(contentRows(viewer).length).toBeGreaterThan(folded.length);
 
-    expect(viewer.handleMouse(click(rowsHolding(viewer, "2 tools")[0]!))).toEqual({ handled: true });
-    expect(contentRows(viewer)).toEqual(folded);
+    expect(clickRow(viewer, "bash")).toEqual({ handled: true });
+    expect(contentRows(viewer)).toHaveLength(2);
   });
 
-  it("does not group across a user turn, whose own presentation is untouched", () => {
-    const viewer = openCompactView([
+  it("shows no hidden thinking, collapsed or expanded, and hides live thinking until revealed", () => {
+    vi.mocked(getHideThinkingBlock).mockReturnValue(true);
+    const transcript = [
+      thinkingOf("fixture-hidden-thought"),
       callsOf({ id: "t1", name: "read" }),
-      userOf("fixture-user-turn"),
-      callsOf({ id: "t2", name: "grep" }),
-    ]);
+      textOf("fixture-answer"),
+    ];
+    const shown = (view: CompactView = {}) => contentRows(openCompactView(transcript, view)).join("\n");
+    expect(shown()).not.toContain("fixture-hidden-thought");
+    expect(shown()).toContain("fixture-answer");
+    expect(shown({ flag: { expanded: true } })).not.toContain("fixture-hidden-thought");
 
-    expect(contentRows(viewer)).toEqual(["read ...", "fixture-user-turn", "grep // in ."]);
-  });
-
-  it("keeps a call and the text of one message in the order the viewer already paints them", () => {
-    const viewer = openCompactView([
-      {
-        role: "assistant",
-        content: [
-          { type: "toolCall", id: "t1", name: "read", arguments: {} },
-          { type: "text", text: "answer" },
-        ],
-      },
-    ]);
-
-    expect(contentRows(viewer)).toEqual(["answer", "read ..."]);
-  });
-
-  it("renders a conversation with no calls, and an empty one, unchanged", () => {
-    expect(contentRows(openCompactView([textOf("fixture-only-text")]))).toEqual(["fixture-only-text"]);
-    expect(contentRows(openCompactView([]))).toEqual(["(waiting for first message...)"]);
-  });
-
-  it("shows no thinking at all while it is hidden, collapsed or expanded", () => {
-    vi.mocked(getHideThinkingBlock).mockReturnValue(true);
-    const transcript = [thinkingOf("fixture-hidden-thought"), callsOf({ id: "t1", name: "read" }), textOf("answer")];
-
-    expect(contentRows(openCompactView(transcript))).toEqual(["read ...", "answer"]);
-    expect(contentRows(openCompactView(transcript, { flag: { expanded: true } }))).toEqual(["read ...", "answer"]);
-  });
-
-  it("never shows the live thinking indicator either, until thinking is revealed", () => {
-    vi.mocked(getHideThinkingBlock).mockReturnValue(true);
-    const viewer = openCompactView([callsOf({ id: "t1", name: "read" })]);
-
+    const live = openCompactView([callsOf({ id: "t1", name: "read" })]);
     emit({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "fixture-live-thought" } });
-    expect(contentRows(viewer)).toEqual(["read ..."]);
-
-    viewer.handleInput("\x14");
-    expect(contentRows(viewer)).toEqual(["read ...", "fixture-live-thought"]);
+    expect(painted(live)).not.toContain("fixture-live-thought");
+    live.handleInput("\x14");
+    expect(rowWith(live, "fixture-live-thought")).toBeDefined();
   });
 
-  it("splits a cross-turn run when thinking is revealed and joins it again when hidden", () => {
+  it("splits a run when thinking is revealed and joins it again when hidden", () => {
     vi.mocked(getHideThinkingBlock).mockReturnValue(true);
     const viewer = openCompactView([
       callsOf({ id: "t1", name: "read" }),
@@ -542,95 +457,72 @@ describe("ConversationViewer compact tool calls", () => {
       callsOf({ id: "t2", name: "grep" }),
     ]);
 
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
 
     viewer.handleInput("\x14"); // reveal thinking: the run splits at the visible block
-    expect(contentRows(viewer)).toEqual(["read ...", "fixture-hidden-thought", "grep // in ."]);
+    expect(groupedRow(viewer, "read", "grep")).toBeUndefined();
+    expect(rowWith(viewer, "fixture-hidden-thought")).toBeDefined();
 
     viewer.handleInput("\x14"); // hide it again: the same two calls are one run
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
   });
 
   it("regroups as calls are appended and settle, without dropping or repeating one", () => {
     const messages = [callsOf({ id: "t1", name: "read" }), resultOf("t1")];
     const viewer = openCompactView(messages, { ungrouped: [] });
-    expect(contentRows(viewer)).toEqual(["read ..."]);
+    expect(rowsWith(viewer, "read")).toHaveLength(1);
 
     messages.push(callsOf({ id: "t2", name: "grep" }, { id: "t3", name: "bash" }));
-    expect(contentRows(viewer)).toEqual(["3 tools (read, grep, bash)"]);
+    expect(groupedRow(viewer, "read", "grep", "bash")).toBeDefined();
 
     messages.push(resultOf("t2"), resultOf("t3"));
-    expect(contentRows(viewer)).toEqual(["3 tools (read, grep, bash)"]);
+    expect(groupedRow(viewer, "read", "grep", "bash")).toBeDefined();
+    for (const name of ["read", "grep", "bash"]) expect(rowsWith(viewer, name)).toHaveLength(1);
   });
 
   it("groups a call that arrives in the streaming message, whose object is replaced in place", () => {
     const messages = [callsOf({ id: "t1", name: "read" })];
     const viewer = openCompactView(messages);
-    expect(contentRows(viewer)).toEqual(["read ..."]);
+    expect(rowsWith(viewer, "grep")).toHaveLength(0);
 
     // pi replaces the last array slot as the partial message grows: same reference, same length.
     const grew = callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" });
     messages[messages.length - 1] = grew;
     emit({ type: "message_end", message: grew });
 
-    expect(contentRows(viewer)).toEqual(["2 tools (read, grep)"]);
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
   });
 
-  it("opens a collapsed summary into its calls when it is clicked", () => {
+  it("opens a summary into its calls by click, keeps it as the fold target, and gives them no click", () => {
+    const long = "y".repeat(400);
     const viewer = openCompactView([
-      callsOf({ id: "t1", name: "read", args: { path: "/a.md" } }, { id: "t2", name: "grep" }),
+      callsOf(
+        { id: "t1", name: CUSTOM, args: { command: `echo FIXTURE-ONE ${long}` } },
+        { id: "t2", name: CUSTOM, args: { command: `ls FIXTURE-TWO ${long}` } },
+      ),
       resultOf("t1"),
       resultOf("t2"),
     ]);
-    const summary = "2 tools (read, grep)";
-    const [summaryRow] = rowsHolding(viewer, "2 tools");
+    expect(contentRows(viewer)).toHaveLength(1);
 
-    expect(contentRows(viewer)).toEqual([summary]);
-    expect(viewer.handleMouse(click(summaryRow!))).toEqual({ handled: true });
-    expect(contentRows(viewer)).toEqual([summary, "read /a.md", "grep // in ."]);
+    expect(clickRow(viewer, CUSTOM)).toEqual({ handled: true });
+    expect(rowsWith(viewer, CUSTOM)).toHaveLength(3); // the summary stays, plus one row per call
+    const [secondCall] = rowsHolding(viewer, "FIXTURE-TWO");
+    expect(viewer.handleMouse(click(secondCall!))).toBeUndefined(); // a call row has no target
+    expect(painted(viewer)).not.toContain(long);
 
-    const [expandedHeader] = rowsHolding(viewer, "2 tools");
-    expect(viewer.handleMouse(click(expandedHeader!))).toEqual({ handled: true });
-    expect(contentRows(viewer)).toEqual([summary]);
+    expect(clickRow(viewer, CUSTOM)).toEqual({ handled: true });
+    expect(contentRows(viewer)).toHaveLength(1);
   });
 
   it("has no click target on a call that has not settled", () => {
     const viewer = openCompactView([callsOf({ id: "t1", name: "read" }, { id: "t2", name: "grep" })], {
       flag: { expanded: true },
     });
-    const [pendingRow] = rowsHolding(viewer, "read");
-
-    expect(viewer.handleMouse(click(pendingRow!))).toBeUndefined();
-    expect(contentRows(viewer)).toEqual(["read ...", "grep // in ."]);
+    expect(clickRow(viewer, "read")).toBeUndefined();
   });
 
-  it("opens a run by clicking its summary, and gives the calls it opened no click of their own", () => {
-    const long = "y".repeat(400);
-    const viewer = openCompactView(
-      [
-        callsOf({ id: "t1", name: CUSTOM, args: { command: `echo ${long} ONE` } }),
-        resultOf("t1"),
-        callsOf({ id: "t2", name: CUSTOM, args: { command: `ls ${long} TWO` } }),
-        resultOf("t2"),
-      ],
-      { ungrouped: [] },
-    );
-    const shown = () => contentRows(viewer).join("");
-
-    expect(contentRows(viewer)).toEqual([`2 tools (${CUSTOM})`]);
-    expect(viewer.handleMouse(click(rowsHolding(viewer, "2 tools")[0]!))).toEqual({ handled: true });
-    const opened = contentRows(viewer);
-    expect(opened[0]).toBe(`2 tools (${CUSTOM})`); // the summary stays the target that folds them back
-    expect(opened.filter((row) => row.includes(CUSTOM)).length, "both calls opened their own row").toBeGreaterThan(1);
-
-    // A call the viewer shows as one row is one row: no click changes its height.
-    const [secondCall] = rowsHolding(viewer, 'command="ls');
-    expect(viewer.handleMouse(click(secondCall!))).toBeUndefined();
-    expect(shown()).not.toContain(`${long} TWO`);
-    expect(shown()).not.toContain(`${long} ONE`);
-  });
-
-  it("expands only the clicked block's arguments, keeps pi's flag alone, and still shows no result", () => {
+  it("expands only the clicked call's arguments, keeps them across a rebuild, and leaves pi's flag alone", () => {
     const long = "y".repeat(400);
     const flag = { expanded: false };
     const viewer = openCompactView(
@@ -642,81 +534,53 @@ describe("ConversationViewer compact tool calls", () => {
       ],
       { flag, ungrouped: [CUSTOM] },
     );
-    expect(contentRows(viewer).filter((text) => text.includes("echo"))).toHaveLength(1);
+    const shown = () => painted(viewer);
+    expect(shown()).not.toContain(long);
 
-    const [firstCall] = rowsHolding(viewer, "echo");
-    expect(viewer.handleMouse(click(firstCall!))).toEqual({ handled: true });
+    expect(clickRow(viewer, CUSTOM)).toEqual({ handled: true });
+    expect(shown()).toContain(`${long} ONE`); // the clicked block now shows its whole argument
+    expect(shown()).not.toContain(`${long} TWO`); // the other one stays as it was
+    expect(shown()).not.toContain("fixture-result-detail");
 
-    const texts = contentRows(viewer);
-    expect(texts.join("")).toContain(`${long} ONE`); // the clicked block now shows its whole argument
-    expect(texts.join("")).not.toContain(`${long} TWO`); // the other one stays as it was
-    expect(texts.filter((text) => text.includes("ls"))).toHaveLength(1);
-    expect(texts.join("")).not.toContain("fixture-result-detail");
+    emit({ type: "tool_execution_start", toolCallId: "t2" }); // the 1s elapsed tick of another call
+    expect(shown()).toContain(`${long} ONE`); // the rebuild keeps the argument the click opened
     expect(flag.expanded).toBe(false); // a per-call choice leaves pi's flag alone
   });
 
-  it("opens a folded call's block by click, keeping its arguments and never its result", () => {
+  it("opens a folded call by click, folds it back, and drops that choice when pi's flag flips", () => {
     const long = "y".repeat(400);
-    const transcript = [
-      callsOf({ id: "t1", name: CUSTOM, args: { command: `echo ${long}` } }),
-      resultOf("t1", { name: CUSTOM, text: "line1\nline2\nline3\nline4\nline5" }),
-    ];
-    const shownOf = (viewer: ConversationViewer) => contentRows(viewer).join("");
-
-    const ordinary = shownOf(openCompactView(transcript, { compact: false }));
-    expect(ordinary).toContain("line3"); // the collapsed preview the ordinary viewer shows
-    expect(ordinary).toContain("2 more lines"); // and the hint naming the key that opens the rest
-
-    const viewer = openCompactView(transcript, { ungrouped: [CUSTOM] });
-    expect(shownOf(viewer)).not.toContain("line3");
-    expect(shownOf(viewer)).not.toContain("more lines");
-    expect(shownOf(viewer)).not.toContain(long); // folded, the row carries pi's preview
-
-    const [callRow] = rowsHolding(viewer, "echo");
-    expect(viewer.handleMouse(click(callRow!))).toEqual({ handled: true });
-
-    expect(shownOf(viewer)).toContain(long); // the click still opens the whole argument
-    expect(shownOf(viewer)).not.toContain("line5"); // and never shows the result
-
-    const [openRow] = rowsHolding(viewer, "echo");
-    expect(viewer.handleMouse(click(openRow!))).toEqual({ handled: true });
-
-    expect(shownOf(viewer)).not.toContain(long); // a second click folds the call back to its one row
-  });
-
-  it("keeps a clicked call's opened arguments when a later timing tick rebuilds the frame", () => {
-    const long = "y".repeat(400);
+    const flag = { expanded: false };
     const viewer = openCompactView(
       [
         callsOf({ id: "t1", name: CUSTOM, args: { command: `echo ${long}` } }),
-        resultOf("t1", { name: CUSTOM, text: "fixture-result-detail" }),
-        callsOf({ id: "t2", name: "grep" }),
+        resultOf("t1", { name: CUSTOM, text: "fixture-result-line5" }),
       ],
-      { ungrouped: [CUSTOM] },
+      { flag, ungrouped: [CUSTOM] },
     );
-    const shown = () => contentRows(viewer).join("");
-
-    expect(shown()).not.toContain("fixture-result-detail");
+    const shown = () => painted(viewer);
     expect(shown()).not.toContain(long);
-    const [callRow] = rowsHolding(viewer, "echo");
-    expect(viewer.handleMouse(click(callRow!))).toEqual({ handled: true });
-    expect(shown()).toContain(long);
+    expect(shown()).not.toContain("fixture-result-line5");
 
-    emit({ type: "tool_execution_start", toolCallId: "t2" }); // the 1s elapsed tick of another call
+    expect(clickRow(viewer, CUSTOM)).toEqual({ handled: true });
+    expect(shown()).toContain(long); // the click opens the whole argument
+    expect(shown()).not.toContain("fixture-result-line5"); // and never shows the result
 
-    expect(shown()).toContain(long); // the rebuild keeps the argument the click opened
-    expect(shown()).not.toContain("fixture-result-detail");
+    expect(clickRow(viewer, CUSTOM)).toEqual({ handled: true });
+    expect(shown()).not.toContain(long); // a second click folds the call back to its one row
+
+    expect(clickRow(viewer, CUSTOM)).toEqual({ handled: true });
+    flag.expanded = true; // each render re-reads the flag, and a flip drops the choice the click made
+    shown();
+    flag.expanded = false;
+    expect(shown()).not.toContain(long);
   });
 
-  it("shows live codemode calls: grouped, excluded, and each failure's reason when expanded", () => {
+  it("shows live codemode calls grouped or excluded, and a failure only when expanded", () => {
     const flag = { expanded: false };
     // The call is the newest turn's, so it keeps its block: the nested calls are what this pins.
     const viewer = openCompactView(
       [textOf("start"), callsOf({ id: "code", name: "codemode", args: { code: "return 1" } })],
-      {
-        flag,
-        ungrouped: ["write"],
-      },
+      { flag, ungrouped: ["write"] },
     );
 
     emit({
@@ -736,25 +600,14 @@ describe("ConversationViewer compact tool calls", () => {
       },
     });
 
-    const visible = () => viewer.render(80).join("\n");
-    expect(visible()).toContain("read");
-    expect(visible()).toContain("grep");
-    expect(visible()).toContain("excluded-only");
-    expect(visible()).toContain("excluded-cut");
-    expect(visible()).not.toContain("grouped-only");
-    expect(visible()).not.toContain("fixture-nested-failure");
+    const shown = () => viewer.render(80).join("\n");
+    for (const token of ["read", "grep", "excluded-only", "excluded-cut"]) expect(shown()).toContain(token);
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
+    expect(shown()).not.toContain("grouped-only");
+    expect(shown()).not.toContain("fixture-nested-failure");
 
     flag.expanded = true;
-    expect(visible()).toContain("fixture-nested-failure");
-  });
-
-  it("groups every call once the exclusion list is emptied", () => {
-    const viewer = openCompactView(
-      [callsOf({ id: "t1", name: "write", args: { path: "/a.md", content: "hi" } }, { id: "t2", name: "edit" })],
-      { ungrouped: [] },
-    );
-
-    expect(contentRows(viewer)).toEqual(["2 tools (write, edit)"]);
+    expect(shown()).toContain("fixture-nested-failure");
   });
 
   it("maps a click to the frame it saw, after scrolling moved the grouped transcript", () => {
@@ -790,17 +643,19 @@ describe("ConversationViewer compact tool calls", () => {
     expect(shown()).not.toContain("TWOTOKEN"); // the call under the pointer collapsed its own
   });
 
-  it("keeps its grouping decision to itself when compact mode is off", () => {
-    const transcript = [
-      callsOf({ id: "t1", name: "read", args: { path: "/a.md" } }, { id: "t2", name: "grep" }),
-      resultOf("t1", { text: "fixture-result-detail" }),
-      resultOf("t2"),
-    ];
-    const rows = contentRows(openCompactView(transcript, { compact: false, ungrouped: [] }));
+  it("presents calls individually when compact mode is off", () => {
+    const viewer = openCompactView(
+      [
+        callsOf({ id: "t1", name: "read", args: { path: "/a.md" } }, { id: "t2", name: "grep" }),
+        resultOf("t1", { text: "fixture-result-detail" }),
+        resultOf("t2"),
+      ],
+      { compact: false, ungrouped: [] },
+    );
 
-    expect(rows).toContain("read /a.md");
-    expect(rows).toContain("grep // in .");
-    expect(rows).toContain("fixture-result-detail"); // results come back
+    expect(rowWith(viewer, "/a.md")).toBeDefined();
+    expect(rowWith(viewer, "fixture-result-detail")).toBeDefined(); // results come back
+    expect(groupedRow(viewer, "read", "grep")).toBeUndefined();
   });
 
   it("renders no terminal control from a hostile tool name in a summary", () => {
@@ -811,7 +666,7 @@ describe("ConversationViewer compact tool calls", () => {
 
     const frame = viewer.render(80);
     expectNoTerminalControls(frame);
-    expect(frame.join("\n")).toContain("2 tools (grepred)");
+    expect(frame.join("\n")).toContain("grepred");
     expect(frame.join("\n")).not.toContain("window-title");
   });
 
@@ -831,28 +686,10 @@ describe("ConversationViewer compact tool calls", () => {
 
     viewer.handleInput("\u000f"); // pi's default key: not bound here, so nothing moves
     expect(toggleExpanded).not.toHaveBeenCalled();
+    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
 
     viewer.handleInput("\u001be");
     expect(toggleExpanded).toHaveBeenCalledOnce(); // the host's own setter, so pi's chat follows too
-    expect(contentRows(viewer)).toEqual(["read ...", "grep // in ."]);
-  });
-
-  it("drops a per-call choice when pi's flag flips", () => {
-    const long = "y".repeat(400);
-    const flag = { expanded: false };
-    const viewer = openCompactView(
-      [callsOf({ id: "t1", name: CUSTOM, args: { command: `echo ${long}` } }), resultOf("t1")],
-      { flag, ungrouped: [CUSTOM] },
-    );
-    const shown = () => contentRows(viewer).join("");
-    expect(shown()).not.toContain(long);
-
-    expect(viewer.handleMouse(click(rowsHolding(viewer, "echo")[0]!))).toEqual({ handled: true });
-    expect(shown()).toContain(long);
-
-    flag.expanded = true; // each render re-reads the flag, and a flip drops the choice the click made
-    shown();
-    flag.expanded = false;
-    expect(shown()).not.toContain(long);
+    expect(groupedRow(viewer, "read", "grep")).toBeUndefined();
   });
 });

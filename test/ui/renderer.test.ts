@@ -240,10 +240,10 @@ describe("renderSubagentResult — collapsed reply preview row", () => {
       SHOW_COST,
     );
 
-    const card = renderedText();
-    expect(card).toContain("Line one.");
-    expect(card).toContain("Line two.");
-    expect(card.match(/Line one\./g)).toHaveLength(1);
+    const body = markdownSources.join("\n");
+    expect(body).toContain("Line one.");
+    expect(body).toContain("Line two.");
+    expect(body.match(/Line one\./g)).toHaveLength(1);
   });
   it("shows the reply preview even when a nudge carries no stats", () => {
     const message = nudge("Line one.\n\nLine two.", { status: "completed" });
@@ -292,8 +292,8 @@ describe("renderSubagentResult — a run with no usage accounting", () => {
     const card = renderedText();
     expect(card).toContain("audit workflow");
     expect(card).toContain("audit the diff");
-    expect(card).toContain("two findings, one nit");
     expect(card).not.toMatch(/\d+ uses|\d+ turns/);
+    expect(markdownSources.join("\n")).toContain("two findings, one nit");
 
     renderedTextRows.length = 0;
     renderSubagentResult(workflowNudge("error", "audit failed"), { expanded: true }, defaultTheme, SHOW_COST);

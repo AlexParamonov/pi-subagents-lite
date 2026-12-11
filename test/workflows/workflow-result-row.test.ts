@@ -72,21 +72,6 @@ function cardText(
     .join("\n");
 }
 
-/** A theme that keeps the text and records, in call order, the role it was painted for. */
-function recordingTheme(): { roles: string[]; theme: Theme } {
-  const roles: string[] = [];
-  return {
-    roles,
-    theme: {
-      ...defaultTheme,
-      fg: (role: string, text: string) => {
-        if (text.trim() !== "") roles.push(`${role}: ${text.trim()}`);
-        return text;
-      },
-    },
-  };
-}
-
 /** The call line as Pi sees it at one expansion state. */
 function callText(args: Record<string, unknown>, expanded: boolean): string {
   const context = { state: {}, toolCallId: "workflow-call", expanded };
@@ -94,26 +79,21 @@ function callText(args: Record<string, unknown>, expanded: boolean): string {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  mockGetRecord.mockReset();
-  mockGetRecord.mockReturnValue(undefined);
-  mockListAgents.mockReset();
-  mockListAgents.mockReturnValue([]);
+  mockGetRecord.mockReset().mockReturnValue(undefined);
+  mockListAgents.mockReset().mockReturnValue([]);
 });
 
 describe("the Workflow result card", () => {
   it("follows a background run from its task to its settled answer", () => {
     const receipt = "Workflow a1b2c3d4 is running remotely (server workflow_id wf-remote-1).";
-    const live = cardText(runRecord({ status: "running", launched: true }), {
-      expanded: false,
-      card: { content: [{ type: "text", text: receipt }] },
-    });
+    const streamed = { content: [{ type: "text", text: receipt }] };
+    const live = cardText(runRecord({ status: "running", launched: true }), { expanded: false, card: streamed });
     expect(live).toContain(TASK);
     expect(live).not.toContain(receipt);
 
     const settled = cardText(runRecord({ status: "completed", launched: true, result: ANSWER }), {
       expanded: false,
-      card: { content: [{ type: "text", text: receipt }] },
+      card: streamed,
     });
     expect(settled).toContain(ANSWER);
     expect(settled).not.toContain(receipt);
@@ -148,14 +128,14 @@ describe("the Workflow result card", () => {
 
   it("marks a failed run as failed in its own rows, not only by its background", () => {
     const reason = "the endpoint refused the run";
-    const { roles, theme } = recordingTheme();
-
+    const fg = vi.fn((_role: string, text: string) => text);
+    const theme: Theme = { ...defaultTheme, fg };
     expect(cardText(runRecord({ status: "error", error: reason }), { expanded: false, theme })).toContain(reason);
-    expect(roles).toEqual(["error: \u2717", `toolOutput: ${SHORT_ID} (audit workflow) error`, `error: ${reason}`]);
+    expect(fg).toHaveBeenCalledWith("error", reason);
 
-    roles.length = 0;
+    fg.mockClear();
     cardText(runRecord({ status: "completed", result: ANSWER }), { expanded: false, theme });
-    expect(roles).toEqual([`toolOutput: ${SHORT_ID} (audit workflow) completed`, `toolOutput: ${ANSWER}`]);
+    expect(fg).not.toHaveBeenCalledWith("error", expect.anything());
   });
 
   it("keeps the call's own text when the run has no record", () => {

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A settled run's completion card renders the answer as Markdown, so a background launch, a foreground menu spawn or a run that handed its call back reads like the `Agent` and `Workflow` tool cards. Terminal control sequences are stripped from that answer first.
 - Details close on **Escape** however they were opened. From `/agents` the nav handler believed the editor had focus, so Escape only disarmed the roster while the viewer stayed open (`q` still worked).
 - A Workflow tool call now reads the endpoint's failure signal: the API's `status` beside a result, or the atom-tagged tuple an older journal uses, so a failed call no longer takes the success fill.
 - A failed `Workflow` card leads with an error-coloured `✗` and paints its reason in the error role, and now behaves like the `Agent` card: collapsed to its title and status row, with supplied parameters only when expanded.
