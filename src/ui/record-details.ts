@@ -30,35 +30,30 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
   const widget = getWidget();
   widget?.setViewerOpen(true);
   try {
-    return await showDetails(ui, record);
+    const session = record.execution.session;
+    if (record.workflow || (!session && !!record.error)) {
+      // A run has no session; neither does a record that failed before one was created. Both are shown
+      // from the record's own rows; a run's calls fold locally, while pi's flag folds tool output.
+      const expand = viewerExpandFlag({ ui });
+      const manager = getManager();
+      const wiring: ConversationViewerOptions = record.workflow
+        ? {
+            // A run's calls are always compact; the stored ungrouped list is shared with a session's
+            // transcript so a selected call folds the same way on both surfaces.
+            compactToolCalls: true,
+            toolDisplay: expand,
+            ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
+          }
+        : {};
+      return await showTranscript(ui, record, (theme) => recordTranscript(record, theme), wiring);
+    }
+    if (!session) {
+      throw new Error(`agent ${record.id.slice(0, SHORT_ID_LENGTH)} has nothing to show`);
+    }
+    return await showTranscript(ui, record, () => session, sessionWiring(ui, record));
   } finally {
     widget?.setViewerOpen(false);
   }
-}
-
-/** Resolve what this record has to show and hand it to the viewer in its overlay. */
-function showDetails(ui: ExtensionUIContext, record: AgentRecord): Promise<void> {
-  const session = record.execution.session;
-  if (record.workflow || (!session && !!record.error)) {
-    // A run has no session; neither does a record that failed before one was created. Both are shown
-    // from the record's own rows; a run's calls fold locally, while pi's flag folds tool output.
-    const expand = viewerExpandFlag({ ui });
-    const manager = getManager();
-    const wiring: ConversationViewerOptions = record.workflow
-      ? {
-          // A run's calls are always compact; the stored ungrouped list is shared with a session's
-          // transcript so a selected call folds the same way on both surfaces.
-          compactToolCalls: true,
-          toolDisplay: expand,
-          ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
-        }
-      : {};
-    return showTranscript(ui, record, (theme) => recordTranscript(record, theme), wiring);
-  }
-  if (!session) {
-    throw new Error(`agent ${record.id.slice(0, SHORT_ID_LENGTH)} has nothing to show`);
-  }
-  return showTranscript(ui, record, () => session, sessionWiring(ui, record));
 }
 
 /** Hand the viewer this record's transcript source, with the presentation both surfaces share. */

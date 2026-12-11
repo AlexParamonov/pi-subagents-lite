@@ -5,7 +5,7 @@
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { getSessionCtx } from "../shell.ts";
 import type { AgentManager } from "../agents/agent-manager.ts";
-import { finishedIconAndStatus } from "../status-note.ts";
+import { finishedIconAndStatus } from "./status-line.ts";
 import type { AgentRecord } from "../types.ts";
 import type { Theme } from "./types.ts";
 import type { ModelThinkingPlacement } from "../config/types.ts";
@@ -22,6 +22,7 @@ import {
   resolveAgentModelThinking,
   buildMetadataLineParts,
   recordDescription,
+  recordStatsArgs,
   workflowCurrentNode,
   type BashActivity,
   type StatsVisibility,
@@ -566,22 +567,7 @@ export class AgentWidget {
     const name = recordDisplayName(a, getDisplayName(a.display.type));
     const { icon, statusText } = finishedIconAndStatus(a.lifecycle, a.error, theme, a.display.type || undefined);
 
-    const durationMs = (a.lifecycle.completedAt ?? Date.now()) - a.lifecycle.startedAt;
-    const statsParts = buildStatsParts(
-      {
-        toolUses: a.stats.toolUses,
-        turnCount: a.stats.turnCount,
-        maxTurns: a.stats.maxTurns,
-        input: a.stats.lifetimeUsage.input,
-        output: a.stats.lifetimeUsage.output,
-        contextPercent: a.stats.contextPercent ?? null,
-        compactions: a.stats.compactionCount,
-        cost: a.stats.lifetimeUsage.cost,
-        durationMs,
-      },
-      theme,
-      this.statsVisibility,
-    );
+    const statsParts = buildStatsParts(recordStatsArgs(a), theme, this.statsVisibility);
     const statsLine = statsParts.join("·");
     const tagPart = this.modelThinkingHeaderTag(a, theme);
 
@@ -715,17 +701,7 @@ export class AgentWidget {
 
   private buildStatsLine(agent: AgentRecord, theme: Theme): string {
     const parts = buildStatsParts(
-      {
-        toolUses: agent.stats.toolUses,
-        turnCount: agent.stats.turnCount,
-        maxTurns: agent.stats.maxTurns,
-        input: agent.stats.lifetimeUsage.input,
-        output: agent.stats.lifetimeUsage.output,
-        contextPercent: this.sampleContextPercent(agent),
-        compactions: agent.stats.compactionCount,
-        cost: agent.stats.lifetimeUsage.cost,
-        durationMs: Date.now() - agent.lifecycle.startedAt,
-      },
+      recordStatsArgs(agent, this.sampleContextPercent(agent)),
       theme,
       this.statsVisibility,
     );

@@ -88,7 +88,7 @@ export function cleanupInvalidations(): void {
 /** Final-answer body shared by the Agent and Workflow tool cards and the settlement card. Text is
  * untrusted, so controls are stripped before Markdown; `role` paints a failed card's reason where the
  * host has no error colour. */
-export function renderFinalResultBody(text: string, theme: Theme, role?: string): Component {
+export function renderFinalResultBody(text: string, theme: Theme, role?: "error"): Component {
   return new Markdown(
     plainText(text),
     2,

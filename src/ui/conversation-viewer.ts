@@ -22,15 +22,15 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { isActiveRecord, type AgentRecord } from "../types.ts";
-import { getSessionContextPercent, type SessionLike } from "../agents/usage.ts";
+import { type SessionLike } from "../agents/usage.ts";
 import { extractText } from "../prompt/context.ts";
-import { finishedIconAndStatus } from "../status-note.ts";
+import { finishedIconAndStatus } from "./status-line.ts";
 import type { ModelThinkingPlacement } from "../config/types.ts";
 import type { Theme, ToolBg } from "./types.ts";
 import { makeMarkdownTheme } from "./markdown-theme.ts";
 import {
   buildLocationParts,
-  buildModelThinkingParts,
+  buildMetadataLineParts,
   buildModelThinkingTag,
   buildStatsParts,
   fgPreservingNestedStyles,
@@ -38,6 +38,7 @@ import {
   getDisplayName,
   recordDescription,
   recordDisplayName,
+  recordStatsArgs,
   resolveAgentModelThinking,
   type StatsVisibility,
 } from "./format.ts";
@@ -113,7 +114,7 @@ export interface ConversationViewerOptions {
   compactToolCalls?: boolean;
   /** Tool names that keep their normal call block, minus the result body, and split a run. Matched exactly, case-sensitively. Omitted means no exclusions: the caller passes the stored list. */
   ungroupedTools?: readonly string[];
-  /** Which of a record's stats the header may show, as the Agent card filters them. Omitted means all. */
+  /** Which of a record's stats the header may show, as the Agent card filters them. Omitted shows every stat, tools included; the shipped config hides tools and cost. */
   statsVisibility?: StatsVisibility;
   /** Where the Agent card places model/thinking, so the header puts it there too. Omitted means the header. */
   modelThinkingPlacement?: ModelThinkingPlacement;
@@ -275,7 +276,8 @@ function codemodeDuration(ms: number | undefined): string {
 
 /**
  * One position in the compact layout: painted rows, a normal or compact call, a run summary, or a
- * finished turn holding the calls it swallowed. A normal call keeps the block its message cached with.
+ * finished turn holding the calls it swallowed. A turn is keyed by its first call's own id, so a fold
+ * above renumbering the layout cannot rename it. A normal call keeps the block its message cached with.
  */
 type CompactEntry =
   | { kind: "rows"; rows: string[]; blocks: ToolBlock[]; reply?: true }
@@ -283,6 +285,9 @@ type CompactEntry =
   | { kind: "compact-call"; call: ToolCall; indent: number }
   | { kind: "run"; id: string; calls: ToolCall[]; indent: number }
   | { kind: "turn"; id: string; calls: ToolCall[]; entries: CompactEntry[]; indent: number };
+
+/** One position pass one built: a turn exists only once the fold creates it. */
+type CompactPosition = Exclude<CompactEntry, { kind: "turn" }>;
 
 /**
  * One message's cached paint: `rows` is everything it paints outside its calls, `blocks` the click
@@ -327,16 +332,6 @@ function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeSta
     }
   }
   return calls;
-}
-
-/** The result a summary stands for: a failure if any call failed, nothing while any is unsettled. */
-function runResult(
-  calls: readonly ToolCall[],
-  results: ReadonlyMap<string, ToolResultStatus>,
-): ToolResultStatus | undefined {
-  const states = calls.map((call) => resultFor(call, results));
-  if (states.some((state) => state?.isError)) return { isError: true };
-  return states.some((state) => state === undefined) ? undefined : { isError: false };
 }
 
 /** The background a settled tool call's result gets: the one palette Agent and Workflow calls share. */
@@ -621,8 +616,8 @@ export class ConversationViewer implements Component {
     this.toolsExpanded = expanded;
     this.expandedByCall.clear();
     this.expandedRuns.clear();
-    this.messageCache.clear();
-    this.cachedHistoryLines = undefined;
+    this.expandedTurns.clear();
+    this.invalidatePaint();
   }
 
   /** "Took 4.2s" for a settled call, "Elapsed 4.2s" for a running one, undefined when unknown. */
@@ -887,18 +882,13 @@ export class ConversationViewer implements Component {
     } else if (block.turn) {
       if (this.expandedTurns.has(block.id)) this.expandedTurns.delete(block.id);
       else this.expandedTurns.add(block.id);
-      this.messageCache.clear();
-      this.cachedHistoryLines = undefined;
     } else if (block.run) {
       if (this.expandedRuns.has(block.id)) this.expandedRuns.delete(block.id);
       else this.expandedRuns.add(block.id);
-      this.messageCache.clear();
-      this.cachedHistoryLines = undefined;
     } else {
       this.expandedByCall.set(block.id, !this.isCallExpanded(block.id));
-      this.messageCache.clear();
-      this.cachedHistoryLines = undefined;
     }
+    this.invalidatePaint();
     return { handled: true };
   }
 
@@ -918,8 +908,7 @@ export class ConversationViewer implements Component {
     const expanded = !this.isNodeExpandedById(id);
     this.expandedByNode.set(id, expanded);
     if (expanded) this.expandDescendants(id);
-    this.messageCache.clear();
-    this.cachedHistoryLines = undefined;
+    this.invalidatePaint();
   }
 
   /** A reader opening a call asks for the progress inside it, not another layer of headers. */
@@ -969,28 +958,17 @@ export class ConversationViewer implements Component {
       `${icon}${statusText} ${th.bold(name)}${tag ? ` ${th.fg("dim", tag)}` : ""}` +
       `  ${th.fg("dim", recordDescription(record))}`;
 
-    const durationMs = (record.lifecycle.completedAt ?? Date.now()) - record.lifecycle.startedAt;
-    const stats = buildStatsParts(
-      {
-        toolUses: record.stats.toolUses,
-        turnCount: record.stats.turnCount,
-        maxTurns: record.stats.maxTurns,
-        input: record.stats.lifetimeUsage.input,
-        output: record.stats.lifetimeUsage.output,
-        contextPercent: getSessionContextPercent(this.source),
-        compactions: record.stats.compactionCount,
-        cost: record.stats.lifetimeUsage.cost,
-        durationMs,
-      },
-      th,
+    const stats = buildStatsParts(recordStatsArgs(record), th, this.statsVisibility).join("·");
+    // The card's metadata row, with its stats between the model/thinking it may lead with and where
+    // the record lives.
+    const card = buildMetadataLineParts(
+      record,
+      this.modelDisplayStyle,
       this.statsVisibility,
-    ).join("·");
-    // The metadata row: model/thinking where the card puts it, then stats, then where the record lives.
-    const lead =
-      this.modelThinkingPlacement === "metadata"
-        ? buildModelThinkingParts(model, thinking, this.statsVisibility).join(" • ")
-        : "";
-    const metadata = [lead, stats, ...buildLocationParts(record)].filter((part) => part !== "");
+      this.modelThinkingPlacement,
+    );
+    card.splice(card.length - buildLocationParts(record).length, 0, stats);
+    const metadata = card.filter((part) => part !== "");
     if (metadata.length === 0) return [header];
     return [header, fgPreservingNestedStyles(th, "dim", metadata.join(" · "))];
   }
@@ -1125,9 +1103,14 @@ export class ConversationViewer implements Component {
     this.tui.requestRender();
   }
 
-  invalidate(): void {
+  /** Drop the cached paint: the next frame renders every message again. */
+  private invalidatePaint(): void {
     this.messageCache.clear();
     this.cachedHistoryLines = undefined;
+  }
+
+  invalidate(): void {
+    this.invalidatePaint();
     this.clickOrigin = undefined; // no frame on screen, so the rows its blocks were mapped to are gone
     this.nodeBlocks = [];
     this.cacheMeta = { count: 0, width: 0, messagesRef: undefined };
@@ -1391,7 +1374,7 @@ export class ConversationViewer implements Component {
     width: number,
     toolResults: Map<string, ToolResultStatus>,
   ): CompactEntry[] {
-    const entries: CompactEntry[] = [];
+    const entries: CompactPosition[] = [];
     let openRun: { kind: "run"; id: string; calls: ToolCall[]; indent: number } | undefined;
     visible.forEach(({ entry: msg, index: msgIndex, indent }) => {
       // In compact mode a cached message's rows hold no call rows, so they are the one answer to
@@ -1429,7 +1412,7 @@ export class ConversationViewer implements Component {
    * Pass two: fold the finished turn above the last model reply. A stretch of two or more call
    * positions (runs, ungrouped blocks or both) becomes one clickable row; one call stays as it is.
    */
-  private collapseFinishedTurns(entries: CompactEntry[]): CompactEntry[] {
+  private collapseFinishedTurns(entries: CompactPosition[]): CompactEntry[] {
     if (this.toolsExpanded) return entries;
     let lastReply = -1;
     entries.forEach((entry, index) => {
@@ -1439,7 +1422,7 @@ export class ConversationViewer implements Component {
 
     const out: CompactEntry[] = [];
     let stretch: { calls: ToolCall[]; entries: CompactEntry[]; indent: number } | undefined;
-    const flush = (at: number) => {
+    const flush = () => {
       const open = stretch;
       stretch = undefined;
       if (open === undefined) return;
@@ -1454,32 +1437,38 @@ export class ConversationViewer implements Component {
         out.push(...open.entries);
         return;
       }
-      out.push({ kind: "turn", id: `turn-${at}`, calls: open.calls, entries: open.entries, indent: open.indent });
+      out.push({
+        kind: "turn",
+        id: `turn-${open.calls[0].id}`,
+        calls: open.calls,
+        entries: open.entries,
+        indent: open.indent,
+      });
     };
     entries.forEach((entry, index) => {
       if (entry.kind === "rows") {
         // Rows a finished turn paints sit between its calls, so they end the stretch they closed; the
         // blank ones a message that paints nothing contributes leave the turn one stretch.
-        if (entry.rows.length > 0) flush(index);
+        if (entry.rows.length > 0) flush();
         out.push(entry);
         return;
       }
       if (index > lastReply) {
-        flush(index);
+        flush();
         out.push(entry);
         return;
       }
       const opened = (stretch ??= {
         calls: [],
         entries: [],
-        indent: entry.kind === "run" ? entry.indent : entry.indent,
+        indent: entry.indent,
       });
       opened.entries.push(entry);
       opened.indent = entry.indent;
       if (entry.kind === "run") opened.calls.push(...entry.calls);
-      else if (entry.kind !== "turn") opened.calls.push(entry.call);
+      else opened.calls.push(entry.call);
     });
-    flush(entries.length);
+    flush();
     return out;
   }
 
@@ -1537,12 +1526,7 @@ export class ConversationViewer implements Component {
     const start = lines.length;
     const calls = entry.calls;
     const inset = Math.min(entry.indent, Math.max(0, width - 8));
-    lines.push(
-      ...this.insetRows(
-        this.callRows(this.runSummaryText(calls), callBg(runResult(calls, toolResults)), width - inset),
-        inset,
-      ),
-    );
+    lines.push(...this.insetRows(this.callRows(this.runSummaryText(calls), "toolPendingBg", width - inset), inset));
     toolBlocks.push(
       entry.kind === "turn"
         ? { id: entry.id, turn: true, start, end: lines.length }
@@ -1562,9 +1546,9 @@ export class ConversationViewer implements Component {
   }
 
   /**
-   * A run of calls as one summary row: count and names in first-seen order, no timing of its own, on the
-   * background its calls' statuses give. `state` names what one background cannot, for a caller that knows
-   * the calls' own states - codemode's failed, cancelled or running nested calls.
+   * A run of calls as one summary row: count and names in first-seen order, no timing of its own.
+   * It stays on the neutral pending background - a group can mix outcomes, so no single status colour
+   * describes it. `state` carries the breakdown when the caller knows it (codemode's nested calls).
    */
   private runSummaryText(calls: readonly { name: string }[], state = ""): string {
     const names = plainText([...new Set(calls.map((call) => call.name))].join(", "));
@@ -1675,6 +1659,7 @@ export class ConversationViewer implements Component {
       this.nodeStates.clear();
       this.hiddenCounts.clear();
       this.openVisitChain.clear();
+      this.expandedTurns.clear();
       return [this.theme.fg("dim", "(waiting for first message...)")];
     }
 
