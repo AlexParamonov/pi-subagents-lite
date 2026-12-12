@@ -809,7 +809,7 @@ describe("ConfigStore agent properties", () => {
     expect(store.agent.loadExtensionsImplicitly).toBe(true);
     expect(store.agent.loadToolsImplicitly).toBe(true);
     expect(store.agent.disableDefaultAgents).toBe(false);
-    expect(store.agent.systemPromptMode).toBe("replace");
+    expect(store.agent.systemPromptMode).toBe("inherit");
     expect(store.agent.defaultThinking).toBeUndefined();
     expect(store.agent.defaultMaxTurns).toBeUndefined();
   });

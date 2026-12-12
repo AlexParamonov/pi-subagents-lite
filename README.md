@@ -218,7 +218,7 @@ A project can commit its own defaults as `.pi/subagents-lite.json` (same file na
 
 ### System prompt mode
 
-`systemPromptMode` (default `replace`):
+`systemPromptMode` (default `inherit`):
 
 - `replace` uses a minimal generic prompt plus the agent's instructions. Lowest cost and most isolated.
 - `inherit` uses the parent's system prompt plus the agent's instructions.

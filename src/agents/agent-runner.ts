@@ -397,7 +397,7 @@ async function buildPrompt(
   cwd: string,
   env: EnvInfo,
   settingsManager: SettingsManager,
-  systemPromptMode: SystemPromptMode = "replace",
+  systemPromptMode: SystemPromptMode = "inherit",
   resolverExtras: Pick<PromptExtras, "parentSystemPrompt" | "customSystemPrompt" | "contextFiles"> = {},
 ): Promise<string> {
   const extras: PromptExtras = { ...resolverExtras };

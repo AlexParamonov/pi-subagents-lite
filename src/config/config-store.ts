@@ -223,7 +223,7 @@ export class ConfigStore {
 
       systemPromptMode: VALID_SYSTEM_PROMPT_MODES.has(a.systemPromptMode as string)
         ? (a.systemPromptMode as SystemPromptMode)
-        : "replace",
+        : "inherit",
       includeContextFiles: a.includeContextFiles ?? true,
       defaultThinking: a.defaultThinking as ThinkingChoice | undefined,
       defaultMaxTurns: a.defaultMaxTurns,

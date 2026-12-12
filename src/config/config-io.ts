@@ -83,7 +83,7 @@ export const DEFAULT_AGENT: SubagentsConfig["agent"] = {
   widgetShowModel: true,
   widgetShowThinking: true,
   widgetNavHint: true,
-  systemPromptMode: "replace",
+  systemPromptMode: "inherit",
   includeContextFiles: true,
   disableDefaultAgents: false,
   agentToolStrictMode: false,

@@ -57,8 +57,8 @@ function stripScaffolding(prompt: string): string {
  * Build the system prompt for an agent from its config.
  *
  * Three modes:
- * - replace (default): generic header + env + agent's systemPrompt
- * - inherit: parent's system prompt (stripped of scaffolding) + env + agent's systemPrompt
+ * - replace: generic header + env + agent's systemPrompt
+ * - inherit (default): parent's system prompt (stripped of scaffolding) + env + agent's systemPrompt
  * - custom: content of ~/.pi/agent/subagents-lite-prompt.md + env + agent's systemPrompt
  *
  * Agent's own systemPrompt is always included in <agent_instructions> tags.
@@ -68,7 +68,7 @@ export function buildAgentPrompt(
   cwd: string,
   env: EnvInfo,
   extras?: PromptExtras,
-  mode: SystemPromptMode = "replace",
+  mode: SystemPromptMode = "inherit",
 ): string {
   const envLines = [
     "# Environment",
