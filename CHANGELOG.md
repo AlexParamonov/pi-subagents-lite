@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `systemPromptMode` now defaults to `inherit`: new installs give subagents the parent's system prompt instead of the minimal generic one. Existing configs that set the mode are unchanged. The settings menu now describes each mode and marks `inherit` as the default.
+- `systemPromptMode` now defaults to `inherit`: new installs give subagents the parent's system prompt instead of the minimal generic one. Existing configs that set the mode are unchanged. The settings menu now describes each mode.
 - Details collapse a finished turn into one row, leaving the turn in progress at full size. See `CONTEXT.md` → **Turn fold**.
 - Under **Compact tool calls**, a click no longer folds an individual call: summaries and headers fold instead. With it off, a click still folds that one call.
 - The details header now shows the same fields as the Agent card, filtered by the card's visibility. See `CONTEXT.md`.

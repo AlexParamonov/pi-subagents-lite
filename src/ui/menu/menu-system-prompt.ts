@@ -28,7 +28,7 @@ export async function showSystemPromptMenu(ctx: ExtensionCommandContext): Promis
         currentValue: store.agent.systemPromptMode,
         values: ["replace", "inherit", "custom"],
         description:
-          "inherit (default): parent's prompt. replace: minimal prompt, lower cost and more isolated. custom: ~/.pi/agent/subagents-lite-prompt.md.",
+          "inherit: parent's prompt. replace: minimal prompt, lower cost and more isolated. custom: prompt file.",
       },
     ];
 
