@@ -42,6 +42,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 
 ## UI, rendering, and caches
 
+- A widget hands pi-tui one string per physical row, so a line break inside one desyncs every row after it: visible width counts a break as zero, so the width guard never catches it. Fold breaks at the render seam over the finished lines, not per text carrier, and re-fit the width the fold grows.
 - Derive a hit target from the frame actually painted; unrendered rows have no target. Test real input handlers and the rendered result.
 - Treat each surface as its own contract: a sibling surface's test does not cover it, so pin each state mapping where it is rendered.
 - Measure available width from the variable row's remaining space, using visible width rather than character count, and test wrapping and truncation at real render widths.

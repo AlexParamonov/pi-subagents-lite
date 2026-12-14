@@ -547,6 +547,26 @@ describe("workflow run row", () => {
   });
 });
 
+describe("widget rows", () => {
+  it("renders every line as one physical row, whichever surface the text came from", () => {
+    const manager = makeMockManager([]);
+    const widget = new AgentWidget(manager, () => undefined);
+    const run = makeWorkflowRun("w1w1w1w1");
+    run.workflow!.items = [{ type: "text", node: "review", text: "reviewing the diff\r\nthe paragraphs follow below" }];
+    const failed = makeFinishedAgent("f2");
+    failed.lifecycle.status = "error";
+    failed.error = "connection refused\r\nafter 3 attempts";
+    manager.listAgents = () => [run, failed];
+
+    const lines = renderWidgetLines(widget);
+
+    expect(lines.filter((line) => /[\r\n]/.test(line))).toEqual([]);
+    // Folding keeps the words: a fix that drops what follows the break would hide them instead.
+    expect(lines.join(" ")).toContain("the paragraphs follow below");
+    expect(lines.join(" ")).toContain("after 3 attempts");
+  });
+});
+
 describe("renderFinishedLine context percent", () => {
   it("uses stats.contextPercent for finished agents without execution.session", () => {
     const uiCtx = makeUICtx();

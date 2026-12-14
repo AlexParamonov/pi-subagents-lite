@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The agent widget keeps every row on one terminal line: a workflow node's streamed reply, or a failed agent's multi-line error, no longer paints over the rows below it.
 - A settled agent's card and details header keep the context percent captured at completion instead of re-reading its session.
 - Details close on **Escape** however they were opened; `/agents` no longer leaves the viewer ignoring that key. `q` still works.
 

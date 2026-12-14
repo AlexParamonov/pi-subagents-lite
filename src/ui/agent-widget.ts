@@ -984,7 +984,9 @@ export class AgentWidget {
       );
     }
 
-    return lines;
+    // pi-tui paints each returned string as one physical row: a line break inside one would continue at
+    // column 0 and desync every row after it. Folding adds a cell where the break counted none.
+    return lines.map((line) => truncateToWidth(line.replace(/[\r\n]+/g, " "), w));
   }
 
   private buildHeading(
