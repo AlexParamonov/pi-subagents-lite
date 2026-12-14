@@ -9,21 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `AgentStatus` now lists each agent on its own line with its `description` and `worktree_path`. `MessageAgent`'s unknown-agent report uses the same list.
+- `AgentStatus` and `MessageAgent`'s unknown-agent report list one agent per line, each with its `description` and `worktree_path`.
 
 ### Changed
 
-- `systemPromptMode` now defaults to `inherit`: new installs give subagents the parent's system prompt instead of the minimal generic one. Existing configs that set the mode are unchanged. The settings menu now describes each mode.
-- Details collapse a finished turn into one row, leaving the turn in progress at full size. See `CONTEXT.md` → **Turn fold**.
-- Under **Compact tool calls**, a click no longer folds an individual call: summaries and headers fold instead. With it off, a click still folds that one call.
-- The details header now shows the same fields as the Agent card, filtered by the card's visibility. See `CONTEXT.md`.
-- Expanded `Agent` tool cards and settled completion cards render the answer as Markdown, stripped of terminal controls.
+- `systemPromptMode` now defaults to `inherit`: a new install gives subagents the parent's system prompt instead of the minimal generic one.
+  - Configs that already set a mode keep it. Toggle in `/agents` → Settings → System prompt → System prompt mode, where each mode is now described. See [System prompt mode](README.md#system-prompt-mode).
+- Details fold a finished turn into one row, leaving the turn in progress at full size. See `CONTEXT.md` → **Turn fold**.
+- With **Compact tool calls** on, a click folds summary and header rows instead of an individual call. With it off, a click still folds that one call.
+- The details header shows the same fields as the Agent card, filtered by the card's visibility.
+- An expanded `Agent` card and a settled completion card render the answer as Markdown.
 
 ### Fixed
 
-- The agent widget keeps every row on one terminal line: a workflow node's streamed reply, or a failed agent's multi-line error, no longer paints over the rows below it.
-- A settled agent's card and details header keep the context percent captured at completion instead of re-reading its session.
-- Details close on **Escape** however they were opened; `/agents` no longer leaves the viewer ignoring that key. `q` still works.
+- The agent widget keeps every row on one terminal line, so a failed agent's multi-line error no longer paints over the rows below it.
+- A settled agent's card and details header keep the context percent captured at completion.
+- **Escape** closes details however they were opened, from the widget or `/agents`.
 
 ## [1.21.0] - 2026-12-04
 
