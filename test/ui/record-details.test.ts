@@ -426,6 +426,24 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("shows nested tool calls from any workflow tool's details through the same call renderer", async () => {
+    const calls = [
+      { name: "read", args: '{"path":"src/index.ts"}', status: "ok", durationMs: 4 },
+      { name: "write", args: '{"path":"out/result.ts"}', status: "ok", durationMs: 2 },
+    ];
+    const opened = openRecordDetails(
+      uiWith(paint.theme),
+      liveRun([
+        { type: "node-status", node: "analysis", status: "completed" },
+        { type: "activity", node: "analysis", activity: "batch", details: { calls } },
+      ]).record,
+    );
+
+    expect(shows("src/index.ts")).toBe(true);
+    expect(shows("out/result.ts")).toBe(true);
+    await opened;
+  });
+
   it("toggles a node from its own header, even when the node is still running", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
     for (const token of SNAPSHOT_TOKENS) expect(shows(token), token).toBe(true);

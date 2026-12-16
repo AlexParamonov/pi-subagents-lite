@@ -143,6 +143,35 @@ describe("a tool's own result", () => {
     ]);
   });
 
+  it("carries producer details on a tool result through the display and its detail rows", () => {
+    const view = new StreamView();
+    const calls = [{ name: "read", args: '{"path":"src/index.ts"}', status: "ok", durationMs: 4 }];
+
+    view.apply(named("node_dispatched", "analysis"));
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_call",
+        detail: { tool: "batch", tool_call_id: "t1" },
+      }),
+    );
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_result",
+        detail: { tool: "batch", tool_call_id: "t1", details: { calls } },
+      }),
+    );
+
+    expect(view.snapshot().find((item) => item.type === "activity")).toMatchObject({
+      activity: "batch",
+      status: "ok",
+      details: { calls },
+    });
+    expect(detailRows(view.snapshot()).find((row) => row.kind === "tool")).toMatchObject({
+      tool: "batch",
+      details: { calls },
+    });
+  });
+
   it("settles a call by the status the endpoint reports beside its result", () => {
     const view = new StreamView();
     view.apply(named("node_dispatched", "analysis"));

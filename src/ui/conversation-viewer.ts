@@ -148,6 +148,8 @@ export interface TranscriptTurn {
         type: "toolCall";
         name: string;
         arguments?: Record<string, unknown>;
+        /** Producer details carried with the call, such as a list of nested tool calls. */
+        details?: unknown;
         /** The call's own result, when the source reports it separately from the node's state. */
         outcome?: "ok" | "failed";
       }
@@ -202,6 +204,8 @@ interface ToolCall {
   id?: string;
   name: string;
   args?: Record<string, unknown>;
+  /** Producer details carried with the call, such as a list of nested tool calls. */
+  details?: unknown;
   /** The call's own result, when the source reports it separately from the node's state. */
   outcome?: "ok" | "failed";
   /** The node whose turn carried this call, when the source has no toolResult message of its own. */
@@ -217,22 +221,22 @@ function resultFor(call: ToolCall, results: ReadonlyMap<string, ToolResultStatus
   return { isError: call.state === "failed" };
 }
 
-type CodemodeCallStatus = "running" | "ok" | "error" | "cancelled";
+type NestedCallStatus = "running" | "ok" | "error" | "cancelled";
 
-interface CodemodeCall {
+interface NestedToolCall {
   name: string;
   args: string;
-  status: CodemodeCallStatus;
+  status: NestedCallStatus;
   durationMs?: number;
   error?: string;
 }
 
-function codemodeCallsFrom(details: unknown): CodemodeCall[] {
+function nestedToolCallsFrom(details: unknown): NestedToolCall[] {
   if (typeof details !== "object" || details === null || Array.isArray(details)) return [];
   const calls = (details as { calls?: unknown }).calls;
   if (!Array.isArray(calls)) return [];
 
-  return calls.flatMap((value): CodemodeCall[] => {
+  return calls.flatMap((value): NestedToolCall[] => {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
     const call = value as Record<string, unknown>;
     const status = call.status;
@@ -256,7 +260,7 @@ function codemodeCallsFrom(details: unknown): CodemodeCall[] {
   });
 }
 
-function codemodeStatusIcon(status: CodemodeCallStatus, theme: Theme): string {
+function nestedStatusIcon(status: NestedCallStatus, theme: Theme): string {
   switch (status) {
     case "running":
       return theme.fg("warning", "…");
@@ -269,7 +273,7 @@ function codemodeStatusIcon(status: CodemodeCallStatus, theme: Theme): string {
   }
 }
 
-function codemodeDuration(ms: number | undefined): string {
+function nestedDuration(ms: number | undefined): string {
   if (ms === undefined) return "";
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
@@ -326,6 +330,7 @@ function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeSta
         id: c.id,
         name: c.name,
         args: c.arguments,
+        details: c.details,
         state,
         ...(c.outcome === undefined ? {} : { outcome: c.outcome }),
       });
@@ -388,8 +393,8 @@ export class ConversationViewer implements Component {
   private toolStartedAt = new Map<string, number>();
   /** Duration of tool calls that ended before their toolResult message landed, by toolCallId. */
   private toolFinishedMs = new Map<string, number>();
-  /** Validated nested calls from a running codemode call, until its result enters the transcript. */
-  private toolPartialCalls = new Map<string, CodemodeCall[]>();
+  /** Validated nested calls from a running tool call, until its result enters the transcript. */
+  private toolPartialCalls = new Map<string, NestedToolCall[]>();
   /** Redraws the "Elapsed" readout once a second while a tool call is running. */
   private toolTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -506,13 +511,14 @@ export class ConversationViewer implements Component {
       }
     } else if (event.type === "tool_execution_start") {
       this.toolStartedAt.set(event.toolCallId, Date.now());
-      if (event.toolName === "codemode") this.toolPartialCalls.delete(event.toolCallId);
+      this.toolPartialCalls.delete(event.toolCallId);
       this.refreshToolCalls([event.toolCallId]);
     } else if (event.type === "tool_execution_update") {
-      if (event.toolName === "codemode") {
-        this.toolPartialCalls.set(event.toolCallId, codemodeCallsFrom(event.partialResult?.details));
-        this.refreshToolCalls([event.toolCallId]);
-      }
+      const hadPartial = this.toolPartialCalls.has(event.toolCallId);
+      const calls = nestedToolCallsFrom(event.partialResult?.details);
+      if (calls.length > 0) this.toolPartialCalls.set(event.toolCallId, calls);
+      else this.toolPartialCalls.delete(event.toolCallId);
+      if (hadPartial || calls.length > 0) this.refreshToolCalls([event.toolCallId]);
     } else if (event.type === "tool_execution_end") {
       const startedAt = this.toolStartedAt.get(event.toolCallId);
       this.toolStartedAt.delete(event.toolCallId);
@@ -708,7 +714,7 @@ export class ConversationViewer implements Component {
     const rows = this.insetRows(this.renderMessage(msg, width - inset, toolResults, blocks), inset);
     const calls = this.compactToolCalls
       ? callsOfMessage(msg, this.nodeStates).map((call) =>
-          this.ungroupedTools.has(call.name)
+          this.keepsWhole(call, toolResults)
             ? this.insetRows(this.renderToolCall(call, width - inset, toolResults), inset)
             : undefined,
         )
@@ -1276,10 +1282,8 @@ export class ConversationViewer implements Component {
     const timing = this.toolTimingText(tc.id, result);
     // Collapsed: timing sits on the title line. Expanded: at the end, like pi's muted footer line.
     const inner = this.callRows(this.callTitleText(tc, expanded ? undefined : timing), bg, width);
-    if (tc.name === "codemode") {
-      const calls = result ? codemodeCallsFrom(result.details) : tc.id ? (this.toolPartialCalls.get(tc.id) ?? []) : [];
-      if (calls.length > 0) this.appendCodemodeCalls(calls, width, bg, expanded, inner);
-    }
+    const calls = this.nestedCallsFor(tc, result);
+    if (calls.length > 0) this.appendNestedCalls(calls, width, bg, expanded, inner);
     // Compact mode shows no result body for any call, an ungrouped one included.
     if (!this.compactToolCalls) {
       inner.push(
@@ -1298,16 +1302,27 @@ export class ConversationViewer implements Component {
     return this.wrapInBg(bg, inner, width);
   }
 
-  private appendCodemodeCalls(
-    calls: CodemodeCall[],
+  private nestedCallsFor(call: ToolCall, result?: ToolResultStatus): NestedToolCall[] {
+    if (call.details !== undefined) return nestedToolCallsFrom(call.details);
+    if (result !== undefined) return nestedToolCallsFrom(result.details);
+    return call.id === undefined ? [] : (this.toolPartialCalls.get(call.id) ?? []);
+  }
+
+  /** A call with nested details keeps its block whole, like an ungrouped tool. */
+  private keepsWhole(call: ToolCall, toolResults: Map<string, ToolResultStatus>): boolean {
+    return this.ungroupedTools.has(call.name) || this.nestedCallsFor(call, resultFor(call, toolResults)).length > 0;
+  }
+
+  private appendNestedCalls(
+    calls: NestedToolCall[],
     width: number,
     parentBg: ToolBg,
     expanded: boolean,
     lines: string[],
   ): void {
-    let run: CodemodeCall[] = [];
+    let run: NestedToolCall[] = [];
     const appendRun = () => {
-      if (run.length === 1) this.appendCodemodeCall(run[0]!, width, parentBg, expanded, lines);
+      if (run.length === 1) this.appendNestedCall(run[0]!, width, parentBg, expanded, lines);
       else if (run.length > 1) {
         const state = (
           [
@@ -1331,18 +1346,18 @@ export class ConversationViewer implements Component {
         run.push(call);
       } else {
         appendRun();
-        this.appendCodemodeCall(call, width, parentBg, expanded, lines);
+        this.appendNestedCall(call, width, parentBg, expanded, lines);
       }
     }
     appendRun();
   }
 
-  private appendCodemodeCall(call: CodemodeCall, width: number, bg: ToolBg, expanded: boolean, lines: string[]): void {
-    const duration = codemodeDuration(call.durationMs);
+  private appendNestedCall(call: NestedToolCall, width: number, bg: ToolBg, expanded: boolean, lines: string[]): void {
+    const duration = nestedDuration(call.durationMs);
     const detail = nestedCallLine(call.name, call.args, this.theme, expanded);
     // Row padding (2) plus the status icon and its space (2); the duration keeps its own space.
     const room = width - 4 - (duration ? visibleWidth(duration) + 1 : 0);
-    const row = `${codemodeStatusIcon(call.status, this.theme)} ${expanded ? detail : truncateToWidth(detail, room)}`;
+    const row = `${nestedStatusIcon(call.status, this.theme)} ${expanded ? detail : truncateToWidth(detail, room)}`;
     lines.push(...this.callRows(duration ? `${row} ${this.theme.fg("dim", duration)}` : row, bg, width));
     // Why a nested call failed belongs to its row, and only the reader who asked for detail sees it.
     if (expanded && call.error) {
@@ -1389,7 +1404,7 @@ export class ConversationViewer implements Component {
       });
       if (cached.rows.length > 0) openRun = undefined;
       for (const [position, call] of callsOfMessage(msg, this.nodeStates).entries()) {
-        const keepWhole = call.name === "codemode" || this.ungroupedTools.has(call.name);
+        const keepWhole = this.keepsWhole(call, toolResults);
         if (this.toolsExpanded || keepWhole) {
           entries.push(
             keepWhole
@@ -1548,7 +1563,7 @@ export class ConversationViewer implements Component {
   /**
    * A run of calls as one summary row: count and names in first-seen order, no timing of its own.
    * It stays on the neutral pending background - a group can mix outcomes, so no single status colour
-   * describes it. `state` carries the breakdown when the caller knows it (codemode's nested calls).
+   * describes it. `state` carries the breakdown when the caller knows it (nested calls).
    */
   private runSummaryText(calls: readonly { name: string }[], state = ""): string {
     const names = plainText([...new Set(calls.map((call) => call.name))].join(", "));

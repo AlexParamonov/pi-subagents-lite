@@ -347,6 +347,7 @@ export async function runWorkflow(
           node,
           activity: published.shown(item.activity),
           ...(item.args === undefined ? {} : { args: shownArgs(item.args, published.shown) }),
+          ...(item.details === undefined ? {} : { details: shownDetails(item.details, published.shown) }),
         };
       }
       if (item.type === "edge") {
@@ -363,6 +364,16 @@ export async function runWorkflow(
       }
       return { ...item, node, text: published.shown(item.text) };
     });
+  }
+
+  /** Sanitise every string in producer details before the snapshot reaches any surface. */
+  function shownDetails(value: unknown, shown: (text: string) => string): unknown {
+    if (typeof value === "string") return shown(value);
+    if (Array.isArray(value)) return value.map((entry) => shownDetails(entry, shown));
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, shownDetails(entry, shown)]));
+    }
+    return value;
   }
 
   /** The live view changed: the waiter paints it while it holds, the record's owner after that. */

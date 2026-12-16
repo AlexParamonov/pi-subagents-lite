@@ -173,6 +173,7 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
             type: "toolCall",
             name: row.tool,
             arguments: row.args,
+            ...(row.details === undefined ? {} : { details: row.details }),
             ...(row.status === undefined ? {} : { outcome: row.status }),
           },
         ],

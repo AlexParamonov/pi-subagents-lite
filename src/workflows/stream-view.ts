@@ -54,6 +54,8 @@ interface ToolActivity {
   type: "activity";
   activity: string;
   args?: Record<string, unknown>;
+  /** Producer details carried with the call, such as a list of nested tool calls. */
+  details?: unknown;
   /** The call's own outcome once its result frame arrived; absent while it is still running. */
   status?: "ok" | "failed";
   /** The provider's call id when the producer reports one, so repeated calls pair in order. */
@@ -184,18 +186,19 @@ class NodeLines {
   }
 
   /** One `tool_call` frame is one entry: a node that calls a tool twice called it twice. */
-  showCall(tool: string, args: Record<string, unknown> | null, callId?: string): void {
+  showCall(tool: string, args: Record<string, unknown> | null, callId?: string, details?: unknown): void {
     this.sealTurn();
     this.produced.push({
       type: "activity",
       activity: tool,
       ...(args === null ? {} : { args }),
+      ...(details === undefined ? {} : { details }),
       ...(callId === undefined ? {} : { callId }),
     });
   }
 
   /** A result frame settles the first still-running call of that tool, or the one its id names. */
-  settleCall(tool: string, callId: string | undefined, failed: boolean): boolean {
+  settleCall(tool: string, callId: string | undefined, failed: boolean, details?: unknown): boolean {
     const index = this.produced.findIndex(
       (item) =>
         item.type === "activity" &&
@@ -205,7 +208,11 @@ class NodeLines {
     );
     if (index === -1) return false;
     const call = this.produced[index] as ToolActivity;
-    this.produced[index] = { ...call, status: failed ? "failed" : "ok" };
+    this.produced[index] = {
+      ...call,
+      status: failed ? "failed" : "ok",
+      ...(details === undefined ? {} : { details }),
+    };
     return true;
   }
 
@@ -451,13 +458,18 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
   if (step === "tool_call") {
     const tool = field(detail, "tool");
     if (tool === undefined) return false;
-    lines.showCall(tool, record(detail?.args), field(detail, "tool_call_id"));
+    lines.showCall(tool, record(detail?.args), field(detail, "tool_call_id"), record(detail?.details) ?? undefined);
     return true;
   }
   if (step === "tool_result") {
     const tool = field(detail, "tool");
     if (tool === undefined) return false;
-    return lines.settleCall(tool, field(detail, "tool_call_id"), failedResult(detail));
+    return lines.settleCall(
+      tool,
+      field(detail, "tool_call_id"),
+      failedResult(detail),
+      record(detail?.details) ?? undefined,
+    );
   }
   const text = field(detail, "text");
   if (step === "llm_delta") {
@@ -661,6 +673,7 @@ export type WorkflowDetailRow =
       kind: "tool";
       tool: string;
       args?: Record<string, unknown>;
+      details?: unknown;
       status?: "ok" | "failed";
     } & { nodeId?: string })
   | ({ kind: "note"; line: string } & { nodeId?: string })
@@ -841,6 +854,7 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
       kind: "tool",
       tool: plainText(item.activity),
       args: item.args,
+      ...(item.details === undefined ? {} : { details: item.details }),
       ...(item.status === undefined ? {} : { status: item.status }),
     };
   if (grouped && item.type === "note") return { kind: "note", line: plainText(displayLineFor(item)) };
