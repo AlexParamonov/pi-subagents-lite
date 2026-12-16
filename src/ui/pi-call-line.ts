@@ -12,6 +12,11 @@ import { plainText } from "./sanitize.ts";
 /** pi's limit on the collapsed preview of arguments it does not know how to present. */
 const COLLAPSED_ARGS_CHARS = 100;
 
+/** Whether a tool's collapsed result preview keeps its tail; bash's verdict sits at the end. */
+export function keepsResultTail(name: string): boolean {
+  return name === "bash";
+}
+
 /** A call's arguments as the transcript holds them; pi's tools each read their own keys. */
 type CallArgs = Record<string, unknown> | undefined;
 

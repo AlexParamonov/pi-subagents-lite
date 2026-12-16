@@ -38,9 +38,6 @@ export async function openRecordDetails(ui: ExtensionUIContext, record: AgentRec
       const manager = getManager();
       const wiring: ConversationViewerOptions = record.workflow
         ? {
-            // A run's calls are always compact; the stored ungrouped list is shared with a session's
-            // transcript so a selected call folds the same way on both surfaces.
-            compactToolCalls: true,
             toolDisplay: expand,
             ...(isActiveRecord(record) && manager ? { onStop: () => manager.abort(record.id, "user") } : {}),
           }

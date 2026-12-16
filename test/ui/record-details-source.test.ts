@@ -67,7 +67,7 @@ describe("a Workflow run's transcript source", () => {
     const second = positions.find(({ part }) => part.type === "text" && part.text === "second reply")!.index;
 
     expect(entries[0]).toMatchObject({ role: "user", content: "Review the diff" });
-    expect(captured.options).toMatchObject({ compactToolCalls: true });
+    expect(captured.options).toMatchObject({ compactToolCalls: false });
     expect(tools).toHaveLength(2);
     expect(first).toBeLessThan(tools[0]!);
     expect(Math.max(...tools)).toBeLessThan(second);

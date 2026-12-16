@@ -444,6 +444,21 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("honours the compact-tool-calls preference for a run", async () => {
+    mockStore.agent = { ...mockStore.agent, compactToolCalls: false };
+    const calls: WorkflowDisplayItem[] = [
+      { type: "node-status", node: "analysis", status: "completed" },
+      { type: "activity", node: "analysis", activity: RECORDED.toolName },
+      { type: "activity", node: "analysis", activity: "grep" },
+    ];
+    const opened = openRecordDetails(uiWith(paint.theme), liveRun(calls).record);
+
+    expect(shows("tools (")).toBe(false);
+    expect(rowsWith(RECORDED.toolName).length).toBeGreaterThan(0);
+    expect(rowsWith("grep").length).toBeGreaterThan(0);
+    await opened;
+  });
+
   it("shows nested calls individually and toggles a nested-call tool's code by click", async () => {
     const calls = [
       { name: "git", args: '{"op":"status"}', status: "ok", durationMs: 4 },

@@ -43,7 +43,7 @@ import {
   type StatsVisibility,
 } from "./format.ts";
 import { plainText } from "./sanitize.ts";
-import { formatCallLine, nestedCallLine } from "./pi-call-line.ts";
+import { formatCallLine, keepsResultTail, nestedCallLine } from "./pi-call-line.ts";
 import { overlayViewportRows } from "./overlay.ts";
 import { createViewerKeys, keyLabel, type ViewerKeybindings, type ViewerKeys } from "./viewer-keys.ts";
 
@@ -200,7 +200,7 @@ interface ToolBlock {
   turn?: true;
 }
 
-/** A tool call as the viewer paints it: the id links its result and clicks, name and args fill the row. */
+/** A tool call as a source reports it, before its result and nested calls are resolved. */
 interface ToolCall {
   id?: string;
   name: string;
@@ -213,6 +213,12 @@ interface ToolCall {
   state?: TranscriptNodeState;
 }
 
+/** One tool call's rendering inputs, resolved once for a session message and a workflow turn alike. */
+interface ResolvedToolCall extends ToolCall {
+  result?: ToolResultStatus;
+  nested: NestedToolCall[];
+}
+
 /** The result a call's colour comes from: a session's own message, or the node that carried a run's call. */
 function resultFor(call: ToolCall, results: ReadonlyMap<string, ToolResultStatus>): ToolResultStatus | undefined {
   if (call.outcome !== undefined) return { isError: call.outcome === "failed" };
@@ -220,6 +226,25 @@ function resultFor(call: ToolCall, results: ReadonlyMap<string, ToolResultStatus
   if (result !== undefined) return result;
   if (call.state === undefined || call.state === "running") return undefined;
   return { isError: call.state === "failed" };
+}
+
+function nestedCallsFor(
+  call: ToolCall,
+  result: ToolResultStatus | undefined,
+  partialCalls: ReadonlyMap<string, NestedToolCall[]>,
+): NestedToolCall[] {
+  if (call.details !== undefined) return nestedToolCallsFrom(call.details);
+  if (result !== undefined) return nestedToolCallsFrom(result.details);
+  return call.id === undefined ? [] : (partialCalls.get(call.id) ?? []);
+}
+
+function resolveToolCall(
+  call: ToolCall,
+  results: ReadonlyMap<string, ToolResultStatus>,
+  partialCalls: ReadonlyMap<string, NestedToolCall[]>,
+): ResolvedToolCall {
+  const result = resultFor(call, results);
+  return { ...call, result, nested: nestedCallsFor(call, result, partialCalls) };
 }
 
 type NestedCallStatus = "running" | "ok" | "error" | "cancelled";
@@ -286,10 +311,10 @@ function nestedDuration(ms: number | undefined): string {
  */
 type CompactEntry =
   | { kind: "rows"; rows: string[]; blocks: ToolBlock[]; reply?: true }
-  | { kind: "normal-call"; call: ToolCall; cachedBlock?: string[]; indent: number }
-  | { kind: "compact-call"; call: ToolCall; indent: number }
-  | { kind: "run"; id: string; calls: ToolCall[]; indent: number }
-  | { kind: "turn"; id: string; calls: ToolCall[]; entries: CompactEntry[]; indent: number };
+  | { kind: "normal-call"; call: ResolvedToolCall; cachedBlock?: string[]; indent: number }
+  | { kind: "compact-call"; call: ResolvedToolCall; indent: number }
+  | { kind: "run"; id: string; calls: ResolvedToolCall[]; indent: number }
+  | { kind: "turn"; id: string; calls: ResolvedToolCall[]; entries: CompactEntry[]; indent: number };
 
 /** One position pass one built: a turn exists only once the fold creates it. */
 type CompactPosition = Exclude<CompactEntry, { kind: "turn" }>;
@@ -321,20 +346,31 @@ function entryOwner(entry: TranscriptEntry): string | undefined {
 }
 
 /** The turn's tool calls, in the order the viewer paints them: a session's message and a bare turn alike. */
-function callsOfMessage(msg: any, states?: ReadonlyMap<string, TranscriptNodeState>): ToolCall[] {
+function callsOfMessage(
+  msg: any,
+  states: ReadonlyMap<string, TranscriptNodeState>,
+  results: ReadonlyMap<string, ToolResultStatus>,
+  partialCalls: ReadonlyMap<string, NestedToolCall[]>,
+): ResolvedToolCall[] {
   if ((msg?.role !== "assistant" && msg?.role !== "turn") || !Array.isArray(msg.content)) return [];
-  const state = states === undefined ? undefined : states.get(msg.nodeId);
-  const calls: ToolCall[] = [];
+  const state = states.get(msg.nodeId);
+  const calls: ResolvedToolCall[] = [];
   for (const c of msg.content) {
     if (c?.type === "toolCall") {
-      calls.push({
-        id: c.id,
-        name: c.name,
-        args: c.arguments,
-        details: c.details,
-        state,
-        ...(c.outcome === undefined ? {} : { outcome: c.outcome }),
-      });
+      calls.push(
+        resolveToolCall(
+          {
+            id: c.id,
+            name: c.name,
+            args: c.arguments,
+            details: c.details,
+            state,
+            ...(c.outcome === undefined ? {} : { outcome: c.outcome }),
+          },
+          results,
+          partialCalls,
+        ),
+      );
     }
   }
   return calls;
@@ -714,10 +750,8 @@ export class ConversationViewer implements Component {
     const blocks: ToolBlock[] = [];
     const rows = this.insetRows(this.renderMessage(msg, width - inset, toolResults, blocks), inset);
     const calls = this.compactToolCalls
-      ? callsOfMessage(msg, this.nodeStates).map((call) =>
-          this.keepsWhole(call, toolResults)
-            ? this.insetRows(this.renderToolCall(call, width - inset, toolResults), inset)
-            : undefined,
+      ? callsOfMessage(msg, this.nodeStates, toolResults, this.toolPartialCalls).map((call) =>
+          this.keepsWhole(call) ? this.insetRows(this.renderToolCall(call, width - inset), inset) : undefined,
         )
       : [];
     const cached: CachedMessage = { rows, blocks, calls };
@@ -1247,8 +1281,8 @@ export class ConversationViewer implements Component {
     // Tool calls. In compact mode the assembly paints them per frame, and cacheMessage keeps the
     // blocks of the calls that layout keeps whole beside these rows rather than inside them.
     if (this.compactToolCalls) return lines;
-    for (const tc of callsOfMessage(msg, this.nodeStates)) {
-      this.appendCallBlock(tc, width, toolResults, lines, blocks);
+    for (const tc of callsOfMessage(msg, this.nodeStates, toolResults, this.toolPartialCalls)) {
+      this.appendCallBlock(tc, width, lines, blocks);
     }
     return lines;
   }
@@ -1259,9 +1293,8 @@ export class ConversationViewer implements Component {
    * not rendered again.
    */
   private appendCallBlock(
-    tc: ToolCall,
+    tc: ResolvedToolCall,
     width: number,
-    toolResults: Map<string, ToolResultStatus>,
     lines: string[],
     blocks: ToolBlock[],
     cached?: string[],
@@ -1269,28 +1302,28 @@ export class ConversationViewer implements Component {
   ): void {
     const start = lines.length;
     const inset = Math.min(indent, Math.max(0, width - 8));
-    lines.push(...(cached ?? this.insetRows(this.renderToolCall(tc, width - inset, toolResults), inset)));
+    lines.push(...(cached ?? this.insetRows(this.renderToolCall(tc, width - inset), inset)));
     // A settled call or one with nested calls has its own block to toggle; a plain call has none.
-    const nested = this.nestedCallsFor(tc, resultFor(tc, toolResults));
-    if (tc.id && (toolResults.has(tc.id) || nested.length > 0)) blocks.push({ id: tc.id, start, end: lines.length });
+    if (tc.id && (tc.result !== undefined || tc.nested.length > 0)) {
+      blocks.push({ id: tc.id, start, end: lines.length });
+    }
     lines.push("");
   }
 
-  private renderToolCall(tc: ToolCall, width: number, toolResults: Map<string, ToolResultStatus>): string[] {
+  private renderToolCall(tc: ResolvedToolCall, width: number): string[] {
     const th = this.theme;
     const expanded = this.isCallExpanded(tc.id);
-    const result = resultFor(tc, toolResults);
+    const result = tc.result;
     const bg = callBg(result);
     const timing = this.toolTimingText(tc.id, result);
     // Collapsed: timing sits on the title line. Expanded: at the end, like pi's muted footer line.
     const inner = this.callRows(this.callTitleText(tc, expanded ? undefined : timing), bg, width);
-    const calls = this.nestedCallsFor(tc, result);
-    if (calls.length > 0) this.appendNestedCalls(calls, width, bg, expanded, inner);
+    if (tc.nested.length > 0) this.appendNestedCalls(tc.nested, width, bg, expanded, inner);
     // Compact mode shows no result body for any call, an ungrouped one included.
     if (!this.compactToolCalls) {
       inner.push(
         ...this.bodyRows(
-          this.bodyLines(resultText(result?.content), width - 2, expanded, tc.name === "bash"),
+          this.bodyLines(resultText(result?.content), width - 2, expanded, keepsResultTail(tc.name)),
           bg,
           width,
         ),
@@ -1304,15 +1337,9 @@ export class ConversationViewer implements Component {
     return this.wrapInBg(bg, inner, width);
   }
 
-  private nestedCallsFor(call: ToolCall, result?: ToolResultStatus): NestedToolCall[] {
-    if (call.details !== undefined) return nestedToolCallsFrom(call.details);
-    if (result !== undefined) return nestedToolCallsFrom(result.details);
-    return call.id === undefined ? [] : (this.toolPartialCalls.get(call.id) ?? []);
-  }
-
   /** A call with nested details keeps its block whole, like an ungrouped tool. */
-  private keepsWhole(call: ToolCall, toolResults: Map<string, ToolResultStatus>): boolean {
-    return this.ungroupedTools.has(call.name) || this.nestedCallsFor(call, resultFor(call, toolResults)).length > 0;
+  private keepsWhole(call: ResolvedToolCall): boolean {
+    return this.ungroupedTools.has(call.name) || call.nested.length > 0;
   }
 
   private appendNestedCalls(
@@ -1363,7 +1390,7 @@ export class ConversationViewer implements Component {
     toolResults: Map<string, ToolResultStatus>,
   ): CompactEntry[] {
     const entries: CompactPosition[] = [];
-    let openRun: { kind: "run"; id: string; calls: ToolCall[]; indent: number } | undefined;
+    let openRun: { kind: "run"; id: string; calls: ResolvedToolCall[]; indent: number } | undefined;
     visible.forEach(({ entry: msg, index: msgIndex, indent }) => {
       // In compact mode a cached message's rows hold no call rows, so they are the one answer to
       // "does this message paint visible content?": blank text and blank turns paint nothing, so they
@@ -1376,8 +1403,13 @@ export class ConversationViewer implements Component {
         ...(hasTextReply(msg) ? { reply: true as const } : {}),
       });
       if (cached.rows.length > 0) openRun = undefined;
-      for (const [position, call] of callsOfMessage(msg, this.nodeStates).entries()) {
-        const keepWhole = this.keepsWhole(call, toolResults);
+      for (const [position, call] of callsOfMessage(
+        msg,
+        this.nodeStates,
+        toolResults,
+        this.toolPartialCalls,
+      ).entries()) {
+        const keepWhole = this.keepsWhole(call);
         if (this.toolsExpanded || keepWhole) {
           entries.push(
             keepWhole
@@ -1393,17 +1425,14 @@ export class ConversationViewer implements Component {
         }
       }
     });
-    return this.collapseFinishedTurns(entries, toolResults);
+    return this.collapseFinishedTurns(entries);
   }
 
   /**
    * Pass two: fold the finished turn above the last model reply. A stretch of two or more call
    * positions (runs, ungrouped blocks or both) becomes one clickable row; one call stays as it is.
    */
-  private collapseFinishedTurns(
-    entries: CompactPosition[],
-    toolResults: Map<string, ToolResultStatus>,
-  ): CompactEntry[] {
+  private collapseFinishedTurns(entries: CompactPosition[]): CompactEntry[] {
     if (this.toolsExpanded) return entries;
     let lastReply = -1;
     entries.forEach((entry, index) => {
@@ -1412,17 +1441,13 @@ export class ConversationViewer implements Component {
     if (lastReply === -1) return entries;
 
     const out: CompactEntry[] = [];
-    let stretch: { calls: ToolCall[]; entries: CompactEntry[]; indent: number } | undefined;
+    let stretch: { calls: ResolvedToolCall[]; entries: CompactEntry[]; indent: number } | undefined;
     const flush = () => {
       const open = stretch;
       stretch = undefined;
       if (open === undefined) return;
       const only = open.entries[0];
-      if (
-        open.entries.length === 1 &&
-        only?.kind === "normal-call" &&
-        this.nestedCallsFor(only.call, resultFor(only.call, toolResults)).length === 0
-      ) {
+      if (open.entries.length === 1 && only?.kind === "normal-call" && only.call.nested.length === 0) {
         // A finished turn that made one ungrouped call folds that call's block to its own row; a tool
         // with nested calls stays whole so its trace remains visible.
         out.push({ kind: "compact-call", call: only.call, indent: only.indent });
@@ -1483,17 +1508,11 @@ export class ConversationViewer implements Component {
     toolBlocks: ToolBlock[],
   ): void {
     for (const entry of this.compactEntries(visible, width, toolResults)) {
-      this.appendCompactEntry(entry, width, toolResults, lines, toolBlocks);
+      this.appendCompactEntry(entry, width, lines, toolBlocks);
     }
   }
 
-  private appendCompactEntry(
-    entry: CompactEntry,
-    width: number,
-    toolResults: Map<string, ToolResultStatus>,
-    lines: string[],
-    toolBlocks: ToolBlock[],
-  ): void {
+  private appendCompactEntry(entry: CompactEntry, width: number, lines: string[], toolBlocks: ToolBlock[]): void {
     if (entry.kind === "rows") {
       const base = lines.length;
       lines.push(...entry.rows);
@@ -1504,17 +1523,17 @@ export class ConversationViewer implements Component {
     }
     if (entry.kind === "normal-call") {
       // A missing block means the message grew in place since it was cached, so render this one.
-      this.appendCallBlock(entry.call, width, toolResults, lines, toolBlocks, entry.cachedBlock, entry.indent);
+      this.appendCallBlock(entry.call, width, lines, toolBlocks, entry.cachedBlock, entry.indent);
       return;
     }
     if (entry.kind === "compact-call") {
-      this.appendCompactCall(entry.call, width, toolResults, lines, entry.indent);
+      this.appendCompactCall(entry.call, width, lines, entry.indent);
       lines.push("");
       return;
     }
     // A run of one is that call's own row, never a summary of one tool.
     if (entry.kind === "run" && entry.calls.length === 1) {
-      this.appendCompactCall(entry.calls[0]!, width, toolResults, lines, entry.indent);
+      this.appendCompactCall(entry.calls[0]!, width, lines, entry.indent);
       lines.push("");
       return;
     }
@@ -1530,11 +1549,11 @@ export class ConversationViewer implements Component {
     lines.push("");
     // A summary the reader opened stays above what it holds, so it remains the target that folds it back.
     if (entry.kind === "turn" && this.expandedTurns.has(entry.id)) {
-      for (const inner of entry.entries) this.appendCompactEntry(inner, width, toolResults, lines, toolBlocks);
+      for (const inner of entry.entries) this.appendCompactEntry(inner, width, lines, toolBlocks);
     }
     if (entry.kind === "run" && this.expandedRuns.has(entry.id)) {
       for (const call of calls) {
-        this.appendCompactCall(call, width, toolResults, lines, entry.indent);
+        this.appendCompactCall(call, width, lines, entry.indent);
         lines.push("");
       }
     }
@@ -1551,14 +1570,8 @@ export class ConversationViewer implements Component {
   }
 
   /** One eligible call as one status-colored row: no fill bars, no result, no padding of its own. */
-  private appendCompactCall(
-    call: ToolCall,
-    width: number,
-    toolResults: Map<string, ToolResultStatus>,
-    lines: string[],
-    indent = 0,
-  ): void {
-    const result = resultFor(call, toolResults);
+  private appendCompactCall(call: ResolvedToolCall, width: number, lines: string[], indent = 0): void {
+    const result = call.result;
     const timing = this.toolTimingText(call.id, result);
     const inset = Math.min(indent, Math.max(0, width - 8));
     lines.push(
