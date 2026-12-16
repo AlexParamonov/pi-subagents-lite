@@ -146,6 +146,7 @@ export interface TranscriptTurn {
     | { type: "text"; text: string }
     | {
         type: "toolCall";
+        id?: string;
         name: string;
         arguments?: Record<string, unknown>;
         /** Producer details carried with the call, such as a list of nested tool calls. */
@@ -1269,8 +1270,9 @@ export class ConversationViewer implements Component {
     const start = lines.length;
     const inset = Math.min(indent, Math.max(0, width - 8));
     lines.push(...(cached ?? this.insetRows(this.renderToolCall(tc, width - inset, toolResults), inset)));
-    // Like pi, only a call with a result can be toggled by clicking it.
-    if (tc.id && toolResults.has(tc.id)) blocks.push({ id: tc.id, start, end: lines.length });
+    // A settled call or one with nested calls has its own block to toggle; a plain call has none.
+    const nested = this.nestedCallsFor(tc, resultFor(tc, toolResults));
+    if (tc.id && (toolResults.has(tc.id) || nested.length > 0)) blocks.push({ id: tc.id, start, end: lines.length });
     lines.push("");
   }
 
@@ -1320,36 +1322,7 @@ export class ConversationViewer implements Component {
     expanded: boolean,
     lines: string[],
   ): void {
-    let run: NestedToolCall[] = [];
-    const appendRun = () => {
-      if (run.length === 1) this.appendNestedCall(run[0]!, width, parentBg, expanded, lines);
-      else if (run.length > 1) {
-        const state = (
-          [
-            ["error", "failed"],
-            ["cancelled", "cancelled"],
-            ["running", "running"],
-          ] as const
-        )
-          .flatMap(([status, label]) => {
-            const count = run.filter((call) => call.status === status).length;
-            return count === 0 ? [] : [`${count} ${label}`];
-          })
-          .join(", ");
-        lines.push(...this.callRows(this.runSummaryText(run, state), "toolPendingBg", width));
-      }
-      run = [];
-    };
-
-    for (const call of calls) {
-      if (this.compactToolCalls && !expanded && !this.ungroupedTools.has(call.name)) {
-        run.push(call);
-      } else {
-        appendRun();
-        this.appendNestedCall(call, width, parentBg, expanded, lines);
-      }
-    }
-    appendRun();
+    for (const call of calls) this.appendNestedCall(call, width, parentBg, expanded, lines);
   }
 
   private appendNestedCall(call: NestedToolCall, width: number, bg: ToolBg, expanded: boolean, lines: string[]): void {
@@ -1420,14 +1393,17 @@ export class ConversationViewer implements Component {
         }
       }
     });
-    return this.collapseFinishedTurns(entries);
+    return this.collapseFinishedTurns(entries, toolResults);
   }
 
   /**
    * Pass two: fold the finished turn above the last model reply. A stretch of two or more call
    * positions (runs, ungrouped blocks or both) becomes one clickable row; one call stays as it is.
    */
-  private collapseFinishedTurns(entries: CompactPosition[]): CompactEntry[] {
+  private collapseFinishedTurns(
+    entries: CompactPosition[],
+    toolResults: Map<string, ToolResultStatus>,
+  ): CompactEntry[] {
     if (this.toolsExpanded) return entries;
     let lastReply = -1;
     entries.forEach((entry, index) => {
@@ -1442,9 +1418,13 @@ export class ConversationViewer implements Component {
       stretch = undefined;
       if (open === undefined) return;
       const only = open.entries[0];
-      if (open.entries.length === 1 && only?.kind === "normal-call") {
-        // A finished turn that made one ungrouped call folds that call's block to its own row; no turn
-        // is ever summarized as one tool.
+      if (
+        open.entries.length === 1 &&
+        only?.kind === "normal-call" &&
+        this.nestedCallsFor(only.call, resultFor(only.call, toolResults)).length === 0
+      ) {
+        // A finished turn that made one ungrouped call folds that call's block to its own row; a tool
+        // with nested calls stays whole so its trace remains visible.
         out.push({ kind: "compact-call", call: only.call, indent: only.indent });
         return;
       }
@@ -1563,11 +1543,11 @@ export class ConversationViewer implements Component {
   /**
    * A run of calls as one summary row: count and names in first-seen order, no timing of its own.
    * It stays on the neutral pending background - a group can mix outcomes, so no single status colour
-   * describes it. `state` carries the breakdown when the caller knows it (nested calls).
+   * describes it.
    */
-  private runSummaryText(calls: readonly { name: string }[], state = ""): string {
+  private runSummaryText(calls: readonly { name: string }[]): string {
     const names = plainText([...new Set(calls.map((call) => call.name))].join(", "));
-    return this.theme.bold(` ${calls.length} tools (${names})${state ? ` · ${state}` : ""} `);
+    return this.theme.bold(` ${calls.length} tools (${names}) `);
   }
 
   /** One eligible call as one status-colored row: no fill bars, no result, no padding of its own. */

@@ -671,6 +671,8 @@ export type WorkflowDetailRow =
   | ({ kind: "text"; text: string } & { nodeId?: string })
   | ({
       kind: "tool";
+      /** The row's own key, so a surface can toggle its expansion. */
+      id: string;
       tool: string;
       args?: Record<string, unknown>;
       details?: unknown;
@@ -852,6 +854,7 @@ function detailRowOf(item: WorkflowDisplayItem, headed: Set<string>, index: numb
   if (grouped && item.type === "activity")
     return {
       kind: "tool",
+      id: `tool-${index}`,
       tool: plainText(item.activity),
       args: item.args,
       ...(item.details === undefined ? {} : { details: item.details }),

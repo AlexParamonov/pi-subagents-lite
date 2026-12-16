@@ -171,6 +171,7 @@ function entryOf(row: WorkflowDetailRow, theme: Theme): TranscriptEntry {
         content: [
           {
             type: "toolCall",
+            id: row.id,
             name: row.tool,
             arguments: row.args,
             ...(row.details === undefined ? {} : { details: row.details }),

@@ -134,7 +134,7 @@ function callsOf(...calls: Array<{ id: string; name: string; args?: Record<strin
 }
 function resultOf(
   id: string,
-  opts: { name?: string; text?: string; isError?: boolean; durationMs?: number } = {},
+  opts: { name?: string; text?: string; isError?: boolean; durationMs?: number; details?: unknown } = {},
 ): TestMessage {
   return {
     role: "toolResult",
@@ -143,6 +143,7 @@ function resultOf(
     isError: opts.isError ?? false,
     content: [{ type: "text", text: opts.text ?? "" }],
     durationMs: opts.durationMs,
+    ...(opts.details === undefined ? {} : { details: opts.details }),
   };
 }
 function textOf(text: string): TestMessage {
@@ -644,7 +645,7 @@ describe("ConversationViewer compact tool calls", () => {
     expect(shown()).not.toContain(long);
   });
 
-  it("shows live codemode calls grouped or excluded, and a failure only when expanded", () => {
+  it("shows every nested tool call itself and toggles codemode's script by click", () => {
     const flag = { expanded: false };
     // The call is the newest turn's, so it keeps its block: the nested calls are what this pins.
     const viewer = openCompactView(
@@ -659,24 +660,47 @@ describe("ConversationViewer compact tool calls", () => {
       partialResult: {
         details: {
           calls: [
-            { name: "read", args: '{"path":"grouped-only"}', status: "ok" },
-            { name: "grep", args: '{"pattern":"grouped-only"}', status: "running" },
-            { name: "write", args: '{"path":"excluded-only"}', status: "running" },
+            { name: "read", args: '{"path":"read-path"}', status: "ok" },
+            { name: "grep", args: '{"pattern":"grep-pattern"}', status: "running" },
+            { name: "write", args: '{"path":"write-path"}', status: "running" },
             // pi truncates the preview it stores, so this call's args are no longer parseable JSON.
-            { name: "write", args: '{"path":"excluded-cut', status: "error", error: "fixture-nested-failure" },
+            { name: "write", args: '{"path":"write-cut', status: "error", error: "fixture-nested-failure" },
           ],
         },
       },
     });
 
     const shown = () => viewer.render(80).join("\n");
-    for (const token of ["read", "grep", "excluded-only", "excluded-cut"]) expect(shown()).toContain(token);
-    expect(groupedRow(viewer, "read", "grep")).toBeDefined();
-    expect(shown()).not.toContain("grouped-only");
+    expect(rowsWith(viewer, "tools (")).toHaveLength(0);
+    for (const token of ["read-path", "grep-pattern", "write-path", "write-cut"]) expect(shown()).toContain(token);
+    expect(shown()).not.toContain("return 1");
     expect(shown()).not.toContain("fixture-nested-failure");
 
-    flag.expanded = true;
+    expect(clickRow(viewer, "codemode")).toEqual({ handled: true });
+    expect(shown()).toContain("return 1");
     expect(shown()).toContain("fixture-nested-failure");
+    expect(shown()).toContain("read-path");
+
+    expect(clickRow(viewer, "codemode")).toEqual({ handled: true });
+    expect(shown()).not.toContain("return 1");
+    expect(shown()).not.toContain("fixture-nested-failure");
+    expect(shown()).toContain("read-path");
+  });
+
+  it("keeps a nested-call tool whole in a finished turn so its nested calls stay visible", () => {
+    const details = { calls: [{ name: "git", args: '{"op":"status"}', status: "ok" }] };
+    const viewer = openCompactView(
+      [
+        callsOf({ id: "code", name: "codemode", args: { code: "return 1" } }),
+        resultOf("code", { name: "codemode", details }),
+        textOf("fixture-reply"),
+      ],
+      { ungrouped: ["codemode"] },
+    );
+
+    expect(rowWith(viewer, 'op="status"')).toBeDefined();
+    expect(clickRow(viewer, "codemode")).toEqual({ handled: true });
+    expect(rowWith(viewer, "return 1")).toBeDefined();
   });
 
   it("maps a click to the frame it saw, after scrolling moved the grouped transcript", () => {

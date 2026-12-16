@@ -210,7 +210,7 @@ Every call row reads the way pi writes that tool: `bash` shows `$ <command>` and
 
 Everything above a visible model reply is a finished turn. A finished turn whose calls took more than one position collapses into one row such as `4 tools (bash, read, grep)`, ungrouped blocks included; click it to open that turn's layout beneath and click again to close. A one-call turn is left alone: a single tool is never summarized.
 
-A `codemode` call stays separate even if you remove it from `ungroupedTools`. It shows a live trace of its nested calls in the usual tool row format, such as `read package.json:1-12`. In compact mode, adjacent eligible nested calls group into a single row that counts running, failed, and cancelled calls; ungrouped calls show their own status icons. Expand `codemode` to see the script, individual calls, and any reported failure reasons.
+A `codemode` call stays separate even if you remove it from `ungroupedTools`. It shows a live trace of its nested calls, each on its own row in the usual tool row format, such as `read package.json:1-12`, with its own status icon. Adjacent nested calls are never summarized into a group row. Expand the tool to see the script, full nested-call arguments and any reported failure reasons; collapse it to hide the script and shrink those details again.
 
 ### Project-level config
 

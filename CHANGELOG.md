@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Nested tool calls render individually instead of as a grouped summary row, and any tool carrying nested calls toggles its code or arguments on click in sessions and workflow details.
 - `systemPromptMode` now defaults to `inherit`: a new install gives subagents the parent's system prompt instead of the minimal generic one.
   - Configs that already set a mode keep it. Toggle in `/agents` → Settings → System prompt → System prompt mode, where each mode is now described. See [System prompt mode](README.md#system-prompt-mode).
 - Details fold a finished turn into one row, leaving the turn in progress at full size. See `CONTEXT.md` → **Turn fold**.

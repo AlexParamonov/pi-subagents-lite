@@ -444,6 +444,35 @@ describe("a Workflow run's details", () => {
     await opened;
   });
 
+  it("shows nested calls individually and toggles a nested-call tool's code by click", async () => {
+    const calls = [
+      { name: "git", args: '{"op":"status"}', status: "ok", durationMs: 4 },
+      { name: "git", args: '{"op":"log","count":1}', status: "ok", durationMs: 2 },
+    ];
+    const code = "local log = Git.log(1)";
+    const opened = openRecordDetails(
+      uiWith(paint.theme),
+      liveRun([
+        { type: "node-status", node: "analysis", status: "completed" },
+        { type: "activity", node: "analysis", activity: "codemode", args: { code }, details: { calls } },
+      ]).record,
+    );
+
+    expect(rowsWith("tools (")).toHaveLength(0);
+    expect(rowsWith('op="status"')).toHaveLength(1);
+    expect(rowsWith('op="log"')).toHaveLength(1);
+    expect(shows(code)).toBe(false);
+
+    clickRowWith("codemode");
+    expect(shows(code)).toBe(true);
+    expect(rowsWith('op="status"')).toHaveLength(1);
+
+    clickRowWith("codemode");
+    expect(shows(code)).toBe(false);
+    expect(rowsWith('op="status"')).toHaveLength(1);
+    await opened;
+  });
+
   it("toggles a node from its own header, even when the node is still running", async () => {
     const opened = openRecordDetails(uiWith(paint.theme), liveRun().record);
     for (const token of SNAPSHOT_TOKENS) expect(shows(token), token).toBe(true);
