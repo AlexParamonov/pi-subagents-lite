@@ -172,6 +172,47 @@ describe("a tool's own result", () => {
     });
   });
 
+  it("keeps a running tool's nested calls current from tool_update frames", () => {
+    const view = new StreamView();
+    const running = { calls: [{ name: "Git.status", args: "{}", status: "running" }] };
+    const done = { calls: [{ name: "Git.status", args: "{}", status: "ok", durationMs: 4 }] };
+
+    view.apply(named("node_dispatched", "analysis"));
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_call",
+        detail: { tool: "codemode", tool_call_id: "t1" },
+      }),
+    );
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_update",
+        detail: { tool: "codemode", tool_call_id: "t1", details: running },
+      }),
+    );
+
+    expect(view.snapshot().find((item) => item.type === "activity")).toMatchObject({
+      activity: "codemode",
+      details: running,
+    });
+    expect(detailRows(view.snapshot()).find((row) => row.kind === "tool")).toMatchObject({
+      tool: "codemode",
+      details: running,
+    });
+
+    view.apply(
+      named("node_progress", "analysis", {
+        step: "tool_result",
+        detail: { tool: "codemode", tool_call_id: "t1", status: "ok", details: done },
+      }),
+    );
+    expect(view.snapshot().find((item) => item.type === "activity")).toMatchObject({
+      activity: "codemode",
+      status: "ok",
+      details: done,
+    });
+  });
+
   it("settles a call by the status the endpoint reports beside its result", () => {
     const view = new StreamView();
     view.apply(named("node_dispatched", "analysis"));

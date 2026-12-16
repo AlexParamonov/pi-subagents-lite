@@ -197,6 +197,21 @@ class NodeLines {
     });
   }
 
+  /** A `tool_update` frame refreshes the still-running call's details without settling it. */
+  updateCall(tool: string, callId: string | undefined, details: unknown): boolean {
+    const index = this.produced.findIndex(
+      (item) =>
+        item.type === "activity" &&
+        item.activity === tool &&
+        item.status === undefined &&
+        (callId === undefined || item.callId === callId),
+    );
+    if (index === -1) return false;
+    const call = this.produced[index] as ToolActivity;
+    this.produced[index] = { ...call, details };
+    return true;
+  }
+
   /** A result frame settles the first still-running call of that tool, or the one its id names. */
   settleCall(tool: string, callId: string | undefined, failed: boolean, details?: unknown): boolean {
     const index = this.produced.findIndex(
@@ -460,6 +475,12 @@ function applyProgress(lines: NodeLines, payload: Record<string, unknown> | null
     if (tool === undefined) return false;
     lines.showCall(tool, record(detail?.args), field(detail, "tool_call_id"), record(detail?.details) ?? undefined);
     return true;
+  }
+  if (step === "tool_update") {
+    const tool = field(detail, "tool");
+    const details = record(detail?.details);
+    if (tool === undefined || details === null) return false;
+    return lines.updateCall(tool, field(detail, "tool_call_id"), details);
   }
   if (step === "tool_result") {
     const tool = field(detail, "tool");
