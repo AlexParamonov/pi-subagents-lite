@@ -46,8 +46,6 @@ export type WorkflowCreate = { ok: true; workflowId: string } | { ok: false; err
 /** What a preview request leaves the caller: the endpoint's plan, or the reason there is none. */
 export type WorkflowPreview = { ok: true; plan: WorkflowPlan } | { ok: false; error: string };
 
-/** UTF-8 byte cap the endpoint enforces with a 422; checked before anything is sent. */
-const PROMPT_MAX_BYTES = 10_000;
 /** Deadline for one create, read or stop request. */
 const REQUEST_DEADLINE_MS = 10_000;
 /** Longest wait between two lifecycle events before reading GET to confirm the run. */
@@ -679,13 +677,9 @@ function succeeded(status: number): boolean {
   return status >= 200 && status < 300;
 }
 
-/** Why a prompt cannot be sent: the endpoint takes neither an empty one nor one over its byte cap. */
+/** Why a prompt cannot be sent: the endpoint takes no empty one. */
 function promptProblem(prompt: string): string | null {
   if (prompt.trim() === "") return "a workflow run needs a non-empty prompt";
-  const bytes = Buffer.byteLength(prompt, "utf8");
-  if (bytes > PROMPT_MAX_BYTES) {
-    return `the prompt is ${bytes} bytes and this endpoint accepts at most ${PROMPT_MAX_BYTES.toLocaleString("en-US")} of them`;
-  }
   return null;
 }
 

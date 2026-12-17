@@ -413,18 +413,9 @@ describe("create", () => {
     expect(server.requests).toEqual([]);
   });
 
-  it("rejects a prompt over the endpoint's byte cap before contacting it", async () => {
+  it("sends a long prompt to the endpoint unchanged", async () => {
     const server = await remote();
-
-    const run = await (await client(server.url)).create(request("é".repeat(5001)));
-
-    expect(error(run)).toContain("10,000");
-    expect(server.requests).toEqual([]);
-  });
-
-  it("accepts a prompt of exactly the byte cap", async () => {
-    const server = await remote();
-    const prompt = "é".repeat(5000);
+    const prompt = "é".repeat(5001);
 
     const run = await (await client(server.url)).create(request(prompt));
 

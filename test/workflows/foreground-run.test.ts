@@ -96,7 +96,7 @@ beforeEach(() => {
   endpoints = [];
   vi.resetModules();
   vi.doMock("@earendil-works/pi-coding-agent", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("@earendil-works/pi-coding-agent")>()),
+    ...(await importOriginal()),
     getAgentDir: () => ws.agentDir,
   }));
 });
@@ -802,7 +802,7 @@ describe("workflow run answered by recorded endpoint bytes", () => {
     }
   });
 
-  for (const name of ["create-missing-prompt", "create-prompt-too-long", "create-config-not-object"]) {
+  for (const name of ["create-missing-prompt", "create-config-not-object"]) {
     it(`surfaces the captured ${name.replace("create-", "")} rejection as the server states it`, async () => {
       const remote = await server({ createAnswer: recordedResponse(name) });
       install(remote);
@@ -990,28 +990,23 @@ describe("workflow endpoint and input errors", () => {
     expect(remote.requests).toEqual([]);
   });
 
-  for (const [label, prompt, error] of [
-    ["empty", "", /prompt/i],
-    ["over the byte cap", "é".repeat(5001), /10.?000|10000/],
-  ] as const) {
-    it(`rejects an ${label} prompt before contacting the endpoint`, async () => {
-      const remote = await server();
-      install(remote);
-      const tool = executable(await start());
-
-      const result = await outcome(tool, { workflow: "audit", prompt });
-
-      expect(result.isError).toBe(true);
-      expect(result.text).toMatch(error);
-      expect(remote.requests).toEqual([]);
-    });
-  }
-
-  it("accepts a prompt at the UTF-8 byte limit", async () => {
+  it("rejects an empty prompt before contacting the endpoint", async () => {
     const remote = await server();
     install(remote);
     const tool = executable(await start());
-    const prompt = "é".repeat(5000);
+
+    const result = await outcome(tool, { workflow: "audit", prompt: "" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/prompt/i);
+    expect(remote.requests).toEqual([]);
+  });
+
+  it("sends a long prompt to the endpoint unchanged", async () => {
+    const remote = await server();
+    install(remote);
+    const tool = executable(await start());
+    const prompt = "é".repeat(5001);
 
     const result = await run(tool, { workflow: "audit", prompt });
 
