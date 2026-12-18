@@ -12,6 +12,7 @@ import { SpawnCoordinator } from "./spawn/spawn-coordinator.ts";
 import { toolCallListener } from "./agents/tool-execution.ts";
 import { invalidateAgentRow, cleanupInvalidations } from "./ui/renderer.ts";
 import { registerAgentTool } from "./registration.ts";
+import { createSessionLiveness } from "./session-liveness.ts";
 import { registerWorkflowTool } from "./workflows/workflow-tool.ts";
 import { setWorkflowScanDirs, scanWorkflows } from "./workflows/workflow-registry.ts";
 import { workflowFolders } from "./workflows/workflow-discovery.ts";
@@ -199,6 +200,9 @@ export function createNavInputHandler(ctx: ExtensionContext): (data: string) => 
 }
 
 export function setupEventListeners(pi: ExtensionAPI): void {
+  // Reads the live manager, so a hold registered at session_start sees agents spawned later.
+  const sessionLiveness = createSessionLiveness(() => getManager()?.listAgents().some(isActiveRecord) ?? false);
+
   pi.on("tool_call", toolCallListener);
   pi.on("agent_settled", (event) => getCoordinator()?.onParentSettled(event.aborted));
 
@@ -224,6 +228,7 @@ export function setupEventListeners(pi: ExtensionAPI): void {
     }
     // Sync compact mode with initial tool expansion state
     getStore().notifyToolsExpanded(false);
+    sessionLiveness.register(ctx);
   });
 
   // Same as /agents → "Clear done", on every successful compaction of this (main) session,
@@ -244,6 +249,7 @@ export function setupEventListeners(pi: ExtensionAPI): void {
   });
 
   pi.on("session_shutdown", async (_event: unknown, ctx: ExtensionContext) => {
+    sessionLiveness.release(ctx);
     const currentManager = getManager();
     if (currentManager) {
       const active = currentManager.listAgents().filter(isActiveRecord);

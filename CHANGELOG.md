@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A background subagent keeps its session through an idle unload or a reload on hosts that expose the session liveness registry: the extension reports running and queued agents as background work and releases the report at shutdown.
 - The agent widget keeps every row on one terminal line, so a failed agent's multi-line error no longer paints over the rows below it.
 - A settled agent's card and details header keep the context percent captured at completion.
 - **Escape** closes details however they were opened, from the widget or `/agents`.
