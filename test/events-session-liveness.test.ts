@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { createMockExtensionAPI, fakeCtx, makeAgentRecord, type MockExtensionAPI } from "./fixtures.js";
 import { asExtensionAPI } from "./pi-boundaries.js";
+import { installEventsMocks } from "./events-mocks.js";
 import { installFakeHostRegistry, uninstallFakeHostRegistry, type FakeProvider } from "./session-liveness-host.js";
 
 const h = vi.hoisted(() => {
@@ -20,45 +21,10 @@ const h = vi.hoisted(() => {
   return { events, manager };
 });
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  getAgentDir: () => "/home/test/.pi/agent",
-}));
-
-vi.mock("../src/agents/agent-types.js", () => ({
-  getConfig: vi.fn(),
-  registerAgents: vi.fn(),
-  getAvailableTypes: vi.fn(() => []),
-  setAgentScanDirs: vi.fn(),
-  scanAndMerge: vi.fn().mockResolvedValue(new Map()),
-}));
-
-vi.mock("../src/agents/agent-manager.js", () => ({
-  AgentManager: class AgentManager {
-    setOnComplete(): void {}
-    setOnRecordTouched(): void {}
-  },
-}));
-
-vi.mock("../src/ui/agent-widget.js", () => ({
-  AgentWidget: class AgentWidget {},
-}));
-
-vi.mock("../src/spawn/spawn-coordinator.js", () => ({
-  SpawnCoordinator: class SpawnCoordinator {},
-}));
-
-vi.mock("../src/agents/tool-execution.js", () => ({
-  toolCallListener: vi.fn(),
-}));
-
-vi.mock("../src/registration.js", () => ({
-  registerAgentTool: vi.fn(),
-}));
-
-vi.mock("../src/shell.js", () => ({
-  getManager: vi.fn(() => h.manager),
-  getWidget: vi.fn(() => null),
-  getStore: vi.fn(() => ({
+const shellState = {
+  manager: h.manager,
+  widget: null as unknown,
+  store: {
     agent: { disableDefaultAgents: false },
     workflows: { enabled: false },
     setDeps: vi.fn(),
@@ -66,28 +32,10 @@ vi.mock("../src/shell.js", () => ({
     reload: vi.fn(),
     notifyToolsExpanded: vi.fn(),
     dispose: vi.fn(),
-  })),
-  getCoordinator: vi.fn(() => null),
-  getPiInstance: vi.fn(() => null),
-  getSessionCtx: vi.fn(() => ({})),
-  setSessionCtx: vi.fn(),
-  setManager: vi.fn(),
-  setWidget: vi.fn(),
-  setCoordinator: vi.fn(),
-}));
+  },
+};
 
-vi.mock("@earendil-works/pi-tui", () => ({
-  matchesKey: vi.fn(() => false),
-  isKeyRelease: vi.fn(() => false),
-  truncateToWidth: (text: string) => text,
-  Editor: class Editor {},
-  Container: class Container {},
-  Markdown: class Markdown {},
-  Spacer: class Spacer {},
-  Text: class Text {},
-  getKeybindings: () => ({ matches: () => false }),
-  visibleWidth: (text: string) => text.length,
-}));
+installEventsMocks({ shell: shellState });
 
 const { setupEventListeners } = await import("../src/events.js");
 
@@ -106,6 +54,8 @@ beforeEach(() => {
   h.events.length = 0;
   h.manager.listAgents.mockReturnValue([]);
   h.manager.dispose.mockClear();
+  shellState.manager = h.manager;
+  shellState.widget = null;
   providers = installFakeHostRegistry(() => h.events.push("release")).providers;
   api = createMockExtensionAPI();
   setupEventListeners(asExtensionAPI(api.api));

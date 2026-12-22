@@ -8,15 +8,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
-import type { AgentConfig } from "../src/agents/types.js";
 import type { AgentRecord } from "../src/types.js";
 import { makeAgentRecord } from "./fixtures.js";
 import { asAgentSession, asExtensionContext } from "./pi-boundaries.js";
-
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  getAgentDir: () => "/home/test/.pi/agent",
-}));
-import { createNavInputHandler } from "../src/events.js";
+import type { ConversationViewerOptions } from "../src/ui/conversation-viewer.js";
+import { installEventsMocks } from "./events-mocks.js";
 
 /* ------------------------------------------------------------------ */
 /*  Mock setup                                                        */
@@ -26,104 +22,9 @@ const mockMatchesKey = vi.fn<(data: string, keyId: KeyId) => boolean>();
 const mockKeybindingMatches = vi.fn<(data: string, id: string) => boolean>(() => false);
 const mockIsKeyRelease = vi.fn<(data: string) => boolean>(() => false);
 
-vi.mock("@earendil-works/pi-tui", () => ({
-  matchesKey: (data: string, keyId: KeyId) => mockMatchesKey(data, keyId),
-  isKeyRelease: (data: string) => mockIsKeyRelease(data),
-  truncateToWidth: (text: string, _width: number) => text,
-  Editor: class Editor {},
-  Container: class Container {},
-  Markdown: class Markdown {},
-  Spacer: class Spacer {},
-  Text: class Text {},
-  getKeybindings: () => ({ matches: (data: string, id: string) => mockKeybindingMatches(data, id) }),
-  visibleWidth: (text: string) => text.length,
-}));
-
-vi.mock("../src/agents/agent-types.js", () => ({
-  getConfig: (type: string) => ({
-    displayName: type.charAt(0).toUpperCase() + type.slice(1),
-    tools: [],
-    maxTurns: undefined,
-    thinkingLevel: undefined,
-  }),
-  registerAgents: vi.fn(),
-  getAvailableTypes: vi.fn(() => []),
-  setAgentScanDirs: vi.fn(),
-}));
-
-vi.mock("../src/agents/default-agents.js", () => ({
-  DEFAULT_AGENTS: new Map(),
-}));
-
-vi.mock("../src/agents/agent-discovery.js", () => ({
-  scanAgentFilesInDir: vi.fn(async () => new Map()),
-  mergeAgents: vi.fn((...maps: Map<string, AgentConfig>[]) => {
-    const merged = new Map<string, AgentConfig>();
-    for (const m of maps) for (const [k, v] of m) merged.set(k, v);
-    return merged;
-  }),
-}));
-
-vi.mock("../src/agents/agent-manager.js", () => ({
-  AgentManager: class AgentManager {
-    listAgents() {
-      return [];
-    }
-    getAgent() {
-      return undefined;
-    }
-    setConcurrency() {}
-    getTotalAgentCost() {
-      return 0;
-    }
-    setOnComplete() {}
-    dispose() {
-      return Promise.resolve();
-    }
-  },
-}));
-
-vi.mock("../src/ui/agent-widget.js", () => ({
-  AgentWidget: class AgentWidget {},
-}));
-
 /** Options of every ConversationViewer the entry points construct. Their rendering is
  * pinned in the viewer's own suite; here only what the composition root passes matters. */
-type ViewerArgs = ConstructorParameters<typeof import("../src/ui/conversation-viewer.js").ConversationViewer>;
-const viewerOptions: ViewerArgs[5][] = [];
-vi.mock("../src/ui/conversation-viewer.js", () => ({
-  ConversationViewer: class MockConversationViewer {
-    constructor(...args: ViewerArgs) {
-      viewerOptions.push(args[5]);
-    }
-    setModelDisplayStyle() {}
-  },
-}));
-
-vi.mock("../src/ui/result-viewer.js", () => ({
-  ResultViewer: class ResultViewer {},
-}));
-
-vi.mock("../src/spawn/spawn-coordinator.js", () => ({
-  SpawnCoordinator: class SpawnCoordinator {},
-}));
-
-vi.mock("../src/agents/tool-execution.js", () => ({
-  toolCallListener: vi.fn(),
-}));
-
-vi.mock("../src/registration.js", () => ({
-  registerAgentTool: vi.fn(),
-}));
-
-vi.mock("../src/ui/format.js", () => ({
-  formatMs: vi.fn(() => "0s"),
-  buildStatsParts: vi.fn(() => []),
-  getDisplayName: vi.fn((type: string) => type),
-  recordDisplayName: vi.fn((record: AgentRecord, name: string) =>
-    record.workflow ? `${record.workflow.name} workflow` : name,
-  ),
-}));
+const viewerOptions: ConversationViewerOptions[] = [];
 
 const mockManager = {
   listAgents: vi.fn(() => []),
@@ -150,18 +51,33 @@ const mockStore = {
   agent: { compactToolCalls: false, ungroupedTools: [] as string[], modelDisplayStyle: "id" as const },
 };
 
-vi.mock("../src/shell.js", () => ({
-  getManager: () => mockManager,
-  getWidget: () => mockWidget,
-  getStore: () => mockStore,
-  getCoordinator: () => ({}),
-  getPiInstance: () => ({}),
-  getSessionCtx: () => ({}),
-  setSessionCtx: vi.fn(),
-  setManager: vi.fn(),
-  setWidget: vi.fn(),
-  setCoordinator: vi.fn(),
-}));
+const shellState = {
+  manager: mockManager,
+  widget: mockWidget,
+  store: mockStore,
+  coordinator: {},
+  pi: {},
+};
+
+installEventsMocks({
+  shell: shellState,
+  piTui: {
+    matchesKey: (data, keyId) => mockMatchesKey(data, keyId),
+    isKeyRelease: (data) => mockIsKeyRelease(data),
+    keybindingMatches: (data, id) => mockKeybindingMatches(data, id),
+  },
+  agentTypes: {
+    getConfig: (type: string) => ({
+      displayName: type.charAt(0).toUpperCase() + type.slice(1),
+      tools: [],
+      maxTurns: undefined,
+      thinkingLevel: undefined,
+    }),
+  },
+  onViewerOptions: (options) => viewerOptions.push(options),
+});
+
+const { createNavInputHandler } = await import("../src/events.js");
 
 /* ------------------------------------------------------------------ */
 /*  Tests                                                             */

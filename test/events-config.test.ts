@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { join } from "node:path";
 import { asExtensionContext } from "./pi-boundaries.js";
+import { installEventsMocks } from "./events-mocks.js";
 
 const mockSetAgentScanDirs = vi.fn();
 const mockSetProjectDir = vi.fn();
@@ -17,104 +18,24 @@ const mockSetProjectDir = vi.fn();
 const MOCK_AGENT_DIR = "C:\\Users\\Pi User\\.pi\\agent";
 const MOCK_CWD = "C:\\project";
 
-vi.mock("@earendil-works/pi-coding-agent", () => ({
-  getAgentDir: () => MOCK_AGENT_DIR,
-}));
-
-vi.mock("../src/agents/agent-types.js", () => ({
-  getConfig: vi.fn(),
-  registerAgents: vi.fn(),
-  getAvailableTypes: vi.fn(() => []),
-  setAgentScanDirs: mockSetAgentScanDirs,
-  scanAndMerge: vi.fn().mockResolvedValue(new Map()),
-}));
-
-vi.mock("../src/agents/default-agents.js", () => ({
-  DEFAULT_AGENTS: new Map(),
-}));
-
-vi.mock("../src/agents/agent-discovery.js", () => ({
-  scanAgentFilesInDir: vi.fn().mockResolvedValue(new Map()),
-  mergeAgents: vi.fn(),
-}));
-
-vi.mock("../src/agents/agent-manager.js", () => ({
-  AgentManager: class AgentManager {
-    setOnComplete(): void {}
-    setOnRecordTouched(): void {}
-  },
-}));
-
-vi.mock("../src/ui/agent-widget.js", () => ({
-  AgentWidget: class AgentWidget {},
-}));
-
-vi.mock("../src/ui/result-viewer.js", () => ({
-  ResultViewer: class ResultViewer {},
-}));
-
-vi.mock("../src/spawn/spawn-coordinator.js", () => ({
-  SpawnCoordinator: class SpawnCoordinator {},
-}));
-
-vi.mock("../src/agents/tool-execution.js", () => ({
-  toolCallListener: vi.fn(),
-}));
-
-vi.mock("../src/registration.js", () => ({
-  registerAgentTool: vi.fn(),
-}));
-
-vi.mock("../src/ui/format.js", () => ({
-  formatMs: vi.fn(() => "0s"),
-  buildStatsParts: vi.fn(() => []),
-  getDisplayName: vi.fn((type: string) => type),
-}));
-
-vi.mock("../src/ui/menu/menus.js", () => ({
-  buildAgentsMenu: vi.fn(() => null),
-  buildAgentSpawnMenu: vi.fn(() => null),
-  buildAgentRunningMenu: vi.fn(() => null),
-  buildAgentConcurrencyMenu: vi.fn(() => null),
-  buildAgentDebugMenu: vi.fn(() => null),
-  buildAgentModelSettingsMenu: vi.fn(() => null),
-  buildAgentSpawnWizardMenu: vi.fn(() => null),
-  buildAgentSystemPromptMenu: vi.fn(() => null),
-  buildAgentWidgetSettingsMenu: vi.fn(() => null),
-}));
-
-vi.mock("../src/shell.js", () => ({
-  getManager: vi.fn(() => null),
-  getWidget: vi.fn(() => null),
-  getStore: vi.fn(() => ({
+const shellState = {
+  manager: null as unknown,
+  widget: null as unknown,
+  store: {
     agent: { disableDefaultAgents: false },
     setDeps: vi.fn(),
     setProjectDir: mockSetProjectDir,
     reload: vi.fn(),
     notifyToolsExpanded: vi.fn(),
     dispose: vi.fn(),
-  })),
-  getCoordinator: vi.fn(() => null),
-  getPiInstance: vi.fn(() => null),
-  getSessionCtx: vi.fn(() => ({})),
-  setSessionCtx: vi.fn(),
-  setManager: vi.fn(),
-  setWidget: vi.fn(),
-  setCoordinator: vi.fn(),
-}));
+  },
+};
 
-vi.mock("@earendil-works/pi-tui", () => ({
-  matchesKey: vi.fn(() => false),
-  isKeyRelease: vi.fn(() => false),
-  truncateToWidth: (text: string, _width: number) => text,
-  Editor: class Editor {},
-  Container: class Container {},
-  Markdown: class Markdown {},
-  Spacer: class Spacer {},
-  Text: class Text {},
-  getKeybindings: () => ({ matches: () => false }),
-  visibleWidth: (text: string) => text.length,
-}));
+installEventsMocks({
+  agentDir: MOCK_AGENT_DIR,
+  agentTypes: { setAgentScanDirs: mockSetAgentScanDirs },
+  shell: shellState,
+});
 
 // Import after mocks
 const { scanAndRegisterAgents, loadConfigAndRegisterAgents } = await import("../src/events.js");
@@ -122,6 +43,9 @@ const { scanAndRegisterAgents, loadConfigAndRegisterAgents } = await import("../
 describe("events.ts session config loading", () => {
   beforeEach(() => {
     mockSetAgentScanDirs.mockClear();
+    mockSetProjectDir.mockClear();
+    shellState.manager = null;
+    shellState.widget = null;
   });
 
   it("uses getAgentDir() (not $HOME) for the user dir and loads project dirs when trusted", async () => {

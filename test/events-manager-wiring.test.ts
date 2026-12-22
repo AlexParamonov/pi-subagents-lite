@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import type { AgentRecord } from "../src/types.js";
+import { installEventsMocks } from "./events-mocks.js";
 
 const invalidateAgentRow = vi.fn();
 const ensureTimer = vi.fn();
@@ -19,57 +20,28 @@ const wired: {
   touched?: (record: AgentRecord) => void;
 } = {};
 
-vi.mock("../src/agents/agent-manager.js", () => ({
-  AgentManager: class FakeAgentManager {
-    constructor(_unused: unknown, _concurrency: unknown, onStart: (record: AgentRecord) => void) {
-      wired.start = onStart;
-    }
-    setOnComplete(cb: (record: AgentRecord) => void): void {
-      wired.complete = cb;
-    }
-    setOnRecordTouched(cb: (record: AgentRecord) => void): void {
-      wired.touched = cb;
-    }
+const shellState = {
+  manager: null as unknown,
+  widget: { ensureTimer, update },
+  store: { agent: { disableDefaultAgents: false }, concurrency: 2, setDeps: vi.fn() },
+};
+
+installEventsMocks({
+  shell: shellState,
+  agentManager: {
+    onStart: (start) => {
+      wired.start = start;
+    },
+    onSetOnComplete: (complete) => {
+      wired.complete = complete;
+    },
+    onSetOnRecordTouched: (touched) => {
+      wired.touched = touched;
+    },
   },
-}));
-
-vi.mock("../src/spawn/spawn-coordinator.js", () => ({
-  SpawnCoordinator: class FakeSpawnCoordinator {
-    onAgentComplete(record: AgentRecord): void {
-      onAgentComplete(record);
-    }
-  },
-}));
-
-vi.mock("../src/ui/agent-widget.js", () => ({
-  AgentWidget: class FakeAgentWidget {},
-}));
-
-vi.mock("../src/ui/renderer.js", () => ({
-  invalidateAgentRow: (agentId: string) => invalidateAgentRow(agentId),
-  cleanupInvalidations: vi.fn(),
-}));
-
-vi.mock("../src/shell.js", () => ({
-  getManager: vi.fn(() => null),
-  getWidget: vi.fn(() => ({ ensureTimer, update })),
-  getStore: vi.fn(() => ({ agent: { disableDefaultAgents: false }, concurrency: 2, setDeps: vi.fn() })),
-  getCoordinator: vi.fn(() => null),
-  getPiInstance: vi.fn(() => null),
-  getSessionCtx: vi.fn(() => ({})),
-  setSessionCtx: vi.fn(),
-  setManager: vi.fn(),
-  setWidget: vi.fn(),
-  setCoordinator: vi.fn(),
-}));
-
-vi.mock("../src/agents/tool-execution.js", () => ({
-  toolCallListener: vi.fn(),
-}));
-
-vi.mock("../src/registration.js", () => ({
-  registerAgentTool: vi.fn(),
-}));
+  spawnCoordinator: { onAgentComplete: (record) => onAgentComplete(record) },
+  invalidateAgentRow: (agentId) => invalidateAgentRow(agentId),
+});
 
 const { ensureManagerAndWidget } = await import("../src/events.js");
 
@@ -84,6 +56,7 @@ describe("the session's manager wiring", () => {
     delete wired.start;
     delete wired.complete;
     delete wired.touched;
+    shellState.manager = null;
     ensureManagerAndWidget();
   });
 
