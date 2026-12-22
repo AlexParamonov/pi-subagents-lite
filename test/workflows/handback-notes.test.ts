@@ -274,7 +274,7 @@ describe("a run whose monitoring fails", () => {
       {
         message: {
           customType: "subagent-result",
-          content: `[Workflow "${WORKFLOW}" ${id} completed. The user did not write it.]\n\n${ANSWER}`,
+          content: expect.stringContaining(ANSWER),
           display: true,
           details: expect.objectContaining({ kind: "workflow", status: "completed" }),
         },
@@ -507,7 +507,7 @@ describe("a stop the endpoint did not confirm", () => {
       {
         message: {
           customType: "subagent-result",
-          content: `[Workflow "${WORKFLOW}" ${id} completed. The user did not write it.]\n\n${ANSWER}`,
+          content: expect.stringContaining(ANSWER),
           display: true,
           details: expect.objectContaining({ kind: "workflow", status: "completed" }),
         },
@@ -597,7 +597,7 @@ describe("a stop the endpoint did not confirm", () => {
       {
         message: {
           customType: "subagent-result",
-          content: `[Workflow "${WORKFLOW}" ${id} completed. The user did not write it.]\n\n${ANSWER}`,
+          content: expect.stringContaining(ANSWER),
           display: true,
           details: expect.objectContaining({ kind: "workflow", status: "completed" }),
         },

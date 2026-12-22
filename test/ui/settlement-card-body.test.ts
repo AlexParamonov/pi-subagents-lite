@@ -12,13 +12,12 @@ import { defaultTheme } from "../mock-utils.js";
 import { renderSubagentResult } from "../../src/ui/renderer.js";
 
 const WIDTH = 60;
-const ENVELOPE = '[Subagent "builder" a1b2c3d4 completed. The user did not write it.]';
 
 /** The card's rows for a settlement message, trimmed of their trailing fill. */
 function card(body: string): string {
   const component = renderSubagentResult(
     {
-      content: `${ENVELOPE}\n\n${body}`,
+      content: body,
       details: { type: "builder", status: "completed", description: "audit the diff", turnCount: 3 },
     },
     { expanded: true },

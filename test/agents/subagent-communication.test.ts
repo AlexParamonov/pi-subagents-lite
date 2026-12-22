@@ -85,9 +85,9 @@ describe("subagent communication tools", () => {
 
     expect(mocks.sendMessage).toHaveBeenCalledOnce();
     const [payload, delivery] = mocks.sendMessage.mock.calls[0]!;
-    expect(payload.content).toBe(
-      '[Message from Subagent "test-session". The user did not write it.]:\n\nNeed guidance',
-    );
+    expect(payload.content).toContain("Need guidance");
+    expect(payload.content).toContain("test-session");
+    expect(payload.content).toMatch(/user did not write it/i);
     expect(delivery).toMatchObject({ deliverAs: "steer", triggerTurn: true });
     expect(result.isError).toBeUndefined();
     expect(mocks.steer).not.toHaveBeenCalled();
@@ -155,10 +155,10 @@ describe("subagent communication tools", () => {
     const target = makeAgentRecord({ id: "abc123de-4000-400" });
     mocks.matchAgents.mockReturnValue([target]);
     const result = await message({ agent_id: "abc123de", message: " Review tests " });
-    expect(mocks.steer).toHaveBeenCalledExactlyOnceWith(
-      target.id,
-      '[Message from agent "test-session". The user did not write it.]:\n\nReview tests',
-    );
+    expect(mocks.steer).toHaveBeenCalledExactlyOnceWith(target.id, expect.stringContaining("Review tests"));
+    const delivered = mocks.steer.mock.calls[0]?.[1];
+    expect(delivered).toContain("test-session");
+    expect(delivered).toMatch(/user did not write it/i);
     expect(result.isError).toBeUndefined();
     expect(mocks.sendMessage).not.toHaveBeenCalled();
   });

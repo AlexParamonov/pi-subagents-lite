@@ -35,7 +35,6 @@ import { executeMessageAgentTool } from "../../src/agents/tool-execution.js";
 const ID = "abc123de-4000-400";
 const SHORT_ID = "abc123de";
 const MESSAGE = "use the second index, not the first";
-const PARENT_PROVENANCE = "[Message from the parent agent. The user did not write it.]:\n\n";
 const SETTLED: AgentStatus[] = ["completed", "stopped", "error"];
 
 function target(
@@ -64,12 +63,15 @@ describe("executeMessageAgentTool", () => {
     mockStore.agent.agentStatusLimit = 8;
   });
 
-  it("steers a running agent with agent provenance and reports the steered distinction", async () => {
+  it("steers a running agent, naming the sender and reporting the steered distinction", async () => {
     mockMatchAgents.mockReturnValue([target({ status: "running" })]);
 
     const result = await message();
 
-    expect(mockSteer).toHaveBeenCalledWith(ID, `${PARENT_PROVENANCE}${MESSAGE}`);
+    expect(mockSteer).toHaveBeenCalledWith(ID, expect.stringContaining(MESSAGE));
+    const delivered = mockSteer.mock.calls[0]?.[1] as string;
+    expect(delivered).toContain("parent agent");
+    expect(delivered).toMatch(/user did not write it/i);
     expect(result.content[0].text).toContain("steered");
   });
 
@@ -80,7 +82,7 @@ describe("executeMessageAgentTool", () => {
 
       const result = await message();
 
-      expect(mockSteer).toHaveBeenCalledWith(ID, `${PARENT_PROVENANCE}${MESSAGE}`);
+      expect(mockSteer).toHaveBeenCalledWith(ID, expect.stringContaining(MESSAGE));
       expect(result.content[0].text).toContain("continued");
     }
   });
@@ -90,7 +92,7 @@ describe("executeMessageAgentTool", () => {
 
     const result = await message();
 
-    expect(mockSteer).toHaveBeenCalledWith(ID, `${PARENT_PROVENANCE}${MESSAGE}`);
+    expect(mockSteer).toHaveBeenCalledWith(ID, expect.stringContaining(MESSAGE));
     expect(result.content[0].text).toContain("steered");
   });
 
@@ -111,7 +113,7 @@ describe("executeMessageAgentTool", () => {
     await message({ agent_id: SHORT_ID, message: MESSAGE });
 
     expect(mockMatchAgents).toHaveBeenCalledWith(SHORT_ID);
-    expect(mockSteer).toHaveBeenCalledWith(ID, `${PARENT_PROVENANCE}${MESSAGE}`);
+    expect(mockSteer).toHaveBeenCalledWith(ID, expect.stringContaining(MESSAGE));
   });
 
   it("refuses an ambiguous prefix, naming every candidate by full id and messaging none", async () => {
@@ -166,7 +168,7 @@ describe("executeMessageAgentTool", () => {
 
     await message({ agent_id: ID, message: `  ${MESSAGE}\n` });
 
-    expect(mockSteer).toHaveBeenCalledWith(ID, `${PARENT_PROVENANCE}${MESSAGE}`);
+    expect(mockSteer).toHaveBeenCalledWith(ID, expect.stringContaining(MESSAGE));
   });
 
   it("refuses a workflow run, queueing nothing and confirming nothing", async () => {

@@ -85,7 +85,6 @@ vi.mock("../../src/ui/format.js", async (importOriginal) => {
 
 // Import after mocks are set up
 import type { AgentLifecycle, AgentRecord } from "../../src/types.js";
-import { SHORT_ID_LENGTH } from "../../src/types.js";
 import { buildAgentDetails, formatResultContent } from "../../src/record-result.js";
 import { fakeCtx, fakePi, makeAgentRecord } from "../fixtures.js";
 import { AgentManager } from "../../src/agents/agent-manager.js";
@@ -137,10 +136,7 @@ describe("renderSubagentResult — completion visibility", () => {
 /*  Completion-card reply previews                                    */
 /* ------------------------------------------------------------------ */
 
-/**
- * A settled background agent's nudge exactly as emitIndividualNudge sends it: the envelope line over
- * formatResultContent output, details from buildAgentDetails.
- */
+/** A settled background agent's settlement body and details. */
 function nudge(
   result: string,
   lifecycle: Partial<AgentLifecycle>,
@@ -157,9 +153,7 @@ function nudge(
     lifecycle: { startedAt: 1000, started: true, ...lifecycle },
   });
   return {
-    content:
-      `[Subagent "${record.display.type}" ${record.id.slice(0, SHORT_ID_LENGTH)} ${record.lifecycle.status}. The user did not write it.]\n\n` +
-      formatResultContent(record),
+    content: formatResultContent(record),
     details: buildAgentDetails(record, { includeStats: true, includeStatus: true }),
   };
 }
@@ -231,10 +225,7 @@ describe("renderSubagentResult — collapsed reply preview row", () => {
 /*  The card a settlement message with no usage accounting gets        */
 /* ------------------------------------------------------------------ */
 
-/**
- * A Workflow run's settlement message exactly as the Nudge batch sends it: the run's own header over
- * the one text it published, details from the snapshot built without stats.
- */
+/** A Workflow run's published settlement body and stats-less details. */
 function workflowNudge(status: AgentLifecycle["status"], text = "two findings, one nit") {
   const record = makeAgentRecord({
     id: "aaaaaaaa1111",
@@ -244,7 +235,7 @@ function workflowNudge(status: AgentLifecycle["status"], text = "two findings, o
     workflow: { name: "audit", prompt: "audit the diff", remoteId: "wf-1", progress: [] },
   });
   return {
-    content: `[Workflow "audit" ${record.id.slice(0, SHORT_ID_LENGTH)} ${status}. The user did not write it.]\n\n${text}`,
+    content: text,
     details: { ...buildAgentDetails(record, { includeStatus: true, includeStats: false }), kind: "workflow" },
   };
 }
