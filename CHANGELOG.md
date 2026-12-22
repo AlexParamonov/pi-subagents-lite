@@ -9,24 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `AgentStatus` and `MessageAgent`'s unknown-agent report list one agent per line, each with its `description` and `worktree_path`.
-- Processes a subagent leaves running are stopped when its run ends and again when its session is disposed. `server &`, `nohup x &` and `setsid x` outlive a `bash` call, so they are found by the `PI_SESSION_ID` in their environment (`/proc` on Linux, `ps axeww` on macOS and BSD), sent SIGTERM, and SIGKILLed after 1.5 s. Windows and other platforms without a supported process-environment reader are not covered, and processes that clear their environment or belong to another user are not found.
+- `AgentStatus` and `MessageAgent`'s unknown-agent report list one agent per line, with `description`, `worktree_path`, and a workflow `branch` when set.
+- Processes a subagent's `bash` calls leave running are stopped when its run ends and again when its session is disposed. See [Agent tools](README.md#agent-tools).
 
 ### Changed
 
-- `MessageAgent` deliveries and agent/workflow completion notifications now name their sender and state that the user did not write them, so a model cannot mistake agent-written or automated text for user input. Human steering from the conversation viewer and `/agents` menu is unchanged.
-- Agent and Workflow details share the compact-tool-calls preferences and one normalized tool-call rendering path; nested calls render individually instead of as a grouped summary row, update live while a tool is still running, and any tool carrying nested calls toggles its code or arguments on click.
+- `MessageAgent` deliveries and Subagent/Workflow completion notifications now name their source and state the user did not write them.
+- Agent and Workflow details follow the **Compact tool calls** and **Ungrouped tools** settings.
+- Nested tool calls render individually, update live while a tool runs, and toggle their code or arguments on click.
 - `systemPromptMode` now defaults to `inherit`: a new install gives subagents the parent's system prompt instead of the minimal generic one.
   - Configs that already set a mode keep it. Toggle in `/agents` → Settings → System prompt → System prompt mode, where each mode is now described. See [System prompt mode](README.md#system-prompt-mode).
 - Details fold a finished turn into one row, leaving the turn in progress at full size. See `CONTEXT.md` → **Turn fold**.
-- With **Compact tool calls** on, a click folds summary and header rows instead of an individual call. With it off, a click still folds that one call.
+- With **Compact tool calls** on, a click opens or folds a run summary, finished turn, or node header; ungrouped calls still toggle their arguments. With it off, a click toggles any settled call.
 - The details header shows the same fields as the Agent card, filtered by the card's visibility.
-- An expanded `Agent` card and a settled completion card render the answer as Markdown.
+- An expanded `Agent` card and an expanded completion card render the answer as Markdown.
 
 ### Fixed
 
-- A Subagent that finishes with no text output now reports `The subagent finished with no text output.` in its foreground result and completion notification instead of an empty body.
-- A background subagent keeps its session through an idle unload or a reload on hosts that expose the session liveness registry: the extension reports running and queued agents as background work and releases the report at shutdown.
+- A Subagent that finishes with no text output now reports `The subagent finished with no text output.` in its result and completion notification.
+- A running or queued agent keeps its session through an idle unload or reload on hosts with the session liveness registry.
 - The agent widget keeps every row on one terminal line, so a failed agent's multi-line error no longer paints over the rows below it.
 - A settled agent's card and details header keep the context percent captured at completion.
 - **Escape** closes details however they were opened, from the widget or `/agents`.
