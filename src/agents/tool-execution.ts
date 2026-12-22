@@ -13,6 +13,7 @@ import type { SubagentAgentManager } from "./subagent-context.ts";
 import { isActiveRecord, SHORT_ID_LENGTH, type AgentRecord, type ThinkingLevel } from "../types.ts";
 import type { AgentConfig } from "./types.ts";
 import { getAgentConfig, resolveTypeOrDiscover } from "./agent-types.ts";
+import { formatAgentMessage, PARENT_AGENT_SENDER } from "./message-provenance.ts";
 import { buildAgentDetails, formatResultContent } from "../record-result.ts";
 import { computeSpawnTarget, surfaceSpawnTargetWarnings } from "../spawn/spawn-target.ts";
 
@@ -304,6 +305,7 @@ export async function executeMessageAgentTool(
   _ctx: ExtensionContext,
   managerOverride?: SubagentAgentManager,
   agentStatusLimit?: number,
+  sender = PARENT_AGENT_SENDER,
 ): Promise<any> {
   const text = (params.message as string | undefined)?.trim() ?? "";
   if (!text) throw new Error("message is required");
@@ -326,7 +328,7 @@ export async function executeMessageAgentTool(
     );
   }
 
-  if (!(await manager.steer(record.id, text))) {
+  if (!(await manager.steer(record.id, formatAgentMessage(sender, text)))) {
     throw new Error(
       `Failed to send message to agent ${shortId(record)}. ` +
         `It may still be settling or its concurrency slot is full. Try again.`,

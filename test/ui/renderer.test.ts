@@ -158,7 +158,7 @@ function nudge(
   });
   return {
     content:
-      `[Subagent "${record.display.type}" ${record.id.slice(0, SHORT_ID_LENGTH)} ${record.lifecycle.status}]\n\n` +
+      `[Subagent "${record.display.type}" ${record.id.slice(0, SHORT_ID_LENGTH)} ${record.lifecycle.status}. The user did not write it.]\n\n` +
       formatResultContent(record),
     details: buildAgentDetails(record, { includeStats: true, includeStatus: true }),
   };
@@ -244,7 +244,7 @@ function workflowNudge(status: AgentLifecycle["status"], text = "two findings, o
     workflow: { name: "audit", prompt: "audit the diff", remoteId: "wf-1", progress: [] },
   });
   return {
-    content: `[Workflow "audit" ${record.id.slice(0, SHORT_ID_LENGTH)} ${status}]\n\n${text}`,
+    content: `[Workflow "audit" ${record.id.slice(0, SHORT_ID_LENGTH)} ${status}. The user did not write it.]\n\n${text}`,
     details: { ...buildAgentDetails(record, { includeStatus: true, includeStats: false }), kind: "workflow" },
   };
 }

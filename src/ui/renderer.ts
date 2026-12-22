@@ -8,6 +8,7 @@ import { Box, Container, Markdown, Spacer, Text, TruncatedText, type Component }
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import type { TextContent, ImageContent } from "@earendil-works/pi-ai";
 import type { SubagentMessageDetails } from "../agents/parent-message.ts";
+import { agentMessageHeader } from "../agents/message-provenance.ts";
 import type { Theme, ToolBg } from "./types.ts";
 import {
   buildStatsParts,
@@ -220,7 +221,8 @@ export function renderSubagentMessage(
           .map((part) => part.text)
           .join("\n");
   const sender = message.details?.sender;
-  const header = sender ? `[Subagent "${sender}" message]\n\n` : "";
+  const header = sender ? `${agentMessageHeader(`Subagent "${sender}"`)}\n\n` : "";
+  const legacyHeader = sender ? `[Subagent "${sender}" message]\n\n` : "";
   const type = message.details?.type ?? "";
   const description = message.details?.description ?? sender ?? "";
   const name = getDisplayName(type, type || "Agent");
@@ -236,7 +238,12 @@ export function renderSubagentMessage(
     theme,
     modelDisplayStyle,
   );
-  const body = header && text.startsWith(header) ? text.slice(header.length) : text;
+  const body =
+    header && text.startsWith(header)
+      ? text.slice(header.length)
+      : legacyHeader && text.startsWith(legacyHeader)
+        ? text.slice(legacyHeader.length)
+        : text;
   const stats = message.details?.turnCount != null ? buildStatsLine(message.details, theme, showCost) : "";
   const metadata = [tag && theme.fg("dim", tag), stats].filter(Boolean).join("·");
   const heading = [title, metadata && `  ${metadata}`, description && `  ${theme.fg("text", description)}`]

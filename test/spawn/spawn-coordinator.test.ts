@@ -410,7 +410,9 @@ describe("SpawnCoordinator", () => {
       // The nudge message we send the user IS the observable outcome.
       const content = mockPi.sendMessage.mock.calls[0][0].content as string;
       // Header (status) and result content still present; error text appended
-      expect(content).toBe('[Subagent "builder" agent-0 error]\n\ndone\n\nError: model failed to load');
+      expect(content).toBe(
+        '[Subagent "builder" agent-0 error. The user did not write it.]\n\ndone\n\nError: model failed to load',
+      );
     });
 
     it("keeps the nudge unchanged for non-error completions", async () => {
@@ -431,7 +433,7 @@ describe("SpawnCoordinator", () => {
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
       // The nudge message we send the user IS the observable outcome.
       const content = mockPi.sendMessage.mock.calls[0][0].content as string;
-      expect(content).toBe('[Subagent "builder" agent-0 completed]\n\ndone');
+      expect(content).toBe('[Subagent "builder" agent-0 completed. The user did not write it.]\n\ndone');
     });
 
     it("keeps the nudge text byte for byte for a note-bearing stop", async () => {
@@ -453,7 +455,7 @@ describe("SpawnCoordinator", () => {
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
       const content = mockPi.sendMessage.mock.calls[0][0].content as string;
       expect(content).toBe(
-        '[Subagent "builder" agent-0 stopped]\n\ndone' +
+        '[Subagent "builder" agent-0 stopped. The user did not write it.]\n\ndone' +
           " (STOPPED BY THE USER before completion — output is partial; the task was NOT finished)",
       );
     });
@@ -545,7 +547,7 @@ describe("SpawnCoordinator", () => {
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
       expect(mockPi.sendMessage.mock.calls[0][0]).toEqual({
         customType: "subagent-result",
-        content: `[Workflow "audit" ${record.id.slice(0, 8)} completed]\n\nThe declared output`,
+        content: `[Workflow "audit" ${record.id.slice(0, 8)} completed. The user did not write it.]\n\nThe declared output`,
         display: true,
         details: expect.objectContaining({ kind: "workflow", status: "completed" }),
       });
@@ -581,7 +583,9 @@ describe("SpawnCoordinator", () => {
       vi.advanceTimersByTime(200);
 
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
-      expect(mockPi.sendMessage.mock.calls[0][0].content).toBe('[Subagent "builder" agent-0 completed]\n\ndone');
+      expect(mockPi.sendMessage.mock.calls[0][0].content).toBe(
+        '[Subagent "builder" agent-0 completed. The user did not write it.]\n\ndone',
+      );
     });
 
     it("delivers a Workflow settlement its record no longer holds", () => {
@@ -616,7 +620,7 @@ describe("SpawnCoordinator", () => {
 
       expect(mockPi.sendMessage).toHaveBeenCalledTimes(1);
       expect(mockPi.sendMessage.mock.calls[0][0].content).toBe(
-        '[Subagent "builder" agent-0 stopped]\n\nthe continued answer' +
+        '[Subagent "builder" agent-0 stopped. The user did not write it.]\n\nthe continued answer' +
           " (STOPPED BY YOU before completion — output is partial; the task was NOT finished)",
       );
     });
@@ -1033,7 +1037,7 @@ describe("SpawnCoordinator", () => {
         // The nudge message header mirrors the lifecycle status — the message IS the outcome.
         const content = mockPi.sendMessage.mock.calls[0][0].content;
         const shortId = result.agentId.slice(0, 8);
-        expect(content).toContain(`[Subagent "builder" ${shortId} ${expected}]`);
+        expect(content).toContain(`[Subagent "builder" ${shortId} ${expected}. The user did not write it.]`);
       }
     });
   });

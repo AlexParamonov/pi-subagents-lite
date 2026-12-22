@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `MessageAgent` deliveries and agent/workflow completion notifications now name their sender and state that the user did not write them, so a model cannot mistake agent-written or automated text for user input. Human steering from the conversation viewer and `/agents` menu is unchanged.
 - Agent and Workflow details share the compact-tool-calls preferences and one normalized tool-call rendering path; nested calls render individually instead of as a grouped summary row, update live while a tool is still running, and any tool carrying nested calls toggles its code or arguments on click.
 - `systemPromptMode` now defaults to `inherit`: a new install gives subagents the parent's system prompt instead of the minimal generic one.
   - Configs that already set a mode keep it. Toggle in `/agents` → Settings → System prompt → System prompt mode, where each mode is now described. See [System prompt mode](README.md#system-prompt-mode).

@@ -5,6 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { AgentRecord, AgentStatus, LiveView, SpawnConfig, ToolActivity } from "../types.ts";
 import type { AgentManager, SpawnOptions } from "../agents/agent-manager.ts";
 import { buildAgentDetails, formatResultContent } from "../record-result.ts";
+import { NOT_WRITTEN_BY_USER } from "../agents/message-provenance.ts";
 
 /**
  * spawn-coordinator.ts — Spawn-and-track coordination for subagents.
@@ -353,7 +354,7 @@ export class SpawnCoordinator {
       kind,
       label,
       status,
-      content: `[${KIND_LABEL[kind]} "${label}" ${record.id.slice(0, SHORT_ID_LENGTH)} ${status}]\n\n${body}`,
+      content: `[${KIND_LABEL[kind]} "${label}" ${record.id.slice(0, SHORT_ID_LENGTH)} ${status}. ${NOT_WRITTEN_BY_USER}]\n\n${body}`,
       details,
       spawnCtx: record.execution.spawnCtx,
     };

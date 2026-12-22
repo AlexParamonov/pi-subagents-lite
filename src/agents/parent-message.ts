@@ -1,5 +1,6 @@
 import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { buildAgentDetails } from "../record-result.ts";
+import { agentSenderName, formatAgentMessage } from "./message-provenance.ts";
 import type { SubagentParentContext } from "./subagent-context.ts";
 
 export interface SubagentMessageDetails extends Record<string, unknown> {
@@ -20,7 +21,7 @@ export async function sendParentMessage(
   const text = typeof message === "string" ? message.trim() : "";
   if (!text) throw new Error("message is required");
 
-  const sender = senderCtx.sessionManager.getSessionName() ?? senderCtx.sessionManager.getSessionId();
+  const sender = agentSenderName(senderCtx);
   const record = parent.manager?.getRecord(parent.agentId ?? "");
   const model = record?.execution.session?.model ?? senderCtx.model;
   const thinking =
@@ -41,7 +42,7 @@ export async function sendParentMessage(
   parent.pi.sendMessage(
     {
       customType: "subagent-message",
-      content: `[Subagent "${sender}" message]\n\n${text}`,
+      content: formatAgentMessage(`Subagent "${sender}"`, text),
       details,
       display: true,
     },

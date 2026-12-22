@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { getVisibleAgentInfos } from "./agents/agent-types.ts";
 import { formatSelectorDescription, AGENT_SELECTOR_HEADER } from "./selector-descriptions.ts";
 import { executeAgentTool, executeMessageAgentTool, executeStopAgentTool } from "./agents/tool-execution.ts";
+import { agentSenderName, PARENT_AGENT_SENDER } from "./agents/message-provenance.ts";
 import { executeAgentStatusTool } from "./agents/agent-status.ts";
 import { sendParentMessage, type SubagentMessageDetails } from "./agents/parent-message.ts";
 import {
@@ -145,6 +146,7 @@ export function registerCommunicationTools(pi: ExtensionAPI, parent?: SubagentPa
     if (parent && params.agent_id == null) {
       return sendParentMessage(parent, ctx, params.message);
     }
+    const sender = parent ? `agent "${agentSenderName(ctx)}"` : PARENT_AGENT_SENDER;
     return executeMessageAgentTool(
       toolCallId,
       params,
@@ -153,6 +155,7 @@ export function registerCommunicationTools(pi: ExtensionAPI, parent?: SubagentPa
       ctx,
       parent?.manager,
       parent?.agentStatusLimit,
+      sender,
     );
   };
 
