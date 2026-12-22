@@ -4,28 +4,21 @@
  * reading the live manager rather than a snapshot.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { createMockExtensionAPI, fakeCtx, makeAgentRecord, type MockExtensionAPI } from "./fixtures.js";
 import { asExtensionAPI } from "./pi-boundaries.js";
+import { installFakeHostRegistry, uninstallFakeHostRegistry, type FakeProvider } from "./session-liveness-host.js";
 
 const h = vi.hoisted(() => {
-  const captured: { isActive?: () => boolean } = {};
-  const register = vi.fn();
-  const release = vi.fn();
+  const events: string[] = [];
   const manager = {
     listAgents: vi.fn((): unknown[] => []),
-    dispose: vi.fn(async () => {}),
+    dispose: vi.fn(async () => {
+      events.push("dispose");
+    }),
   };
-  const createSessionLiveness = vi.fn((isActive: () => boolean) => {
-    captured.isActive = isActive;
-    return { register, release };
-  });
-  return { captured, register, release, manager, createSessionLiveness };
+  return { events, manager };
 });
-
-vi.mock("../src/session-liveness.js", () => ({
-  createSessionLiveness: h.createSessionLiveness,
-}));
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   getAgentDir: () => "/home/test/.pi/agent",
@@ -39,15 +32,6 @@ vi.mock("../src/agents/agent-types.js", () => ({
   scanAndMerge: vi.fn().mockResolvedValue(new Map()),
 }));
 
-vi.mock("../src/agents/default-agents.js", () => ({
-  DEFAULT_AGENTS: new Map(),
-}));
-
-vi.mock("../src/agents/agent-discovery.js", () => ({
-  scanAgentFilesInDir: vi.fn().mockResolvedValue(new Map()),
-  mergeAgents: vi.fn(),
-}));
-
 vi.mock("../src/agents/agent-manager.js", () => ({
   AgentManager: class AgentManager {
     setOnComplete(): void {}
@@ -57,10 +41,6 @@ vi.mock("../src/agents/agent-manager.js", () => ({
 
 vi.mock("../src/ui/agent-widget.js", () => ({
   AgentWidget: class AgentWidget {},
-}));
-
-vi.mock("../src/ui/result-viewer.js", () => ({
-  ResultViewer: class ResultViewer {},
 }));
 
 vi.mock("../src/spawn/spawn-coordinator.js", () => ({
@@ -73,24 +53,6 @@ vi.mock("../src/agents/tool-execution.js", () => ({
 
 vi.mock("../src/registration.js", () => ({
   registerAgentTool: vi.fn(),
-}));
-
-vi.mock("../src/ui/format.js", () => ({
-  formatMs: vi.fn(() => "0s"),
-  buildStatsParts: vi.fn(() => []),
-  getDisplayName: vi.fn((type: string) => type),
-}));
-
-vi.mock("../src/ui/menu/menus.js", () => ({
-  buildAgentsMenu: vi.fn(() => null),
-  buildAgentSpawnMenu: vi.fn(() => null),
-  buildAgentRunningMenu: vi.fn(() => null),
-  buildAgentConcurrencyMenu: vi.fn(() => null),
-  buildAgentDebugMenu: vi.fn(() => null),
-  buildAgentModelSettingsMenu: vi.fn(() => null),
-  buildAgentSpawnWizardMenu: vi.fn(() => null),
-  buildAgentSystemPromptMenu: vi.fn(() => null),
-  buildAgentWidgetSettingsMenu: vi.fn(() => null),
 }));
 
 vi.mock("../src/shell.js", () => ({
@@ -138,43 +100,42 @@ function listener(api: MockExtensionAPI, event: string): Listener {
 }
 
 let api: MockExtensionAPI;
+let providers: Map<string, FakeProvider>;
 
 beforeEach(() => {
-  h.register.mockClear();
-  h.release.mockClear();
-  h.createSessionLiveness.mockClear();
+  h.events.length = 0;
   h.manager.listAgents.mockReturnValue([]);
   h.manager.dispose.mockClear();
+  providers = installFakeHostRegistry(() => h.events.push("release")).providers;
   api = createMockExtensionAPI();
   setupEventListeners(asExtensionAPI(api.api));
 });
 
+afterEach(uninstallFakeHostRegistry);
+
 describe("session liveness wiring", () => {
-  it("registers on session_start and releases on session_shutdown", async () => {
+  it("reports the session on session_start and releases it before disposing on session_shutdown", async () => {
     const ctx = fakeCtx();
 
     await listener(api, "session_start")(undefined, ctx);
-    expect(h.register).toHaveBeenCalledWith(ctx);
+    expect(providers.has("session-1")).toBe(true);
 
     await listener(api, "session_shutdown")(undefined, ctx);
-    expect(h.release).toHaveBeenCalledWith(ctx);
-    // The hold must be released before the manager it reads is disposed.
-    expect(h.manager.dispose).toHaveBeenCalledOnce();
-    expect(h.release.mock.invocationCallOrder[0]).toBeLessThan(h.manager.dispose.mock.invocationCallOrder[0]);
+    expect(h.events).toEqual(["release", "dispose"]);
   });
 
-  it("keeps isActive reading the live manager", async () => {
+  it("reports activity from the live manager", async () => {
     await listener(api, "session_start")(undefined, fakeCtx());
-
-    expect(h.captured.isActive).toBeTypeOf("function");
+    const provider = providers.get("session-1");
+    expect(provider).toBeDefined();
 
     h.manager.listAgents.mockReturnValue([
       makeAgentRecord({ id: "11111111-2222-400", lifecycle: { status: "running" } }),
       makeAgentRecord({ id: "11111111-2222-401", lifecycle: { status: "completed" } }),
     ]);
-    expect(h.captured.isActive!()).toBe(true);
+    expect(provider!.isActive()).toBe(true);
 
     h.manager.listAgents.mockReturnValue([]);
-    expect(h.captured.isActive!()).toBe(false);
+    expect(provider!.isActive()).toBe(false);
   });
 });

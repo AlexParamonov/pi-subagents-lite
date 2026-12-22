@@ -72,6 +72,7 @@ Append new `## <name> (<detail>) - YYYY-MM-DD` entries; triage may regroup them.
 - A frame's arrival channel, not just its payload, is part of the contract: a durable journaled event is proven on a connection by its replay bytes, and whether the server also broadcasts it live is a separate claim. Say which of the two a capture supports before treating a display as live evidence.
 - A host input listener runs before the focused component, so a consumed key never reaches an overlay. Keep "an overlay is up" where it opens (a second caller will not set a flag only the first owns), and make a host-TUI probe answer no when it has nothing to read, or the widget's own Escape binding becomes the key that swallows Escape.
 - Copy Pi's resource-discovery convention as `workflow-discovery.ts` does: project `.pi` is cwd-only, project `.agents` walks ancestors to the repository root, global `.pi` comes from `getAgentDir()` (deriving it from `HOME` ignores `PI_CODING_AGENT_DIR`), global `.agents` comes from home; first loaded wins a name collision.
+- Contain an optional third-party integration at its own boundary (missing/incompatible registry, its register/release calls); wrapping the host's own context getters or a throwing global property getter covers failures the contract never produces and turns tests into branch detectors.
 
 ## Project configuration and workflow
 
