@@ -26,10 +26,14 @@ vi.mock("node:fs", () => ({
 vi.mock("../../src/agents/agent-runner.js", () => ({
   runAgent: vi.fn().mockResolvedValue({
     responseText: "done",
-    session: { subscribe: vi.fn(), messages: [], dispose: vi.fn() },
+    session: { sessionId: "test-session", subscribe: vi.fn(), messages: [], dispose: vi.fn() },
     aborted: false,
     turnLimited: false,
   }),
+}));
+
+vi.mock("../../src/agents/process-reaper.js", () => ({
+  reapSessionProcesses: vi.fn(async () => {}),
 }));
 
 vi.mock("../../src/agents/agent-types.js", () => ({

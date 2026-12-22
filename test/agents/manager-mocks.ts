@@ -44,6 +44,7 @@ const hoisted = vi.hoisted(() => ({
     return { attach: vi.fn(), finalize: vi.fn(), path: "/tmp/out.log" };
   }),
   mockGetAgentConfig: vi.fn(() => undefined),
+  mockReapProcesses: vi.fn(async () => {}),
 }));
 
 export const mockModules = {
@@ -54,6 +55,7 @@ export const mockModules = {
   fsMock: hoisted.fsMock,
   mockAgentOutputLog: hoisted.mockAgentOutputLog,
   mockGetAgentConfig: hoisted.mockGetAgentConfig,
+  mockReapProcesses: hoisted.mockReapProcesses,
 };
 
 // Controllable store values; the shell mock below reads them via getters so
@@ -99,6 +101,10 @@ vi.mock("../../src/agents/agent-types.js", () => ({
   getAgentConfig: mockModules.mockGetAgentConfig,
 }));
 
+vi.mock("../../src/agents/process-reaper.js", () => ({
+  reapSessionProcesses: mockModules.mockReapProcesses,
+}));
+
 vi.mock("../../src/shell.js", () => ({
   getStore: () => ({ agent: mockStoreAgent }),
   // Real coordinator calls (one persistence test drives the real spawn path).
@@ -119,6 +125,7 @@ export interface FakeSessionModel {
 
 /** Shape of the fake session objects mockRunResult resolves with. */
 export interface MockAgentSession {
+  sessionId: string;
   subscribe: Mock<(listener: AgentSessionEventListener) => () => void>;
   messages: AgentSession["messages"];
   dispose: Mock<() => void>;
@@ -130,12 +137,14 @@ export interface MockAgentSession {
 }
 
 export interface MockAgentSessionOptions {
+  sessionId?: string;
   isStreaming?: boolean;
   model?: FakeSessionModel;
 }
 
 export function mockAgentSession(options: MockAgentSessionOptions = {}): MockAgentSession {
   return {
+    sessionId: options.sessionId ?? "session-1",
     subscribe: vi.fn<(listener: AgentSessionEventListener) => () => void>(),
     messages: [],
     dispose: vi.fn<() => void>(),

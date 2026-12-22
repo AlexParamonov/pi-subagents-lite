@@ -14,18 +14,6 @@ import { reapSessionProcesses } from "./process-reaper.ts";
 
 const inFlight = new WeakMap<AgentSession, Promise<void>>();
 
-/**
- * Stop the processes the session's `bash` calls left running (see process-reaper.ts).
- * Never rejects. Called when a run settles and again at disposal.
- */
-export async function reapChildSessionProcesses(session: AgentSession): Promise<void> {
-  try {
-    await reapSessionProcesses(session.sessionManager.getSessionId());
-  } catch {
-    /* no session id, or the reaper failed: nothing to reap */
-  }
-}
-
 export function disposeChildSession(session: AgentSession): Promise<void> {
   const existing = inFlight.get(session);
   if (existing) return existing;
@@ -37,7 +25,7 @@ export function disposeChildSession(session: AgentSession): Promise<void> {
     } catch {
       /* abort is best-effort */
     }
-    await reapChildSessionProcesses(session);
+    await reapSessionProcesses(session.sessionId);
     try {
       await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     } catch {

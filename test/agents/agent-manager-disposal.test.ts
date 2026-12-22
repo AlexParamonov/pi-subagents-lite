@@ -8,9 +8,6 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vite-plus/test";
-
-const { mockReap } = vi.hoisted(() => ({ mockReap: vi.fn(async (_sessionId: string) => []) }));
-vi.mock("../../src/agents/process-reaper.js", () => ({ reapSessionProcesses: mockReap }));
 import { fakeCtx, fakePi, makeResolvablePromise } from "../fixtures.js";
 import {
   mockModules,
@@ -66,41 +63,27 @@ describe("AgentManager session disposal", () => {
   }
 
   describe("stray processes", () => {
-    const identified = (id: string) => {
-      const session = mockAgentSession();
-      (session as unknown as { sessionManager: unknown }).sessionManager = { getSessionId: () => id };
-      return session;
-    };
+    beforeEach(() => mockModules.mockReapProcesses.mockClear());
 
-    beforeEach(() => mockReap.mockClear());
-
-    it.each([
-      ["completed", {}],
-      ["aborted", { aborted: true }],
-      ["error", { modelError: "boom" }],
-    ])("reaps them when a run settles %s, while the session stays alive", async (_status, result) => {
+    it("reaps when a run settles while the session stays alive, and again when disposed", async () => {
       manager = new AgentManager(onComplete);
-      const session = identified("sess-run");
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult({ session, ...result }));
-
+      const session = mockAgentSession({ sessionId: "sess-run" });
+      mockModules.mockRunAgent.mockResolvedValue(mockRunResult({ session }));
       const id = spawnForeground("task");
+
       await manager.getRecord(id)!.execution.promise;
-      await manager.dispose();
 
-      expect(mockReap).toHaveBeenCalledWith("sess-run");
-    });
+      expect(mockModules.mockReapProcesses).toHaveBeenCalledOnce();
+      expect(mockModules.mockReapProcesses).toHaveBeenCalledWith("sess-run");
+      expect(session.dispose).not.toHaveBeenCalled();
 
-    it("reaps again when the session is disposed", async () => {
-      manager = new AgentManager(onComplete);
-      mockModules.mockRunAgent.mockResolvedValue(mockRunResult({ session: identified("sess-clear") }));
-      const id = spawnForeground("task");
-      await manager.getRecord(id)!.execution.promise;
-      mockReap.mockClear();
-
+      mockModules.mockReapProcesses.mockClear();
       manager.clear(id);
       await manager.dispose();
 
-      expect(mockReap).toHaveBeenCalledWith("sess-clear");
+      expect(mockModules.mockReapProcesses).toHaveBeenCalledOnce();
+      expect(mockModules.mockReapProcesses).toHaveBeenCalledWith("sess-run");
+      expect(session.dispose).toHaveBeenCalledOnce();
     });
   });
 

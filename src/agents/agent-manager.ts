@@ -7,7 +7,8 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { continueAgentSession, runAgent, type RunResult } from "./agent-runner.ts";
-import { disposeChildSession, reapChildSessionProcesses } from "./session-teardown.ts";
+import { disposeChildSession } from "./session-teardown.ts";
+import { reapSessionProcesses } from "./process-reaper.ts";
 import { AgentOutputLog } from "./output-file.ts";
 import { Watchdog } from "./watchdog.ts";
 import { getStore } from "../shell.ts";
@@ -895,32 +896,34 @@ export class AgentManager {
     this.agents.delete(id);
   }
 
-  /** Stop the processes left behind by the record's session, tracked so dispose() waits for it. */
+  /** Stop the processes left behind by the record's session. */
   private reapStrayProcesses(record: AgentRecord): void {
     const session = record.execution.session;
-    if (!session) return;
-    const done = reapChildSessionProcesses(session);
-    this.pendingDisposals.add(done);
-    void done.then(() => this.pendingDisposals.delete(done));
+    if (session) this.trackPending(reapSessionProcesses(session.sessionId));
   }
 
   /**
    * Release the record's session through the shared teardown and drop the
-   * reference. Tracked fire-and-forget: dispose() drains every pending teardown
-   * before returning, so no session outlives the manager.
+   * reference.
    */
   private releaseSession(record: AgentRecord): void {
     const session = record.execution.session;
     if (!session) return;
     record.execution.session = undefined;
-    const done = disposeChildSession(session);
-    this.pendingDisposals.add(done);
-    // Both outcomes must remove the entry: dispose() waits on this set in a
-    // loop, so an entry that only settles on fulfilment would never leave.
+    this.trackPending(disposeChildSession(session));
+  }
+
+  /**
+   * Track fire-and-forget teardown so dispose() drains every pending task before
+   * returning. Both outcomes must remove the entry: the drain waits on this set
+   * in a loop, so an entry that only settles on fulfilment would never leave.
+   */
+  private trackPending(work: Promise<void>): void {
+    this.pendingDisposals.add(work);
     const forget = (): void => {
-      this.pendingDisposals.delete(done);
+      this.pendingDisposals.delete(work);
     };
-    void done.then(forget, forget);
+    void work.then(forget, forget);
   }
 
   /** Stop agents violating tool/idle timeouts. Thresholds are read live so menu changes apply to running agents. */

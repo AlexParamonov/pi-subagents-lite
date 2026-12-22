@@ -89,7 +89,8 @@ export function createStrayProcessLister(platform: string = process.platform): S
 }
 
 export interface ReapOptions {
-  list?: StrayProcessLister | undefined;
+  /** Lister to use; `null` disables reaping, omitted uses the platform lister. */
+  list?: StrayProcessLister | null;
   kill?: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
   sleep?: (ms: number) => Promise<void>;
   /** How long SIGTERM gets before SIGKILL, ms. */
@@ -104,11 +105,11 @@ const KILL_SWEEPS = 3;
 /**
  * Terminate every process left running by a session: SIGTERM, up to `graceMs` for them to exit, then
  * SIGKILL sweeps. The list is read afresh before each signal, so a recycled pid is never signalled.
- * Returns what was signalled (empty where the platform has no lister). Never rejects.
+ * Does nothing where the platform has no lister. Never rejects.
  */
-export async function reapSessionProcesses(sessionId: string, options: ReapOptions = {}): Promise<SessionProcess[]> {
-  const list = "list" in options ? options.list : createStrayProcessLister();
-  if (!list) return [];
+export async function reapSessionProcesses(sessionId: string, options: ReapOptions = {}): Promise<void> {
+  const list = options.list === undefined ? createStrayProcessLister() : options.list;
+  if (!list) return;
   const kill =
     options.kill ??
     ((pid, signal) => {
@@ -117,11 +118,9 @@ export async function reapSessionProcesses(sessionId: string, options: ReapOptio
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
 
-  const signalled = new Map<number, SessionProcess>();
   const signalAll = async (signal: "SIGTERM" | "SIGKILL"): Promise<boolean> => {
     const processes = await list(sessionId);
     for (const proc of processes) {
-      signalled.set(proc.pid, proc);
       try {
         kill(proc.pid, signal);
       } catch {
@@ -135,7 +134,7 @@ export async function reapSessionProcesses(sessionId: string, options: ReapOptio
     if (await signalAll("SIGTERM")) {
       for (let waited = 0; waited < graceMs; waited += POLL_MS) {
         await sleep(POLL_MS);
-        if ((await list(sessionId)).length === 0) return [...signalled.values()];
+        if ((await list(sessionId)).length === 0) return;
       }
       for (let sweep = 0; sweep < KILL_SWEEPS; sweep++) {
         if (!(await signalAll("SIGKILL"))) break;
@@ -145,5 +144,4 @@ export async function reapSessionProcesses(sessionId: string, options: ReapOptio
   } catch {
     /* best effort: a failing listing must not block teardown */
   }
-  return [...signalled.values()];
 }

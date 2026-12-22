@@ -56,7 +56,7 @@ describe("createProcFsLister", () => {
     expect(await createProcFsLister(root, 1)(SESSION)).toEqual([]);
   });
 
-  it("never lists its own process, and skips zombies and unreadable entries", async () => {
+  it("never lists its own process, and skips zombies and vanished entries", async () => {
     proc(100, ["pi"], [`PI_SESSION_ID=${SESSION}`]);
     proc(201, [], [`PI_SESSION_ID=${SESSION}`]); // zombie: empty cmdline
     mkdirSync(join(root, "202")); // exited: no files
@@ -87,7 +87,10 @@ describe("parsePsOutput", () => {
   it("is driven by createPsLister's runner", async () => {
     const run = vi.fn(async () => output);
 
-    expect(await createPsLister(run, 100)(SESSION)).toHaveLength(2);
+    expect(await createPsLister(run, 100)(SESSION)).toEqual([
+      { pid: 200, name: "vite" },
+      { pid: 201, name: "sleep" },
+    ]);
     expect(run).toHaveBeenCalledOnce();
   });
 });
@@ -115,10 +118,11 @@ describe("reapSessionProcesses", () => {
     return { list, kill, signals, alive };
   }
 
-  it("does nothing, and reports nothing, when no process is left", async () => {
+  it("signals nothing when no process is left", async () => {
     const m = machine([]);
 
-    expect(await reapSessionProcesses(SESSION, { list: m.list, kill: m.kill, sleep: noSleep })).toEqual([]);
+    await reapSessionProcesses(SESSION, { list: m.list, kill: m.kill, sleep: noSleep });
+
     expect(m.signals).toEqual([]);
   });
 
@@ -128,16 +132,13 @@ describe("reapSessionProcesses", () => {
       { pid: 2, name: "b" },
     ]);
 
-    const reaped = await reapSessionProcesses(SESSION, { list: m.list, kill: m.kill, sleep: noSleep });
+    await reapSessionProcesses(SESSION, { list: m.list, kill: m.kill, sleep: noSleep });
 
     expect(m.signals).toEqual([
       [1, "SIGTERM"],
       [2, "SIGTERM"],
     ]);
-    expect(reaped).toEqual([
-      { pid: 1, name: "a" },
-      { pid: 2, name: "b" },
-    ]);
+    expect(m.alive.size).toBe(0);
   });
 
   it("escalates to SIGKILL for a process that ignores SIGTERM", async () => {
@@ -154,17 +155,27 @@ describe("reapSessionProcesses", () => {
 
   it("gives SIGTERM the grace period before SIGKILL", async () => {
     const m = machine([{ pid: 1, name: "stubborn", ignoresTerm: true }]);
-    const sleeps: number[] = [];
+    let elapsed = 0;
+    let sigkillAt: number | undefined;
+    const kill = (pid: number, signal: "SIGTERM" | "SIGKILL"): void => {
+      if (signal === "SIGKILL") sigkillAt ??= elapsed;
+      m.kill(pid, signal);
+    };
 
     await reapSessionProcesses(SESSION, {
       list: m.list,
-      kill: m.kill,
-      sleep: async (ms) => void sleeps.push(ms),
+      kill,
+      sleep: async (ms) => {
+        elapsed += ms;
+      },
       graceMs: 300,
     });
 
-    expect(sleeps.slice(0, 3)).toEqual([100, 100, 100]);
-    expect(m.signals.map(([, s]) => s)).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(sigkillAt).toBeGreaterThanOrEqual(300);
+    expect(m.signals).toEqual([
+      [1, "SIGTERM"],
+      [1, "SIGKILL"],
+    ]);
   });
 
   it("kills a process forked while the others were dying", async () => {
@@ -174,33 +185,48 @@ describe("reapSessionProcesses", () => {
       if (signal === "SIGKILL" && pid === 1) m.alive.set(2, { pid: 2, name: "child" });
     };
 
-    const reaped = await reapSessionProcesses(SESSION, { list: m.list, kill, sleep: noSleep });
+    await reapSessionProcesses(SESSION, { list: m.list, kill, sleep: noSleep });
 
-    expect(m.signals).toContainEqual([2, "SIGKILL"]);
+    expect(m.signals).toEqual([
+      [1, "SIGTERM"],
+      [1, "SIGKILL"],
+      [2, "SIGKILL"],
+    ]);
     expect(m.alive.size).toBe(0);
-    expect(reaped.map((p) => p.pid)).toEqual([1, 2]);
   });
 
-  it("returns nothing and signals nothing on a platform without a lister", async () => {
+  it("signals nothing on a platform without a lister", async () => {
     const kill = vi.fn();
 
-    expect(await reapSessionProcesses(SESSION, { list: undefined, kill })).toEqual([]);
+    await reapSessionProcesses(SESSION, { list: null, kill });
+
     expect(kill).not.toHaveBeenCalled();
   });
 
-  it("ignores a process that is already gone and a lister that fails", async () => {
-    const m = machine([{ pid: 1, name: "a" }]);
-    const kill = () => {
-      throw new Error("ESRCH");
+  it("signals the rest when a process is already gone", async () => {
+    const m = machine([
+      { pid: 1, name: "gone" },
+      { pid: 2, name: "alive" },
+    ]);
+    const attempts: Array<[number, string]> = [];
+    const kill = (pid: number, signal: "SIGTERM" | "SIGKILL"): void => {
+      attempts.push([pid, signal]);
+      if (pid === 1) throw new Error("ESRCH");
+      m.kill(pid, signal);
     };
-    await expect(
-      reapSessionProcesses(SESSION, { list: m.list, kill, sleep: noSleep, graceMs: 100 }),
-    ).resolves.toBeDefined();
 
+    await reapSessionProcesses(SESSION, { list: m.list, kill, sleep: noSleep, graceMs: 100 });
+
+    expect(attempts).toContainEqual([2, "SIGTERM"]);
+    expect(m.alive.has(2)).toBe(false);
+  });
+
+  it("resolves when the lister fails", async () => {
     const failing: StrayProcessLister = async () => {
       throw new Error("boom");
     };
-    await expect(reapSessionProcesses(SESSION, { list: failing })).resolves.toEqual([]);
+
+    await expect(reapSessionProcesses(SESSION, { list: failing })).resolves.toBeUndefined();
   });
 
   it.runIf(process.platform === "linux")("reaps a real orphan that outlived its shell", async () => {
@@ -222,9 +248,8 @@ describe("reapSessionProcesses", () => {
     };
     expect(isAlive()).toBe(true);
 
-    const reaped = await reapSessionProcesses(id, { graceMs: 2000 });
+    await reapSessionProcesses(id, { sleep: noSleep, graceMs: 100 });
 
-    expect(reaped.map((p) => p.pid)).toContain(pid);
     await vi.waitFor(() => expect(isAlive()).toBe(false), { timeout: 2000 });
   });
 });
