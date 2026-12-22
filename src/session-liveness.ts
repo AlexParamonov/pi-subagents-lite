@@ -40,7 +40,7 @@ function getRegistry(): SessionLivenessRegistry | undefined {
   return candidate as SessionLivenessRegistry;
 }
 
-export function createSessionLiveness(isActive: () => boolean): SessionLiveness {
+export function createSessionLiveness(isActive: (sessionId: string) => boolean): SessionLiveness {
   // One release per session: a session can be re-registered before its previous hold is released.
   const releases = new Map<string, () => void>();
 
@@ -68,7 +68,7 @@ export function createSessionLiveness(isActive: () => boolean): SessionLiveness 
       const provider: SessionLivenessProvider = {
         name: "pi-subagents-lite",
         sessionId,
-        isActive,
+        isActive: () => isActive(sessionId),
       };
       const sessionFile = ctx.sessionManager.getSessionFile();
       if (sessionFile) provider.sessionFile = sessionFile;

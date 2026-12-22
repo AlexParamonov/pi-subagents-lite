@@ -143,8 +143,11 @@ export class AgentManager {
   /** Parent-interrupt bindings by record, removed at every terminal transition. */
   private parentBindings = new WeakMap<AgentRecord, { signal: AbortSignal; handler: () => void }>();
 
-  /** In-flight child-session teardowns, tracked so dispose() can await them. */
+  /** In-flight session teardown and process-reaping work, tracked so dispose() can await it. */
   private pendingDisposals = new Set<Promise<void>>();
+
+  /** Settle-time reaping per session id; continuations wait for it before prompting. */
+  private pendingReaps = new Map<string, Promise<void>>();
 
   /** Attached-but-unsettled run promises, tracked so dispose() can await them. */
   private inFlightRuns = new Set<Promise<string>>();
@@ -675,9 +678,10 @@ export class AgentManager {
 
   /**
    * Continue a settled agent: re-reserve the concurrency slot, reset the
-   * record to running, and prompt the session again. Returns false when the
-   * record cannot be continued (still settling, no session, streaming, or
-   * the model's concurrency slot is full).
+   * record to running, and prompt the session again once the settle-time
+   * reaping finishes. Returns false when the record cannot be continued
+   * (still settling, no session, streaming, or the model's concurrency slot
+   * is full).
    */
   private continueSettledAgent(record: AgentRecord, message: string): boolean {
     // settled flips to true only after the previous run chain's .finally, so
@@ -713,14 +717,24 @@ export class AgentManager {
     this.watchdog.start(record.id);
 
     const previousTurns = record.stats.turnCount ?? 0;
-    const promise = continueAgentSession(session, message, {
+    const runOptions = {
       ...this.runTrackingCallbacks(record, record.execution.liveViewCallbacks, (turnCount) => {
         record.stats.turnCount = previousTurns + turnCount;
       }),
       maxTurns: record.stats.maxTurns,
       graceTurns: getStore().agent.graceTurns ?? DEFAULT_GRACE_TURNS,
       signal: abortController.signal,
-    });
+    };
+    const promise = (async () => {
+      // A continuation's bash processes share the session id, so the previous run's
+      // settle-time reaping must finish before the next prompt starts.
+      const pendingReap = this.pendingReaps.get(session.sessionId);
+      if (pendingReap) await pendingReap;
+      if (record.execution.session !== session) {
+        throw new Error("agent session was released before the continuation started");
+      }
+      return continueAgentSession(session, message, runOptions);
+    })();
     this.attachSettlementChain(record, promise, concurrencySlot);
     // The run proceeds asynchronously; the caller only learns the wiring
     // succeeded. The parent abort binding is deliberately NOT re-attached —
@@ -896,32 +910,40 @@ export class AgentManager {
     this.agents.delete(id);
   }
 
-  /** Stop the processes left behind by the record's session. */
+  /** Stop the processes left behind by the record's session and expose the reap to continuations. */
   private reapStrayProcesses(record: AgentRecord): void {
     const session = record.execution.session;
-    if (session) this.trackPending(reapSessionProcesses(session.sessionId));
+    if (!session) return;
+    const sessionId = session.sessionId;
+    const done = reapSessionProcesses(sessionId);
+    this.pendingReaps.set(sessionId, done);
+    this.trackPending(done, () => {
+      if (this.pendingReaps.get(sessionId) === done) this.pendingReaps.delete(sessionId);
+    });
   }
 
   /**
    * Release the record's session through the shared teardown and drop the
-   * reference.
+   * reference. A settled run already reaped on settlement; an active or
+   * vanished run reaps during teardown.
    */
   private releaseSession(record: AgentRecord): void {
     const session = record.execution.session;
     if (!session) return;
     record.execution.session = undefined;
-    this.trackPending(disposeChildSession(session));
+    this.trackPending(disposeChildSession(session, { reap: !record.execution.settled }));
   }
 
   /**
-   * Track fire-and-forget teardown so dispose() drains every pending task before
+   * Track fire-and-forget cleanup so dispose() drains every pending task before
    * returning. Both outcomes must remove the entry: the drain waits on this set
    * in a loop, so an entry that only settles on fulfilment would never leave.
    */
-  private trackPending(work: Promise<void>): void {
+  private trackPending(work: Promise<void>, onSettled?: () => void): void {
     this.pendingDisposals.add(work);
     const forget = (): void => {
       this.pendingDisposals.delete(work);
+      onSettled?.();
     };
     void work.then(forget, forget);
   }

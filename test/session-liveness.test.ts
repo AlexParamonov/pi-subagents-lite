@@ -26,20 +26,22 @@ function ctxWith(overrides: Partial<ExtensionContext["sessionManager"]>): Extens
 afterEach(uninstallFakeHostRegistry);
 
 describe("createSessionLiveness", () => {
-  it("registers the provider for the session", () => {
+  it("registers the provider with its session scoped to the activity check", () => {
     const { register, providers } = installFakeHostRegistry();
-    const isActive = vi.fn(() => true);
+    const isActive = vi.fn((_sessionId: string) => true);
     const hold = createSessionLiveness(isActive);
 
     hold.register(fakeCtx());
 
     expect(register).toHaveBeenCalledOnce();
-    expect(providers.get("session-1")).toStrictEqual({
+    const provider = providers.get("session-1");
+    expect(provider).toMatchObject({
       name: "pi-subagents-lite",
       sessionId: "session-1",
       sessionFile: "/home/test/.pi/sessions/session.json",
-      isActive,
     });
+    expect(provider!.isActive()).toBe(true);
+    expect(isActive).toHaveBeenCalledWith("session-1");
   });
 
   it("omits sessionFile when the session has none", () => {

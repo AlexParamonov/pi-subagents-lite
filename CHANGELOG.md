@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `AgentStatus` and `MessageAgent`'s unknown-agent report list one agent per line, each with its `description` and `worktree_path`.
-- Processes a subagent leaves running are stopped when its run ends and again when its session is disposed. `server &`, `nohup x &` and `setsid x` outlive a `bash` call, so they are found by the `PI_SESSION_ID` in their environment (`/proc` on Linux, `ps axeww` on macOS and BSD), sent SIGTERM, and SIGKILLed after 1.5 s. Nothing is stopped on Windows, and processes that clear their environment or belong to another user are not found.
+- Processes a subagent leaves running are stopped when its run ends and again when its session is disposed. `server &`, `nohup x &` and `setsid x` outlive a `bash` call, so they are found by the `PI_SESSION_ID` in their environment (`/proc` on Linux, `ps axeww` on macOS and BSD), sent SIGTERM, and SIGKILLed after 1.5 s. Windows and other platforms without a supported process-environment reader are not covered, and processes that clear their environment or belong to another user are not found.
 
 ### Changed
 

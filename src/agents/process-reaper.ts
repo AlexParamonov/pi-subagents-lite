@@ -11,10 +11,10 @@ import { parseProgramName } from "./process-probe.ts";
  * tree from pi no longer finds them. They still carry the PI_SESSION_ID pi gives every bash call of
  * a session, so processes are found by that environment variable instead.
  *
- * Linux reads /proc/<pid>/environ; other Unix systems (macOS, BSD) parse `ps axeww`, which prints
- * each process's environment after its command. Windows has no way to read another process's
- * environment, so createStrayProcessLister() returns undefined and nothing is reaped there.
- * Processes that clear their environment, or belong to another user, are not found.
+ * Linux reads /proc/<pid>/environ; macOS and BSD parse `ps axeww`, which prints each process's
+ * environment after its command. Windows and other Unix systems have no supported reader, so
+ * createStrayProcessLister() returns undefined and nothing is reaped there. Processes that clear
+ * their environment, or belong to another user, are not found.
  */
 
 export interface SessionProcess {
@@ -52,7 +52,9 @@ export function createProcFsLister(procRoot = "/proc", ownPid = process.pid): St
 
 /**
  * Matching processes in `ps axeww` output: `PID TTY STAT TIME COMMAND ENV…` per line. The id is a
- * uuid, so it is matched as a whole word anywhere after the command rather than by parsing the environment.
+ * uuid, so it is matched as a whole word anywhere after the command rather than by parsing the
+ * environment. Every occurrence is checked because arguments can spell a longer value with the same
+ * prefix; an argument spelling the exact assignment still matches.
  */
 export function parsePsOutput(output: string, sessionId: string, ownPid = process.pid): SessionProcess[] {
   const wanted = ` ${SESSION_ENV}=${sessionId}`;
@@ -63,8 +65,11 @@ export function parsePsOutput(output: string, sessionId: string, ownPid = proces
     const pid = Number(match[1]);
     const rest = match[2]!;
     if (pid === ownPid) continue;
-    const at = rest.indexOf(wanted);
-    if (at < 0 || (rest[at + wanted.length] ?? " ") !== " ") continue;
+    let at = rest.indexOf(wanted);
+    while (at >= 0 && (rest[at + wanted.length] ?? " ") !== " ") {
+      at = rest.indexOf(wanted, at + 1);
+    }
+    if (at < 0) continue;
     found.push({ pid, name: basename(rest.split(" ")[0]!) });
   }
   return found;
@@ -81,11 +86,13 @@ export function createPsLister(run: () => Promise<string> = runPs, ownPid = proc
   return async (sessionId) => parsePsOutput(await run(), sessionId, ownPid);
 }
 
+const PS_PLATFORMS = new Set(["darwin", "freebsd", "openbsd", "netbsd", "dragonfly"]);
+
 /** The lister for this platform, or undefined where processes cannot be matched by environment. */
 export function createStrayProcessLister(platform: string = process.platform): StrayProcessLister | undefined {
   if (platform === "linux") return createProcFsLister();
-  if (platform === "win32") return undefined;
-  return createPsLister();
+  if (PS_PLATFORMS.has(platform)) return createPsLister();
+  return undefined;
 }
 
 export interface ReapOptions {

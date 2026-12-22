@@ -6,9 +6,10 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { createMockExtensionAPI, fakeCtx, makeAgentRecord, type MockExtensionAPI } from "./fixtures.js";
-import { asExtensionAPI } from "./pi-boundaries.js";
+import { asExtensionAPI, asExtensionContext } from "./pi-boundaries.js";
 import { installEventsMocks } from "./events-mocks.js";
 import { installFakeHostRegistry, uninstallFakeHostRegistry, type FakeProvider } from "./session-liveness-host.js";
+import { defaultSessionManager } from "./mock-utils.js";
 
 const h = vi.hoisted(() => {
   const events: string[] = [];
@@ -87,5 +88,33 @@ describe("session liveness wiring", () => {
 
     h.manager.listAgents.mockReturnValue([]);
     expect(provider!.isActive()).toBe(false);
+  });
+
+  it("scopes the activity check to the current session", async () => {
+    await listener(api, "session_start")(undefined, fakeCtx());
+    const first = providers.get("session-1")!;
+    h.manager.listAgents.mockReturnValue([
+      makeAgentRecord({ id: "11111111-2222-400", lifecycle: { status: "running" } }),
+    ]);
+    expect(first.isActive()).toBe(true);
+
+    const secondCtx = asExtensionContext({
+      ...fakeCtx(),
+      sessionManager: { ...defaultSessionManager(), getSessionId: () => "session-2" },
+    });
+    await listener(api, "session_start")(undefined, secondCtx);
+
+    expect(providers.get("session-2")!.isActive()).toBe(true);
+    expect(first.isActive()).toBe(false);
+  });
+
+  it("registers the hold before startup work that can fail", async () => {
+    shellState.store.reload.mockImplementationOnce(() => {
+      throw new Error("config failed");
+    });
+
+    await expect(listener(api, "session_start")(undefined, fakeCtx())).rejects.toThrow("config failed");
+
+    expect(providers.has("session-1")).toBe(true);
   });
 });

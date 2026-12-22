@@ -65,7 +65,7 @@ describe("AgentManager session disposal", () => {
   describe("stray processes", () => {
     beforeEach(() => mockModules.mockReapProcesses.mockClear());
 
-    it("reaps when a run settles while the session stays alive, and again when disposed", async () => {
+    it("reaps when a run settles while the session stays alive, without rescanning on disposal", async () => {
       manager = new AgentManager(onComplete);
       const session = mockAgentSession({ sessionId: "sess-run" });
       mockModules.mockRunAgent.mockResolvedValue(mockRunResult({ session }));
@@ -77,13 +77,27 @@ describe("AgentManager session disposal", () => {
       expect(mockModules.mockReapProcesses).toHaveBeenCalledWith("sess-run");
       expect(session.dispose).not.toHaveBeenCalled();
 
-      mockModules.mockReapProcesses.mockClear();
       manager.clear(id);
       await manager.dispose();
 
       expect(mockModules.mockReapProcesses).toHaveBeenCalledOnce();
-      expect(mockModules.mockReapProcesses).toHaveBeenCalledWith("sess-run");
       expect(session.dispose).toHaveBeenCalledOnce();
+    });
+
+    it("reaps a still-running record's session on dispose", async () => {
+      manager = new AgentManager(onComplete);
+      const session = mockAgentSession({ sessionId: "sess-active" });
+      const run = makeResolvablePromise();
+      mockModules.mockRunAgent.mockReturnValue(run.promise);
+      spawnForeground("task");
+      mockModules.mockRunAgent.mock.calls[0][3].onSessionCreated(session);
+
+      const disposing = manager.dispose();
+      run.resolve(mockRunResult({ session }));
+      await disposing;
+
+      expect(mockModules.mockReapProcesses).toHaveBeenCalledOnce();
+      expect(mockModules.mockReapProcesses).toHaveBeenCalledWith("sess-active");
     });
   });
 

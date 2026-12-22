@@ -22,6 +22,7 @@ import {
   getWidget,
   getCoordinator,
   getStore,
+  getSessionCtx,
   setSessionCtx,
   setManager,
   setWidget,
@@ -200,8 +201,12 @@ export function createNavInputHandler(ctx: ExtensionContext): (data: string) => 
 }
 
 export function setupEventListeners(pi: ExtensionAPI): void {
-  // Reads the live manager, so a hold registered at session_start sees agents spawned later.
-  const sessionLiveness = createSessionLiveness(() => getManager()?.listAgents().some(isActiveRecord) ?? false);
+  // Reads the live manager scoped to the current session, so a hold registered at session_start
+  // sees agents spawned later and never reports another session's activity.
+  const sessionLiveness = createSessionLiveness((sessionId) => {
+    if (getSessionCtx().sessionManager.getSessionId() !== sessionId) return false;
+    return getManager()?.listAgents().some(isActiveRecord) ?? false;
+  });
 
   pi.on("tool_call", toolCallListener);
   pi.on("agent_settled", (event) => getCoordinator()?.onParentSettled(event.aborted));
@@ -218,6 +223,7 @@ export function setupEventListeners(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (_event: unknown, ctx: ExtensionContext) => {
     setSessionCtx(ctx);
+    sessionLiveness.register(ctx);
     await loadConfigAndRegisterAgents(ctx);
     // Re-register with updated agent type list (now includes user/project agents)
     registerAgentTool(pi);
@@ -228,7 +234,6 @@ export function setupEventListeners(pi: ExtensionAPI): void {
     }
     // Sync compact mode with initial tool expansion state
     getStore().notifyToolsExpanded(false);
-    sessionLiveness.register(ctx);
   });
 
   // Same as /agents → "Clear done", on every successful compaction of this (main) session,

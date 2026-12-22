@@ -12,9 +12,14 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { announceChildSessionDisposed } from "./child-announcements.ts";
 import { reapSessionProcesses } from "./process-reaper.ts";
 
+export interface TeardownOptions {
+  /** Stop processes the session's bash calls left running; defaults to true. */
+  reap?: boolean;
+}
+
 const inFlight = new WeakMap<AgentSession, Promise<void>>();
 
-export function disposeChildSession(session: AgentSession): Promise<void> {
+export function disposeChildSession(session: AgentSession, options: TeardownOptions = {}): Promise<void> {
   const existing = inFlight.get(session);
   if (existing) return existing;
   const teardown = (async () => {
@@ -25,7 +30,7 @@ export function disposeChildSession(session: AgentSession): Promise<void> {
     } catch {
       /* abort is best-effort */
     }
-    await reapSessionProcesses(session.sessionId);
+    if (options.reap !== false) await reapSessionProcesses(session.sessionId);
     try {
       await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     } catch {

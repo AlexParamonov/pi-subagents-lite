@@ -73,6 +73,7 @@ describe("parsePsOutput", () => {
     `  300 ?        S      0:00 sleep 99 PI_SESSION_ID=${OTHER}`,
     `  301 ?        S      0:00 sleep 99 XPI_SESSION_ID=${SESSION}`,
     `  302 ?        S      0:00 sleep 99 PI_SESSION_ID=${SESSION}-extra`,
+    `  303 ?        S      0:00 sleep 99 PI_SESSION_ID=${SESSION}-extra PI_SESSION_ID=${SESSION}`,
     `  100 ?        S      0:00 pi PI_SESSION_ID=${SESSION}`,
     "  400 ?        S      0:00 sleep 99 HOME=/home/a",
   ].join("\n");
@@ -81,6 +82,7 @@ describe("parsePsOutput", () => {
     expect(parsePsOutput(output, SESSION, 100)).toEqual([
       { pid: 200, name: "vite" },
       { pid: 201, name: "sleep" },
+      { pid: 303, name: "sleep" },
     ]);
   });
 
@@ -90,16 +92,20 @@ describe("parsePsOutput", () => {
     expect(await createPsLister(run, 100)(SESSION)).toEqual([
       { pid: 200, name: "vite" },
       { pid: 201, name: "sleep" },
+      { pid: 303, name: "sleep" },
     ]);
     expect(run).toHaveBeenCalledOnce();
   });
 });
 
 describe("createStrayProcessLister", () => {
-  it("has a lister on Linux and other Unix systems, none on Windows", () => {
+  it("has a lister on Linux and macOS/BSD, none elsewhere", () => {
     expect(createStrayProcessLister("linux")).toBeTypeOf("function");
     expect(createStrayProcessLister("darwin")).toBeTypeOf("function");
+    expect(createStrayProcessLister("freebsd")).toBeTypeOf("function");
     expect(createStrayProcessLister("win32")).toBeUndefined();
+    expect(createStrayProcessLister("aix")).toBeUndefined();
+    expect(createStrayProcessLister("sunos")).toBeUndefined();
   });
 });
 

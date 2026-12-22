@@ -93,6 +93,39 @@ describe("AgentManager", () => {
     await settleRun(deferred);
   });
 
+  it("waits for the settle reaping before prompting the continuation", async () => {
+    manager = new AgentManager(onComplete);
+    let finishReap!: () => void;
+    mockModules.mockReapProcesses.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishReap = resolve;
+      }),
+    );
+    const contRun = makeResolvablePromise();
+    let started!: () => void;
+    const continuationStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    mockModules.mockContinueAgentSession.mockImplementationOnce(() => {
+      started();
+      return contRun.promise;
+    });
+    const id = await spawnSettled();
+
+    await manager.steer(id, "keep going");
+    expect(mockModules.mockContinueAgentSession).not.toHaveBeenCalled();
+
+    finishReap();
+    await continuationStarted;
+    expect(mockModules.mockContinueAgentSession).toHaveBeenCalledTimes(1);
+    expect(mockModules.mockContinueAgentSession.mock.calls[0].slice(0, 2)).toEqual([
+      manager.getRecord(id)!.execution.session,
+      "keep going",
+    ]);
+
+    await settleRun(contRun);
+  });
+
   it("keeps the completion gate untouched across continuation", async () => {
     manager = new AgentManager(onComplete);
     const deferred = makeResolvablePromise();
