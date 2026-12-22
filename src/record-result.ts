@@ -62,10 +62,13 @@ export function buildAgentDetails(
   return details;
 }
 
+const NO_TEXT_OUTPUT = "The subagent finished with no text output.";
+
 /** The record's answer as used by the tool and the settlement notification. */
 export function formatResultContent(record: AgentRecord): string {
   // The Workflow publisher already supplied the whole outcome, including any reason.
   if (record.workflow) return record.error ?? record.result ?? "";
   const errorNote = record.lifecycle.status === "error" && record.error ? `\n\nError: ${record.error}` : "";
-  return (record.result ?? "") + errorNote + getStatusNote(record.lifecycle);
+  const content = (record.result ?? "") + errorNote + getStatusNote(record.lifecycle);
+  return content === "" ? NO_TEXT_OUTPUT : content;
 }

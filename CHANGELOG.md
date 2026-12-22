@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Subagent that finishes with no text output now reports `The subagent finished with no text output.` in its foreground result and completion notification instead of an empty body.
 - A background subagent keeps its session through an idle unload or a reload on hosts that expose the session liveness registry: the extension reports running and queued agents as background work and releases the report at shutdown.
 - The agent widget keeps every row on one terminal line, so a failed agent's multi-line error no longer paints over the rows below it.
 - A settled agent's card and details header keep the context percent captured at completion.

@@ -732,6 +732,10 @@ describe("formatResultContent", () => {
     expect(formatResultContent(makeContentRecord())).toBe("done");
   });
 
+  it("reports a completed agent that produced no text instead of an empty result", () => {
+    expect(formatResultContent(makeContentRecord({ result: "" }))).toBe("The subagent finished with no text output.");
+  });
+
   it("keeps aborted output unchanged", () => {
     const content = formatResultContent(makeContentRecord({ lifecycle: { status: "aborted", startedAt: Date.now() } }));
 
