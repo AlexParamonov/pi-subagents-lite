@@ -576,7 +576,8 @@ async function initSession(setup: SessionSetup): Promise<AgentSession> {
   const sessionOpts: Parameters<typeof createAgentSession>[0] = {
     cwd,
     agentDir,
-    sessionManager: SessionManager.inMemory(cwd),
+    // The agent id doubles as the session id, so the PI_SESSION_ID of the agent's bash calls names the agent.
+    sessionManager: SessionManager.inMemory(cwd, options.agentId ? { id: options.agentId } : undefined),
     settingsManager,
     model,
     // Explicit frontmatter gates the registry; a silent config delegates to pi

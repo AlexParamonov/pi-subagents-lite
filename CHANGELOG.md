@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A subagent's session id is its agent id, so the `PI_SESSION_ID` its `bash` calls carry names the agent: a stray process maps straight to it.
 - `AgentStatus` and `MessageAgent`'s unknown-agent report list one agent per line, with `description`, `worktree_path`, and a workflow `branch` when set.
 - Processes a subagent's `bash` calls leave running are stopped when its run ends and again when its session is disposed. See [Agent tools](README.md#agent-tools).
 
