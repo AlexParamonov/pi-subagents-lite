@@ -21,6 +21,9 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { text } from "node:stream/consumers";
 
 // The only mock: the composition-root shell, whose real ConfigStore reads the
 // developer's real config file. Everything below drives real code.
@@ -50,6 +53,9 @@ import {
   createEventBus,
   DefaultResourceLoader,
   getAgentDir,
+  ModelRegistry,
+  ModelRuntime,
+  type ProviderConfig,
   SessionManager,
   SettingsManager,
   type EventBus,
@@ -276,6 +282,119 @@ beforeAll(() => {
 afterAll(() => {
   delete process.env.PI_CODING_AGENT_DIR;
   for (const root of workspaceRoots) fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("contract: Kettu child provider", () => {
+  const provider = "kettu_contract";
+  const id = "team/chat";
+  const agent = "contract-reader";
+  const chat = {
+    id,
+    name: "Contract chat",
+    reasoning: false,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 32768,
+    maxTokens: 512,
+    headers: { "x-model-test": "selected" },
+  } satisfies NonNullable<ProviderConfig["models"]>[number];
+
+  async function parent(baseUrl = "http://127.0.0.1:1/v1", requested?: string) {
+    const { project } = makeWorkspace("kettu");
+    const reader: AgentConfig = { name: agent, description: "", systemPrompt: "", tools: ["read"], model: requested };
+    registerAgents(new Map([[agent, reader]]));
+    const modelRegistry = new ModelRegistry(await ModelRuntime.create({ refreshOnCreate: false }));
+    const config: ProviderConfig = {
+      api: "openai-completions",
+      baseUrl,
+      apiKey: "offline-test-only",
+      headers: { "x-parent-test": "inherited" },
+      models: [chat, { ...chat, id: "other" }],
+    };
+    modelRegistry.registerProvider(provider, config);
+    const model = modelRegistry.find(provider, id)!;
+    const ctx = asExtensionContext({ ...parentCtx(project), modelRegistry, model });
+    return { ctx, config, options: { pi: stubPi(), cwd: project } };
+  }
+
+  it("authenticates only the active model and completes a read-only round trip", async () => {
+    const requests: unknown[] = [];
+    const server = createServer(async (req, res) => {
+      const body = JSON.parse(await text(req)) as { model: string; messages: unknown[] };
+      const { authorization, "x-parent-test": parentHeader, "x-model-test": modelHeader } = req.headers;
+      requests.push([req.url, body.model, authorization, parentHeader, modelHeader]);
+      const first = requests.length === 1;
+      const read = { name: "read", arguments: JSON.stringify({ path: "sample.txt" }) };
+      const delta = first
+        ? { tool_calls: [{ index: 0, type: "function", id: "call_read", function: read }] }
+        : { content: JSON.stringify(body.messages.at(-1)).includes("fixture-value") ? "read confirmed" : "missing" };
+      const chunk = { choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }] };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+      const { ctx, options } = await parent(`http://127.0.0.1:${address.port}/v1`);
+      fs.writeFileSync(path.join(ctx.cwd, "sample.txt"), "fixture-value");
+      const { session } = await createChildSession(ctx, agent, options);
+      try {
+        expect(callableOf(session)).toEqual(["read"]);
+        expect(activeOf(session)).toEqual(["read"]);
+        expect(session.model).toMatchObject({ provider, id, baseUrl: ctx.model.baseUrl, api: "openai-completions" });
+        await session.prompt("Read sample.txt");
+        const request = ["/v1/chat/completions", id, "Bearer offline-test-only", "inherited", "selected"];
+        expect(requests).toEqual([request, request]);
+        expect(session.getLastAssistantText()).toBe("read confirmed");
+        expect(session.modelRuntime.getModel(provider, "other")).toBeUndefined();
+        expect(ctx.modelRegistry.find(provider, "other")).toBeDefined();
+      } finally {
+        await disposeChildSession(session);
+      }
+    } finally {
+      server.close();
+      await once(server, "close");
+    }
+  });
+
+  it.each([
+    ["provider", { provider: "different" }],
+    ["full model id", { id: "chat" }],
+    ["endpoint", { baseUrl: "http://127.0.0.1:1/other" }],
+    ["API", { api: "openai-responses" }],
+  ] as const)("rejects a different child %s", async (_, change) => {
+    const { ctx, options } = await parent();
+    const spawn = createChildSession(ctx, agent, { ...options, model: { ...ctx.model, ...change } });
+    await expect(spawn.then(({ session }) => disposeChildSession(session))).rejects.toThrow(/Kettu/);
+  });
+
+  it("does not fall back to the parent for an unknown override", async () => {
+    const { ctx, options } = await parent(undefined, `${provider}/unknown`);
+    const spawn = createChildSession(ctx, agent, options);
+    await expect(spawn.then(({ session }) => disposeChildSession(session))).rejects.toThrow(/Kettu/);
+  });
+
+  it.each([
+    ["missing registration", undefined],
+    ["missing key", { apiKey: "" }],
+    ["missing model", { models: [{ ...chat, id: "other" }] }],
+    ["endpoint override", { models: [{ ...chat, baseUrl: "http://127.0.0.1:1/other" }] }],
+    ["API override", { models: [{ ...chat, api: "openai-responses" }] }],
+    ["duplicate model", { models: [chat, chat] }],
+    ["custom transport", { streamSimple: vi.fn() }],
+  ] satisfies [string, ProviderConfig | undefined][])("disposes an invalid child: %s", async (_, change) => {
+    const { ctx, config, options } = await parent();
+    if (change) ctx.modelRegistry.registerProvider(provider, { ...config, ...change });
+    else ctx.modelRegistry.unregisterProvider(provider);
+    const events = createEventBus();
+    const disposed = vi.fn();
+    events.on("subagents:child:disposed", disposed);
+    const spawn = createChildSession(ctx, agent, { ...options, pi: stubPi(events) });
+    await expect(spawn.then(({ session }) => disposeChildSession(session))).rejects.toThrow(/Kettu/);
+    expect(disposed).toHaveBeenCalledOnce();
+  });
 });
 
 describe("contract: child extension reload across cwd", () => {
