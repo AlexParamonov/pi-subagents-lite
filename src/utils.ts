@@ -77,7 +77,7 @@ export function parseModelKey(value: unknown): { provider: string; modelId: stri
   return { provider: value.slice(0, slashIdx), modelId: value.slice(slashIdx + 1) };
 }
 
-/** Find a model by "provider/model-id"; fallback if unparseable or not in registry. */
+/** Resolve provider/model-id. A Kettu override must never silently fall back to the parent. */
 export function findModelInRegistry(
   value: unknown,
   registry: { find(provider: string, modelId: string): Model<any> | undefined },
@@ -85,8 +85,11 @@ export function findModelInRegistry(
 ): Model<any> | undefined {
   if (!value) return fallback;
   const parsed = parseModelKey(value);
-  if (!parsed) return fallback;
-  return registry.find(parsed.provider, parsed.modelId) ?? fallback;
+  const model = parsed && registry.find(parsed.provider, parsed.modelId);
+  if (fallback?.provider?.startsWith("kettu_") && (!model || `${model.provider}/${model.id}` !== value)) {
+    throw new Error("Cannot resolve the requested Kettu subagent model.");
+  }
+  return model ?? fallback;
 }
 /** Timeout for git commands (ms). Shared by agent-runner and worktree-validator. */
 export const GIT_EXEC_TIMEOUT_MS = 5000;

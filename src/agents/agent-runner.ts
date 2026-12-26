@@ -557,9 +557,61 @@ interface SessionSetup {
   settingsManager: SettingsManager;
 }
 
+function matchesModel(parent: NonNullable<ExtensionContext["model"]>, model: AgentSession["model"]): boolean {
+  return (
+    model?.provider === parent.provider &&
+    model.id === parent.id &&
+    model.baseUrl === parent.baseUrl &&
+    model.api === parent.api
+  );
+}
+
+// Kettu registers its provider in the parent runtime, not in models.json. Keep the
+// child's runtime isolated and never replace a provider installed by its extensions.
+function registerKettuModel(ctx: ExtensionContext, session: AgentSession): void {
+  const parent = ctx.model;
+  if (!parent?.provider.startsWith("kettu_")) return;
+  const { provider, id, baseUrl, api } = parent;
+  const config = ctx.modelRegistry.getRegisteredProviderConfig(provider);
+  const matches = config?.models?.filter((m) => m.id === id && (m.type === undefined || m.type === "chat"));
+  const selected = matches?.length === 1 ? matches[0] : undefined;
+  if (
+    !matchesModel(parent, session.model) ||
+    !selected ||
+    !config?.apiKey?.trim() ||
+    !baseUrl ||
+    !api ||
+    (selected.baseUrl ?? config.baseUrl) !== baseUrl ||
+    (selected.api ?? config.api) !== api ||
+    session.modelRuntime.getProvider(provider)
+  ) {
+    throw new Error("Missing or conflicting Kettu subagent model registration.");
+  }
+
+  // Only declarative API-key providers: never transfer callbacks or run config commands in the child.
+  const values = [config.apiKey, ...Object.values(config.headers ?? {}), ...Object.values(selected.headers ?? {})];
+  if (config.oauth || config.streamSimple || values.some((value) => value.startsWith("!"))) {
+    throw new Error("Unsupported Kettu subagent authentication or transport.");
+  }
+  session.modelRuntime.registerProvider(
+    provider,
+    structuredClone({
+      api,
+      baseUrl,
+      apiKey: config.apiKey,
+      authHeader: config.authHeader,
+      headers: config.headers,
+      models: [selected],
+    }),
+  );
+}
+
 async function initSession(setup: SessionSetup): Promise<AgentSession> {
   const { ctx, options, agentConfig, cwd, loader, extToolMap, settingsManager } = setup;
   const model = options.model ?? findModelInRegistry(agentConfig?.model, ctx.modelRegistry, ctx.model);
+  if (ctx.model?.provider.startsWith("kettu_") && !matchesModel(ctx.model, model)) {
+    throw new Error("Kettu subagents must match the active parent provider, model, endpoint and API.");
+  }
   // Per-model comes from the same trust-gated instance the session is created
   // with, so the project-trust gate applies to the read identically. When
   // every source is unset nothing is passed and pi's own fallback applies
@@ -638,6 +690,7 @@ async function createAndConfigureSession(setup: SessionSetup, notify: (msg: stri
           toolName: `extension-error:${err.extensionPath}`,
         }),
     });
+    registerKettuModel(ctx, session);
 
     const filteredTools = resolveVisibleTools({
       activeTools: session.getActiveToolNames(),
